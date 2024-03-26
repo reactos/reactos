@@ -197,8 +197,11 @@ ExfWakePushLock(PEX_PUSH_LOCK PushLock,
         /* Set the Wait Bit in the Wait Block */
         if (!InterlockedBitTestAndReset(&WaitBlock->Flags, 1))
         {
-            /* Nobody signaled us, so do it */
-            KeSignalGateBoostPriority(&WaitBlock->WakeGate);
+            /*
+             * We don't boost the waiters here since they have to compete
+             * for the push lock again.
+             */
+            KeSignalGate(&WaitBlock->WakeGate, FALSE);
         }
 
         /* Set the wait block and check if there still is one to loop*/
