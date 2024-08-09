@@ -567,6 +567,7 @@ extern PKWIN32_THREAD_CALLOUT PspW32ThreadCallout;
 extern PKWIN32_JOB_CALLOUT PspW32JobCallout;
 extern PVOID PspSystemDllEntryPoint;
 extern PVOID PspSystemDllBase;
+extern ULONG PsEmbeddedNTMask;
 extern BOOLEAN PspUseJobSchedulingClasses;
 extern CHAR PspJobSchedulingClasses[PSP_JOB_SCHEDULING_CLASSES];
 extern ULONG PsRawPrioritySeparation;
