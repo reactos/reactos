@@ -8,7 +8,9 @@ extern "C" {
 
 /* TYPES *********************************************************************/
 
-struct _EPROCESS;
+extern ULONG_PTR ExPoolCodeStart, ExPoolCodeEnd;
+extern ULONG_PTR MmPoolCodeStart, MmPoolCodeEnd;
+extern ULONG_PTR MmPteCodeStart, MmPteCodeEnd;
 
 extern PMMSUPPORT MmKernelAddressSpace;
 extern PFN_COUNT MiFreeSwapPages;
