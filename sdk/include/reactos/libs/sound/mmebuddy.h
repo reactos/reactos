@@ -20,6 +20,21 @@
 #ifndef ROS_AUDIO_MMEBUDDY_H
 #define ROS_AUDIO_MMEBUDDY_H
 
+#define InterlockedDecrementUL(Addend) \
+   (ULONG)InterlockedDecrement((PLONG)(Addend))
+
+#define InterlockedIncrementUL(Addend) \
+   (ULONG)InterlockedIncrement((PLONG)(Addend))
+
+#define InterlockedExchangeUL(Target, Value) \
+   (ULONG)InterlockedExchange((PLONG)(Target), (LONG)(Value))
+
+#define InterlockedExchangeAddUL(Addend, Value) \
+   (ULONG)InterlockedExchangeAdd((PLONG)(Addend), (LONG)(Value))
+
+#define InterlockedCompareExchangeUL(Destination, Exchange, Comperand) \
+   (ULONG)InterlockedCompareExchange((PLONG)(Destination), (LONG)(Exchange), (LONG)(Comperand))
+
 /*
     Some memory allocation helper macros
 */
@@ -314,8 +329,62 @@ typedef struct _SOUND_DEVICE_INSTANCE
     HANDLE hNotifyEvent;
     HANDLE hStopEvent;
     HANDLE hResetEvent;
+
+    /* Everything below is related to Vista+ WaveRT streaming only */
+
+    /* WaveRT streaming enabling/disabling */
+    BOOL bClosed;
+    BOOL LegacyStreaming;
+    BOOL RTStreamingEnabled;
+
+    /* WaveRT thread and notification handles */
+    HANDLE hRTStreamingThread;
+    HANDLE hRTStreamingCompletionThread;
+    HANDLE hNotifyRTStreamingEvent;
+    HANDLE hNotifyRTStreamingStopEvent;
+    HANDLE hNotifyRTStreamingCompletionStopEvent;
+    HANDLE hNotifyRTStreamingCompletionEvent;
+
+    /* Protects the completion and capture request lists and the start of playback */
+    CRITICAL_SECTION RTStreamingLock;
+    BOOL RTStreamingLockInitialized;
+    LIST_ENTRY RTStreamingCompletionList;           /* Requests to complete, in order */
+    LIST_ENTRY RTStreamingCaptureList;              /* Capture requests waiting for data */
+    volatile ULONG RTStreamingCompletionsPending;   /* Queued and not yet completed */
+    volatile ULONG RTStreamingCommitActive;         /* Commits touching the ring right now */
+
+    /* WaveRT buffer, filled or read in two halves on the notifications */
+    PUCHAR RTStreamingBuffer;
+    ULONG RTStreamingBufferLength;
+    ULONG RTStreamingHalfLength;                    /* Block aligned half of the buffer */
+    volatile ULONG RTStreamingBufferOffset;         /* Half to service on the next notification */
+    ULONG RTStreamingHalfData[2];                   /* Stream bytes in each half (render) */
+    ULONG RTStreamingBytesPerSec;
+    LONGLONG RTStreamingPeriodTicks;                /* Duration of a half in performance counter ticks */
+    LARGE_INTEGER RTStreamingLastWake;              /* Last notification, performance counter */
+    volatile ULONG RTStreamingPeriodCount;          /* Notifications since the start */
+    volatile ULONG RTStreamingLastDataPeriod;       /* Notification which wrote the last stream data */
+    volatile ULONG RTStreamingBytesPlayed;          /* Bytes played (render) or delivered (capture) */
+    volatile ULONG RTStreamingLastPosition;         /* Keeps the reported position monotonic */
+    volatile ULONG RTStreamingUnderrunCount;
+    volatile ULONG RTStreamingUnderrunBytes;
+    volatile ULONG RTStreamingOverrunBytes;
+    BOOL RTStreamingRunning;                        /* Pin is in KSSTATE_RUN */
+
+    PUCHAR RTStreamingShadowBuffer;
+    ULONG RTStreamingShadowBufferLength;
+    volatile ULONG RTStreamingShadowBufferBytesUsed;
+    ULONG RTStreamingShadowBufferReadOffset;
+    ULONG RTStreamingShadowBufferWriteOffset;
+
     BOOL ResetInProgress;
     BOOL bPaused;
+    BOOL bStarted;                                  /* RT pin is primed and in PAUSE or RUN */
+
+    /* Protects HeadWaveHeader, TailWaveHeader and the lpNext links */
+    CRITICAL_SECTION QueueLock;
+    volatile ULONG StreamingRequests;               /* Serializes the streaming thread */
+
 } SOUND_DEVICE_INSTANCE, *PSOUND_DEVICE_INSTANCE;
 
 /* This lives in WAVEHDR.reserved */
@@ -632,7 +701,6 @@ MMRESULT
 WriteWaveHeader(
     IN  PSOUND_DEVICE_INSTANCE SoundDeviceInstance,
     IN  PWAVEHDR Header);
-
 
 /*
     wave/streaming.c
