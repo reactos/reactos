@@ -2,15 +2,12 @@
 function(add_bootvid _target _configfile)
     cmake_parse_arguments(_bviddata "" "NAME_ON_CD" "SOURCES" ${ARGN})
 
-    # Handle the spec file for the dll name
-    spec2def(${_target}.dll bootvid.spec ADD_IMPORTLIB)
-
     # Set default values for the version resource file
     set(REACTOS_STR_INTERNAL_NAME "$<TARGET_NAME:${_target}>")
     set(REACTOS_STR_ORIGINAL_FILENAME "$<TARGET_FILE_NAME:${_target}>")
 
     # Include the per-target definitions:
-    # NO_VIDEO_GRAPHICS, COMPILE_DEFINITIONS, MODULE_HEADER, and SOURCE
+    # NO_VIDEO_GRAPHICS, COMPILE_DEFINITIONS, MODULE_HEADER, SPECFILE, and SOURCE
     include(${_configfile})
     list(APPEND SOURCE ${_bviddata_SOURCES})
 
@@ -37,6 +34,12 @@ function(add_bootvid _target _configfile)
     configure_file(bootvid.rc ${CMAKE_CURRENT_BINARY_DIR}/${_target}.rc)
     file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${_target}.rc
                    INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_target}.rc) # TARGET ${_target}
+
+    # Handle the spec file for the dll name
+    if(NOT SPECFILE)
+        set(SPECFILE bootvid.spec)
+    endif()
+    spec2def(${_target}.dll ${SPECFILE} ADD_IMPORTLIB)
 
     # Create the actual target
     add_library(${_target} MODULE
@@ -71,6 +74,7 @@ if(ARCH STREQUAL "i386")
 endif()
 if((ARCH STREQUAL "i386") OR (ARCH STREQUAL "amd64"))
     add_bootvid(bootvid i386/pc/vgabvid.cmake NAME_ON_CD ${VGABVID_NAME_ON_CD})
+    add_bootvid(txtbootvid i386/pc/vgatxtbv.cmake)
 elseif(ARCH STREQUAL "arm")
     add_bootvid(bootvid arm/armbvid.cmake)
 endif()
