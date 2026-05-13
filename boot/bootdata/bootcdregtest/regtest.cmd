@@ -7,7 +7,7 @@ set WINETEST_PLATFORM=reactos
 :: Exit right after that, because Explorer processes the Run key right after RunOnce and therefore picks up regtest.cmd a second time during the first boot.
 reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v regtest
 if "%errorlevel%"=="1" (
-    reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v regtest /t REG_SZ /d "%SystemRoot%\system32\cmd.exe /c regtest.cmd"
+    reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v regtest /t REG_SZ /d "%SystemRoot%\system32\cmd.exe /c \"%WINDIR%\bin\regtest.cmd\""
     exit 0
 )
 

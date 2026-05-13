@@ -49,7 +49,7 @@ LocaleID = 409
 
 ; Enable this section to automatically launch programs after 3rd boot.
 [GuiRunOnce]
-%SystemRoot%\system32\cmd.exe /c "regtest.cmd"
+%SystemRoot%\system32\cmd.exe /c "%WINDIR%\bin\regtest.cmd"
 
 [Display]
 BitsPerPel = 16
