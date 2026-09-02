@@ -299,6 +299,15 @@ extern POBJECT_TYPE NTSYSAPI PsJobType;
 #if (NTDDI_VERSION >= NTDDI_WIN10_RS1)
 #define CT_DISABLE_DYNAMIC_CODE_OPT_OUT_BIT     0x00040000UL
 #define CT_EXPLICIT_CASE_SENSITIVITY_BIT        0x00080000UL
+#elif defined(__REACTOS__) // Support per-thread case-sensitivity on pre-NT10-RS1 ReactOS
+    #if (NTDDI_VERSION >= NTDDI_WIN10) /*&& < NTDDI_WIN10_RS1*/ || \
+       ((NTDDI_VERSION >= NTDDI_WIN7) && (NTDDI_VERSION < NTDDI_WIN8))
+    #define CT_EXPLICIT_CASE_SENSITIVITY_BIT    0x00040000UL
+    #elif (NTDDI_VERSION >= NTDDI_LONGHORN) /*|| (>= NTDDI_WIN8 && < NTDDI_WIN10)*/
+    #define CT_EXPLICIT_CASE_SENSITIVITY_BIT    0x00020000UL
+    #else
+    #define CT_EXPLICIT_CASE_SENSITIVITY_BIT    0x00000200UL
+    #endif
 #endif
 #if (NTDDI_VERSION >= NTDDI_WIN10_RS2)
 #define CT_PICO_NOTIFY_EXIT_BIT                 0x00100000UL
@@ -1443,6 +1452,8 @@ typedef struct _ETHREAD
 #if (NTDDI_VERSION >= NTDDI_WIN10_RS1)
             ULONG DisableDynamicCodeOptOut:1;
             ULONG ExplicitCaseSensitivity:1;
+#elif defined(__REACTOS__) // Support per-thread case-sensitivity on pre-NT10-RS1 ReactOS
+            ULONG ExplicitCaseSensitivity:1;
 #endif
 #if (NTDDI_VERSION >= NTDDI_WIN10_RS2)
             ULONG PicoNotifyExit:1;
@@ -1469,9 +1480,12 @@ typedef struct _ETHREAD
 #elif (NTDDI_VERSION >= NTDDI_WIN10_RS1)
             ULONG ReservedCrossThreadFlags:12;
 #elif (NTDDI_VERSION >= NTDDI_WIN10)
-            ULONG ReservedCrossThreadFlags:14;
+            ULONG ReservedCrossThreadFlags:13; // 14; see below
 #elif (NTDDI_VERSION >= NTDDI_WIN8)
-            ULONG ReservedCrossThreadFlags:15;
+            ULONG ReservedCrossThreadFlags:14; // 15; see below
+#endif
+#if !defined(__REACTOS__) && (NTDDI_VERSION >= NTDDI_WIN8) && (NTDDI_VERSION < NTDDI_WIN10_RS1)
+            ULONG :1; // Reserve the bit not used by ExplicitCaseSensitivity.
 #endif
         };
         ULONG CrossThreadFlags;
