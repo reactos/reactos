@@ -12,66 +12,61 @@
 
 static const struct _B57XX_DEVICE
 {
-    USHORT DeviceID1;
-    USHORT DeviceID2;
-    USHORT DeviceID3;
-    USHORT SubsystemID;
+    USHORT DeviceID;
+    USHORT DeviceType;
 } Devices[] =
 {
-    [B5700]  = { 0x1644 },
-    [B5701]  = { 0x1645 },
-    [B5702]  = { 0x16A6, 0x1646, 0x16C6 },
-    [B5703S] = { 0x16C7, 0x1647, 0x16A7, 0x000A },
-    [B5703C] = { 0x16C7, 0x1647, 0x16A7 },
-    [B5704C] = { 0x1648 },
-    [B5704S] = { 0x16A8, 0x1649 },
-    [B5705]  = { 0x1653, 0x1654 },
-    [B5705M] = { 0x165D, 0x165E },
-    [B5788]  = { 0x169C },
-    [B5721]  = { 0x1659 },
-    [B5751]  = { 0x1677 },
-    [B5751M] = { 0x167D },
-    [B5752]  = { 0x1600 },
-    [B5752M] = { 0x1601 },
-    [B5714C] = { 0x1668 },
-    [B5714S] = { 0x1669 },
-    [B5715C] = { 0x1678 },
-    [B5715S] = { 0x1679 },
-    [B5722] =  { 0x165A },
-    [B5755] =  { 0x167B },
-    [B5755M] = { 0x1673 },
-    [B5754] =  { 0x167A },
-    [B5754M] = { 0x1672 },
-    [B5756M] = { 0x1674 },
-    [B5757] =  { 0x1670 },
-    [B5786] =  { 0x169A },
-    [B5787] =  { 0x169B },
-    [B5787M] = { 0x1693 },
-    [B5784M] = { 0x1698 },
-    [B5764M] = { 0x1684 },
+    { 0x1644, B5700 },
+    { 0x1645, B5701 },
+
+    { 0x16A6, B5702 },
+    { 0x1646, B5702 },
+    { 0x16C6, B5702 },
+
+    { 0x16C7, B5703C },
+    { 0x1647, B5703C },
+    { 0x16A7, B5703C },
+
+    { 0x1648, B5704C },
+
+    { 0x16A8, B5704S },
+    { 0x1649, B5704S },
+
+    { 0x1653, B5705 },
+    { 0x1654, B5705 },
+
+    { 0x165D, B5705M },
+    { 0x165E, B5705M },
+
+    { 0x169C, B5788  },
+    { 0x1659, B5721  },
+    { 0x1677, B5751  },
+    { 0x167D, B5751M },
+    { 0x1600, B5752  },
+    { 0x1601, B5752M },
+    { 0x1668, B5714C },
+    { 0x1669, B5714S },
+    { 0x1678, B5715C },
+    { 0x1679, B5715S },
+    { 0x165A, B5722  },
+    { 0x167B, B5755  },
+    { 0x1673, B5755M },
+    { 0x167A, B5754  },
+    { 0x1672, B5754M },
+    { 0x1674, B5756M },
+    { 0x1670, B5757  },
+    { 0x169A, B5786  },
+    { 0x169B, B5787  },
+    { 0x1693, B5787M },
+    { 0x1698, B5784M },
+    { 0x1684, B5764M },
 };
 
 /* NIC FUNCTIONS **********************************************************************************/
 
-BOOLEAN
-NICIsDevice(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG DeviceIDListLength,
-    _In_reads_(DeviceIDListLength) const B57XX_DEVICE_ID DeviceIDList[])
-{
-    for (UINT i = 0; i < DeviceIDListLength; i++)
-    {
-        if (DeviceIDList[i] == Adapter->DeviceID)
-        {
-            return TRUE;
-        }
-    }
-    return FALSE;
-}
-
 _Check_return_
 NDIS_STATUS
-NICConfigureAdapter(
+NICRecognizeHardware(
     _In_ PB57XX_ADAPTER Adapter)
 {
     UINT i;
@@ -80,27 +75,48 @@ NICConfigureAdapter(
 
     ASSERT(Adapter->PciState.DeviceID != 0);
 
+    if (Adapter->PciState.VendorID != B57XX_VENDORID_BROADCOM)
+    {
+        NDIS_MinDbgPrint("Could not identify device\n");
+        return NDIS_STATUS_NOT_RECOGNIZED;
+    }
+
     for (i = 0; i < RTL_NUMBER_OF(Devices); i++)
     {
-        if ((Devices[i].DeviceID1 == Adapter->PciState.DeviceID ||
-             Devices[i].DeviceID2 == Adapter->PciState.DeviceID ||
-             Devices[i].DeviceID3 == Adapter->PciState.DeviceID) &&
-            (Devices[i].SubsystemID == 0 ||
-             Devices[i].SubsystemID == Adapter->PciState.SubSystemID))
+        if (Devices[i].DeviceID == Adapter->PciState.DeviceID)
         {
-            Adapter->DeviceID = i;
+            Adapter->DeviceID = Devices[i].DeviceType;
             break;
         }
     }
     if (i == RTL_NUMBER_OF(Devices))
     {
-        NDIS_MinDbgPrint("Could not identify device\n");
-        return NDIS_STATUS_FAILURE;
+        NDIS_MinDbgPrint("Could not identify device 0x%4X\n", Adapter->PciState.DeviceID);
+        return NDIS_STATUS_NOT_RECOGNIZED;
     }
 
-    Adapter->B5705Plus = !NICISDEVICE(Adapter, B5700, B5701, B5702, B5703C, B5703S, B5704C, B5704S);
-    Adapter->B5721Plus = Adapter->B5705Plus && !NICISDEVICE(Adapter, B5705, B5705M, B5788);
-    Adapter->IsSerDes = NICISDEVICE(Adapter, B5703S, B5704S, B5714S, B5715S);
+    if ((Adapter->DeviceID == B5703C) && (Adapter->PciState.SubSystemID == 0x000A))
+    {
+        Adapter->DeviceID = B5703S;
+    }
+
+    Adapter->B5705Plus = Adapter->DeviceID != B5700 &&
+                         Adapter->DeviceID != B5701 &&
+                         Adapter->DeviceID != B5702 &&
+                         Adapter->DeviceID != B5703C &&
+                         Adapter->DeviceID != B5703S &&
+                         Adapter->DeviceID != B5704C &&
+                         Adapter->DeviceID != B5704S;
+
+    Adapter->B5721Plus = Adapter->B5705Plus &&
+                         Adapter->DeviceID != B5705 &&
+                         Adapter->DeviceID != B5705M &&
+                         Adapter->DeviceID != B5788;
+
+    Adapter->IsSerDes = Adapter->DeviceID == B5703S ||
+                        Adapter->DeviceID == B5704S ||
+                        Adapter->DeviceID == B5714S ||
+                        Adapter->DeviceID == B5715S;
 
     Alignment = Adapter->PciState.CacheLineSize;
     Alignment = ALIGN_UP_BY(Alignment, 8);
@@ -109,15 +125,27 @@ NICConfigureAdapter(
     Adapter->MaxFrameSize = PAYLOAD_SIZE_STANDARD + AdditionalFrameSize;
 
     Adapter->StandardProducer.FrameBufferLength = ALIGN_UP_BY(Adapter->MaxFrameSize, Alignment);
-    Adapter->StandardProducer.Count = NICISDEVICE(Adapter, B5705) ? 512 : NUM_RX_BUFFER_DESCRIPTORS;
+    Adapter->StandardProducer.Count = Adapter->DeviceID == B5705 ? 512 : NUM_RX_BUFFER_DESCRIPTORS;
     Adapter->StandardProducer.Index = Adapter->StandardProducer.Count - 1;
 
     /* Receive consumer rings */
-    Adapter->ReturnConsumer[0].Count = NICISDEVICE(Adapter, B5705) ?
-                                       512 : NUM_RX_RETURN_DESCRIPTORS;
+    Adapter->ReturnConsumer[0].Count = Adapter->DeviceID == B5705 ? 512 : NUM_RX_RETURN_DESCRIPTORS;
 
     /* Send producer rings */
     Adapter->SendProducer[0].Count = NUM_TX_BUFFER_DESCRIPTORS;
+
+    NDIS_MinDbgPrint("Starting controller %04X:%04X.%02X-%04X.%04X \n",
+                     Adapter->PciState.VendorID,
+                     Adapter->PciState.DeviceID,
+                     Adapter->PciState.RevisionID,
+                     Adapter->PciState.SubVendorID,
+                     Adapter->PciState.SubSystemID);
+    NDIS_MinDbgPrint("ID %u, ASIC PID REV %08lX %08lX %08lX %08lX\n",
+                     Adapter->DeviceID,
+                     B57XXReadPciConfig32(Adapter, B57XX_REG_MISC_HOST_CTRL),
+                     B57XXReadPciConfig32(Adapter, B57XX_REG_ASIC_PID_REV_GEN2),
+                     B57XXReadPciConfig32(Adapter, B57XX_REG_ASIC_PID_REV_GEN15),
+                     B57XXReadPciConfig32(Adapter, B57XX_REG_ASIC_PID_REV));
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -145,7 +173,7 @@ NICPowerOn(
     /* Initialization Procedure step 3 should be done already (Save select PCI registers) */
 
     /* Initialization Procedure step 4: Acquire the NVRAM lock */
-    if (!NICISDEVICE(Adapter, B5700, B5701))
+    if (Adapter->DeviceID != B5700 && Adapter->DeviceID != B5701)
     {
         B57XXEnableReg(Adapter, B57XX_REG_SOFT_ARB, B57XX_SOFT_ARB_REQSET1);
         for (n = 0; n < MAX_ATTEMPTS; n++)
@@ -209,13 +237,17 @@ NICSoftReset(
     /* Initialization Procedure step 6: Prepare firmware for reset */
     B57XXWriteMemInd(Adapter, B57XX_ADDR_FW_MAILBOX, B57XX_CONST_T3_MAGIC_NUMBER);
 
-    if (NICISDEVICE(Adapter, B5752))
+    if (Adapter->DeviceID == B5752)
     {
         B57XXWriteReg(Adapter, B57XX_REG_FASTBOOT_COUNTER, 0);
     }
 
     /* Initialization Procedure step 7: Reset the core clocks */
-    if (NICISDEVICE(Adapter, B5751, B5751M, B5721, B5752, B5752M))
+    if (Adapter->DeviceID == B5751 ||
+        Adapter->DeviceID == B5751M ||
+        Adapter->DeviceID == B5721 ||
+        Adapter->DeviceID == B5752 ||
+        Adapter->DeviceID == B5752M)
     {
         B57XXEnableReg(Adapter,
                        B57XX_REG_PCI_CLOCK,
@@ -260,7 +292,7 @@ NICSoftReset(
     B57XXEnableReg(Adapter, B57XX_REG_MEM_ARB_MODE, B57XX_MEM_ARB_MODE_ENABLE);
 
     /* Initialization Procedure step 13: Enable External Memory */
-    if (NICISDEVICE(Adapter, B5700))
+    if (Adapter->DeviceID == B5700)
     {
         // TODO B5700 External memory config
         // If you have one of these, please let me know
@@ -349,15 +381,18 @@ NICSoftReset(
 
     /* Initialization Procedure step 27: Set the default PCI Command Encoding R/W Transactions */
     Value = B57XXReadRegInd(Adapter, B57XX_REG_PCI_STATE);
-    if (NICISDEVICE(Adapter, B5700, B5701))
+    if (Adapter->DeviceID == B5700 || Adapter->DeviceID == B5701)
     {
         Value = (Value & B57XX_PCI_STATE_BUSMODE) ? 0x761B000F : 0x763F000F;
     }
-    else if (NICISDEVICE(Adapter, B5702))
+    else if (Adapter->DeviceID == B5702)
     {
         Value = 0x763F000F;
     }
-    else if (NICISDEVICE(Adapter, B5703C, B5703S, B5704C, B5704S))
+    else if (Adapter->DeviceID == B5703C ||
+             Adapter->DeviceID == B5703S ||
+             Adapter->DeviceID == B5704C ||
+             Adapter->DeviceID == B5704S)
     {
         if (Value & B57XX_PCI_STATE_BUSMODE)
         {
@@ -365,11 +400,16 @@ NICSoftReset(
         }
         Value = 0x763F0000;
     }
-    else if (NICISDEVICE(Adapter, B5705, B5705M, B5788))
+    else if (Adapter->DeviceID == B5705 ||
+             Adapter->DeviceID == B5705M ||
+             Adapter->DeviceID == B5788)
     {
         Value = 0x763F0000;
     }
-    else if (NICISDEVICE(Adapter, B5714C, B5714S, B5715C, B5715S))
+    else if (Adapter->DeviceID == B5714C ||
+             Adapter->DeviceID == B5714S ||
+             Adapter->DeviceID == B5715C ||
+             Adapter->DeviceID == B5715S)
     {
         Value = 0x76144000;
     }
@@ -397,18 +437,21 @@ NICSoftReset(
     B57XXWriteRegInd(Adapter, B57XX_REG_MISC_CONFIG, Value);
 
     /* Initialization Procedure step 33: MAC local memory pool */
-    if (NICISDEVICE(Adapter, B5700))
+    if (Adapter->DeviceID == B5700)
     {
         B57XXEnableRegInd(Adapter, B57XX_REG_MISC_LOCAL_CTRL, B57XX_MISC_LOCAL_CTRL_EXTMEM);
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_BASE, 0x20000);
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_LENGTH, 0); // FIXME for B5700
     }
-    if (NICISDEVICE(Adapter, B5701, B5702, B5703C, B5703S))
+    if (Adapter->DeviceID == B5701 ||
+        Adapter->DeviceID == B5702 ||
+        Adapter->DeviceID == B5703C ||
+        Adapter->DeviceID == B5703S)
     {
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_BASE, 0x8000);
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_LENGTH, 0x18000);
     }
-    else if (NICISDEVICE(Adapter, B5704C, B5704S))
+    else if (Adapter->DeviceID == B5704C || Adapter->DeviceID == B5704S)
     {
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_BASE, 0x10000);
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_LENGTH, 0x10000);
@@ -502,7 +545,7 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 43: Mini Receive Buffer Ring (disable) */
-    if (NICISDEVICE(Adapter, B5700))
+    if (Adapter->DeviceID == B5700)
     {
         Adapter->MiniProducer.RingControlBlock.Flags = B57XX_RCB_FLAG_RING_DISABLED;
         Adapter->MiniProducer.RingControlBlock.NICRingAddress = B57XX_ADDR_RECEIVE_MINI_RINGS;
@@ -701,7 +744,7 @@ NICSoftReset(
 
     /* Initialization Procedure step 79: Configure General Miscellaneous Local Control */
     Value = B57XX_MISC_LOCAL_CTRL_INTATTN | B57XX_MISC_LOCAL_CTRL_SEEPROM;
-    if (NICISDEVICE(Adapter, B5752))
+    if (Adapter->DeviceID == B5752)
     {
         Value |= B57XX_MISC_LOCAL_CTRL_GPIOO3;
     }

@@ -262,7 +262,10 @@ typedef enum _B57XX_DEVICE_ID
 #define B57XX_REG_MEM_BASE              0x007C  /* ULong */
 #define B57XX_REG_REG_DATA              0x0080  /* ULong */
 #define B57XX_REG_MEM_DATA              0x0084  /* ULong */
+#define B57XX_REG_ASIC_PID_REV          0x00BC  /* ULong */
 #define B57XX_REG_DEVICE_CTRL           0x00D8  /* UShort */
+#define B57XX_REG_ASIC_PID_REV_GEN2     0x00F4  /* ULong */
+#define B57XX_REG_ASIC_PID_REV_GEN15    0x00FC  /* ULong */
 #define B57XX_REG_ADV_ERROR_CAPABILITY  0x0100  /* ULong */
 #define B57XX_REG_UNCORRET_ERROR_STATUS 0x0104  /* ULong */
 #define B57XX_REG_UNCORRET_ERROR_MASK   0x0108  /* ULong */
@@ -423,6 +426,9 @@ typedef enum _B57XX_DEVICE_ID
 #define B57XX_MBOX_TXP_HOST_RING_INDEX4 0x318
 #define B57XX_MBOX_TXP_HOST_RING_INDEX4 0x318
 #define B57XX_MBOX_TXP_NIC_RING_INDEX1  0x380
+
+/* B57XX_REG_VENDORID */
+#define B57XX_VENDORID_BROADCOM     0x14E4
 
 /* B57XX_COMMAND */
 #define B57XX_COMMAND_MEMSPACE      BIT(1)  /* Memory Space, R/W */
