@@ -10,7 +10,7 @@
 #define NDEBUG
 #include <debug.h>
 
-static NDIS_OID SupportedOidList[] =
+static const NDIS_OID SupportedOidList[] =
 {
     /* Required OIDs */
     OID_GEN_SUPPORTED_LIST,
@@ -38,10 +38,10 @@ static NDIS_OID SupportedOidList[] =
     OID_802_3_PERMANENT_ADDRESS,
     OID_802_3_CURRENT_ADDRESS,
     OID_802_3_MAXIMUM_LIST_SIZE,
-    
+
     /* Optional OIDs */
     OID_GEN_PHYSICAL_MEDIUM,
-    
+
     /* PnP and Power Management */
     OID_PNP_CAPABILITIES,
 
@@ -51,7 +51,7 @@ static NDIS_OID SupportedOidList[] =
     OID_GEN_XMIT_ERROR,
     OID_GEN_RCV_ERROR,
     OID_GEN_RCV_NO_BUFFER,
-    
+
     /* Optional statistics */
     OID_GEN_DIRECTED_FRAMES_XMIT,
     OID_GEN_MULTICAST_FRAMES_XMIT,
@@ -63,15 +63,16 @@ static NDIS_OID SupportedOidList[] =
 
 NDIS_STATUS
 NTAPI
-MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
-                         _In_ NDIS_OID Oid,
-                         _In_ PVOID InformationBuffer,
-                         _In_ ULONG InformationBufferLength,
-                         _Out_ PULONG BytesWritten,
-                         _Out_ PULONG BytesNeeded)
+MiniportQueryInformation(
+    _In_ NDIS_HANDLE MiniportAdapterContext,
+    _In_ NDIS_OID Oid,
+    _In_ PVOID InformationBuffer,
+    _In_ ULONG InformationBufferLength,
+    _Out_ PULONG BytesWritten,
+    _Out_ PULONG BytesNeeded)
 {
+    PB57XX_ADAPTER Adapter = MiniportAdapterContext;
     NDIS_STATUS Status = NDIS_STATUS_SUCCESS;
-    PB57XX_ADAPTER Adapter = (PB57XX_ADAPTER)MiniportAdapterContext;
     union _GENERIC_INFORMATION
     {
         USHORT UShort;
@@ -80,13 +81,13 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
         NDIS_MEDIUM Medium;
         NDIS_PNP_CAPABILITIES PMCapabilities;
     } GenericInfo;
-    PVOID CopySource = &GenericInfo;
+    const VOID* CopySource = &GenericInfo;
     ULONG CopyLength = sizeof(ULONG);
 
     switch (Oid)
     {
         case OID_GEN_SUPPORTED_LIST:
-            CopySource = (PVOID)SupportedOidList;
+            CopySource = SupportedOidList;
             CopyLength = sizeof(SupportedOidList);
             break;
 
@@ -98,7 +99,7 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
             NDIS_MinDbgPrint("Hardware status: %d\n", Adapter->HardwareStatus);
             GenericInfo.ULong = (ULONG)Adapter->HardwareStatus;
             break;
-        
+
         case OID_GEN_MEDIA_SUPPORTED:
         case OID_GEN_MEDIA_IN_USE:
         {
@@ -125,7 +126,8 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
             break;
 
         case OID_GEN_LINK_SPEED:
-            switch (Adapter->LinkStatus & (0b111 << 8))
+        {
+            switch (Adapter->LinkStatus & B57XX_MASK_PHY_AUX_STATUS_MODE)
             {
                 case B57XX_PHY_AUX_STATUS_MODE_10TH:
                 case B57XX_PHY_AUX_STATUS_MODE_10TF:
@@ -142,9 +144,11 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
                     break;
                 default:
                     GenericInfo.ULong = 0;
+                    break;
             }
             GenericInfo.ULong *= 10000;
             break;
+        }
 
         case OID_GEN_TRANSMIT_BUFFER_SPACE:
             GenericInfo.ULong = Adapter->MaxFrameSize;
@@ -163,7 +167,7 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
 
         case OID_GEN_VENDOR_DESCRIPTION:
         {
-            static UCHAR VendorDesc[] = "ReactOS Team";
+            static const CHAR VendorDesc[] = "ReactOS Team";
             CopySource = VendorDesc;
             CopyLength = sizeof(VendorDesc);
             break;
@@ -200,23 +204,23 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
             GenericInfo.ULong = Adapter->LinkStatus & B57XX_PHY_AUX_STATUS_LINKSTATUS ?
                                 NdisMediaStateConnected : NdisMediaStateDisconnected;
             break;
-        
+
         case OID_802_3_PERMANENT_ADDRESS:
         case OID_802_3_CURRENT_ADDRESS:
             CopySource = Adapter->MACAddresses[0];
             CopyLength = IEEE_802_ADDR_LENGTH;
             break;
-        
+
         case OID_GEN_PHYSICAL_MEDIUM:
             GenericInfo.ULong = NdisPhysicalMedium802_3;
             break;
-        
+
         case OID_PNP_CAPABILITIES:
             CopyLength = sizeof(NDIS_PNP_CAPABILITIES);
 
             Status = NICFillPowerManagementCapabilities(Adapter, &GenericInfo.PMCapabilities);
             break;
-        
+
         case OID_GEN_XMIT_OK:
         case OID_GEN_RCV_OK:
         case OID_GEN_XMIT_ERROR:
@@ -245,15 +249,14 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
             else
             {
                 *BytesWritten = 0;
-                Status = NDIS_STATUS_BUFFER_TOO_SHORT;
-                goto Exit;
+                return NDIS_STATUS_BUFFER_TOO_SHORT;
             }
-            Status = NDIS_STATUS_SUCCESS;
-            goto Exit;
+
+            return NDIS_STATUS_SUCCESS;
         }
 
         default:
-            NDIS_MinDbgPrint("Unknown OID 0x%x\n", Oid);
+            NDIS_MinDbgPrint("Unknown OID 0x%lx\n", Oid);
             Status = NDIS_STATUS_NOT_SUPPORTED;
             break;
     }
@@ -279,34 +282,34 @@ MiniportQueryInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
         *BytesNeeded = 0;
     }
 
-    NDIS_MinDbgPrint("Query OID 0x%x: %s(0x%x) (%d, %d)\n",
+    NDIS_MinDbgPrint("Query OID 0x%lx: %s(0x%lx) (%lu, %lu)\n",
                      Oid,
                      Status == NDIS_STATUS_SUCCESS ? "Completed" : "Failed",
-                     Status,
+                     (ULONG)Status,
                      *BytesWritten,
                      *BytesNeeded);
-    
 
-Exit:
     return Status;
 }
 
 NDIS_STATUS
 NTAPI
-MiniportSetInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
-                       _In_ NDIS_OID Oid,
-                       _In_ PVOID InformationBuffer,
-                       _In_ ULONG InformationBufferLength,
-                       _Out_ PULONG BytesRead,
-                       _Out_ PULONG BytesNeeded)
+MiniportSetInformation(
+    _In_ NDIS_HANDLE MiniportAdapterContext,
+    _In_ NDIS_OID Oid,
+    _In_ PVOID InformationBuffer,
+    _In_ ULONG InformationBufferLength,
+    _Out_ PULONG BytesRead,
+    _Out_ PULONG BytesNeeded)
 {
+    PB57XX_ADAPTER Adapter = MiniportAdapterContext;
     NDIS_STATUS Status = NDIS_STATUS_SUCCESS;
-    PB57XX_ADAPTER Adapter = (PB57XX_ADAPTER)MiniportAdapterContext;
     ULONG GenericULong;
 
     switch (Oid)
     {
         case OID_GEN_CURRENT_PACKET_FILTER:
+        {
             if (InformationBufferLength < sizeof(ULONG))
             {
                 *BytesRead = 0;
@@ -340,13 +343,15 @@ MiniportSetInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
             Status = NICApplyPacketFilter(Adapter);
             if (Status != NDIS_STATUS_SUCCESS)
             {
-                NDIS_MinDbgPrint("Failed to apply new packet filter (0x%x)\n", Status);
+                NDIS_MinDbgPrint("Failed to apply new packet filter (0x%lx)\n", (ULONG)Status);
                 break;
             }
 
             break;
+        }
 
         case OID_GEN_CURRENT_LOOKAHEAD:
+        {
             if (InformationBufferLength < sizeof(ULONG))
             {
                 *BytesRead = 0;
@@ -363,8 +368,10 @@ MiniportSetInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
             }
 
             break;
+        }
 
         case OID_802_3_MULTICAST_LIST:
+        {
             if (InformationBufferLength % IEEE_802_ADDR_LENGTH)
             {
                 *BytesRead = 0;
@@ -388,9 +395,10 @@ MiniportSetInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
 
             NICUpdateMulticastList(Adapter);
             break;
+        }
 
         default:
-            NDIS_MinDbgPrint("Unknown OID 0x%x\n", Oid);
+            NDIS_MinDbgPrint("Unknown OID 0x%lx\n", Oid);
             Status = NDIS_STATUS_NOT_SUPPORTED;
             *BytesRead = 0;
             *BytesNeeded = 0;
@@ -402,11 +410,11 @@ MiniportSetInformation(_In_ NDIS_HANDLE MiniportAdapterContext,
         *BytesRead = InformationBufferLength;
         *BytesNeeded = 0;
     }
-    
-    NDIS_MinDbgPrint("Set Info on OID 0x%x: %s(0x%x) (%d, %d)\n",
+
+    NDIS_MinDbgPrint("Set Info on OID 0x%lx: %s(0x%lx) (%lu, %lu)\n",
                      Oid,
                      Status == NDIS_STATUS_SUCCESS ? "Completed" : "Failed",
-                     Status,
+                     (ULONG)Status,
                      *BytesRead,
                      *BytesNeeded);
 
