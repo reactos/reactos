@@ -144,7 +144,7 @@ IspResetAsic(
     QL_WAIT(10);
 
     /* Wait for a second */
-    for (i = 100000; i > 0; i--)
+    for (i = 1000000 / 10; i > 0; i--)
     {
         if ((QL_READ(HwExt, QL_REG_MAILBOX0) == 0) &&
             !(QL_READ(HwExt, QL_REG_INT_CTRL) & QL_IFACE_SOFT_RESET))
@@ -195,7 +195,7 @@ IspPutDataSegment32(
     _In_ STOR_SCATTER_GATHER_ELEMENT* __restrict SgElement)
 {
     ASSERT(SgElement->Length != 0);
-    ASSERT(SgElement->PhysicalAddress.HighPart == 0);
+    ASSERT(SgElement->PhysicalAddress.HighPart == 0); /* 32-bit DMA */
 
     DataSegment->Address = htole32(SgElement->PhysicalAddress.LowPart);
     DataSegment->Length = htole32(SgElement->Length);
@@ -249,13 +249,13 @@ IspMailboxSend(
     ParamBitmap = HwExt->InBitmap;
     for (i = RTL_NUMBER_OF(HwExt->Mailbox); i--; )
     {
-        if (ParamBitmap & (1 << i))
+        if (ParamBitmap & (1U << i))
             QL_WRITE(HwExt, QL_REG_MAILBOX0 + i * 2, HwExt->Mailbox[i]);
     }
     QL_WRITE(HwExt, QL_REG_HOST_CMD, QL_HC_SET_HOST_INT);
 
     /* Wait up to 100 ms for the active mailbox command to be completed by firmware */
-    for (i = 10000; i > 0; i--)
+    for (i = 100000 / 10; i > 0; i--)
     {
         IspHwInterrupt(HwExt);
         if (!(HwExt->InterruptFlags & ISP_INT_FLAG_MAILBOX_ACTIVE))
@@ -494,7 +494,7 @@ IspHandleAsynchronousEvent(
                     ParamBitmap = HwExt->OutBitmap;
                     for (i = RTL_NUMBER_OF(HwExt->Mailbox); i--; )
                     {
-                        if (ParamBitmap & (1 << i))
+                        if (ParamBitmap & (1U << i))
                             HwExt->Mailbox[i] = QL_READ(HwExt, QL_REG_MAILBOX0 + i * 2);
                     }
 
@@ -1031,6 +1031,7 @@ IspTranslateSrbToIocb(
             SegmentCount = Sgl->NumberOfElements;
 
             ASSERT((SegmentCount > 0) && (SegmentCount <= QL_SG_LIST_MAX_SEG_64));
+            __assume(SegmentCount > 0);
 
             if (SegmentCount > QL_IOCB_MAX_REQ_SEG_64)
             {
@@ -1058,6 +1059,7 @@ IspTranslateSrbToIocb(
             SegmentCount = Sgl->NumberOfElements;
 
             ASSERT((SegmentCount > 0) && (SegmentCount <= QL_SG_LIST_MAX_SEG_32));
+            __assume(SegmentCount > 0);
 
             if (SegmentCount > QL_IOCB_MAX_REQ_SEG_32)
             {
@@ -1693,9 +1695,9 @@ IspAllocateQueues(
         return FALSE;
 
     HwExt->RequestQueueBase = MemBlockVa;
-    HwExt->ResponseQueueBase = MemBlockVa + ISP_REQUEST_QUEUE_SIZE * QL_QENTRY_LEN;
-
     HwExt->RequestQueuePa = MemBlockPa;
+
+    HwExt->ResponseQueueBase = MemBlockVa + ISP_REQUEST_QUEUE_SIZE * QL_QENTRY_LEN;
     HwExt->ResponseQueuePa = MemBlockPa + ISP_REQUEST_QUEUE_SIZE * QL_QENTRY_LEN;
 
     return TRUE;

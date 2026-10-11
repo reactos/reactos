@@ -6,7 +6,7 @@
  */
 
 /*
- * Register definitions are derived from the Matthew Jacob's
+ * Hardware definitions are derived from the Matthew Jacob's
  * multiplatform driver for ISP chipsets.
  * Copyright (C) 2000-2007 by Matthew Jacob <mjacob@NetBSD.org>
  */
@@ -358,7 +358,7 @@
 #define QL_MBOX_STATUS_COMMAND_ERROR          0x4005
 #define QL_MBOX_STATUS_COMMAND_PARAM_ERROR    0x4006
 
-#define QL_MBOX_COMPLETED(Status)   ((Status) & 0x4000)
+#define QL_MBOX_COMPLETED(Status)   (((Status) & 0x4000) != 0)
 
 /*
  * Mailbox asynchronous event status codes
