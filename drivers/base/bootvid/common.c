@@ -328,7 +328,7 @@ VidBitBlt(
     PUCHAR BitmapOffset;
     ULONG PaletteCount;
 
-    /* Get the Bitmap Header */
+    /* Get the bitmap header */
     BitmapInfoHeader = (PBITMAPINFOHEADER)Buffer;
 
     /* Initialize the palette */
