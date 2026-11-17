@@ -19,7 +19,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     {
         case DLL_PROCESS_ATTACH:
             InitSystemDir();
-            //init_locale(hinstDLL);
+            init_locale(hinstDLL);
             break;
 
         case DLL_THREAD_ATTACH:
