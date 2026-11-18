@@ -151,11 +151,11 @@ MiniportQueryInformation(
         }
 
         case OID_GEN_TRANSMIT_BUFFER_SPACE:
-            GenericInfo.ULong = Adapter->MaxFrameSize;
+            GenericInfo.ULong = Adapter->MaxFrameSize * Adapter->SendProducer[0].Count;
             break;
 
         case OID_GEN_RECEIVE_BUFFER_SPACE:
-            GenericInfo.ULong = Adapter->MaxFrameSize;
+            GenericInfo.ULong = Adapter->MaxFrameSize * Adapter->StandardProducer.Count;
             break;
 
         case OID_GEN_VENDOR_ID:
@@ -189,15 +189,13 @@ MiniportQueryInformation(
             break;
 
         case OID_GEN_MAXIMUM_SEND_PACKETS:
-            GenericInfo.ULong = 1;
+            GenericInfo.ULong = Adapter->SendProducer[0].Count;
             break;
 
         case OID_GEN_MAC_OPTIONS:
-            GenericInfo.ULong = NDIS_MAC_OPTION_RECEIVE_SERIALIZED |
-                                NDIS_MAC_OPTION_COPY_LOOKAHEAD_DATA |
+            GenericInfo.ULong = NDIS_MAC_OPTION_COPY_LOOKAHEAD_DATA |
                                 NDIS_MAC_OPTION_TRANSFERS_NOT_PEND |
-                                NDIS_MAC_OPTION_NO_LOOPBACK |
-                                NDIS_MAC_OPTION_FULL_DUPLEX;
+                                NDIS_MAC_OPTION_NO_LOOPBACK;
             break;
 
         case OID_GEN_MEDIA_CONNECT_STATUS:
@@ -282,12 +280,12 @@ MiniportQueryInformation(
         *BytesNeeded = 0;
     }
 
-    NDIS_MinDbgPrint("Query OID 0x%lx: %s(0x%lx) (%lu, %lu)\n",
-                     Oid,
-                     Status == NDIS_STATUS_SUCCESS ? "Completed" : "Failed",
-                     (ULONG)Status,
-                     *BytesWritten,
-                     *BytesNeeded);
+    NDIS_DbgPrint(MID_TRACE, ("Query OID 0x%lx: %s(0x%lx) (%lu, %lu)\n",
+                              Oid,
+                              Status == NDIS_STATUS_SUCCESS ? "Completed" : "Failed",
+                              (ULONG)Status,
+                              *BytesWritten,
+                              *BytesNeeded));
 
     return Status;
 }
@@ -360,13 +358,7 @@ MiniportSetInformation(
                 break;
             }
 
-            RtlCopyMemory(&GenericULong, InformationBuffer, sizeof(ULONG));
-
-            if (GenericULong > Adapter->MaxFrameSize - sizeof(ETH_HEADER))
-            {
-                Status = NDIS_STATUS_INVALID_DATA;
-            }
-
+            /* Nothing to do */
             break;
         }
 

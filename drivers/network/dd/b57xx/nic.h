@@ -14,10 +14,22 @@
 #define DRIVER_VERSION  1
 
 #define MAXIMUM_MULTICAST_ADDRESSES 32
+#define B57XX_TRANSMIT_BUFFERS      4
 
 #define PAYLOAD_SIZE_MINI       500
 #define PAYLOAD_SIZE_STANDARD   1500
 #define PAYLOAD_SIZE_JUMBO      9000
+
+#define B57XX_BUFFER_ALIGNMENT  SYSTEM_CACHE_ALIGNMENT_SIZE
+
+#define B57XX_LIST_ENTRY_FROM_PACKET(Packet) \
+    ((PLIST_ENTRY)(&(Packet)->MiniportReservedEx[0]))
+
+#define B57XX_PACKET_FROM_LIST_ENTRY(ListEntry) \
+    (CONTAINING_RECORD(ListEntry, NDIS_PACKET, MiniportReservedEx))
+
+#define B57XX_RX_CONTEXT_FROM_PACKET(Packet) \
+    ((PB57XX_RX_CONTEXT*)&(Packet)->MiniportReservedEx[0])
 
 #define MII_FLAG_FAILED     0x80000000
 #define MII_SUCCESS(Status) (((Status) & MII_FLAG_FAILED) == 0)
@@ -36,6 +48,39 @@ typedef struct _ETH_HEADER
 
 #include <poppack.h>
 
+typedef struct _B57XX_COALESCE_BUFFER
+{
+    SINGLE_LIST_ENTRY ListEntry;
+    PVOID VirtualAddress;
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+    ULONG Flags;
+#define B57XX_BUFFER_FLAG_HAS_MEMORY    0x00000001
+} B57XX_COALESCE_BUFFER, *PB57XX_COALESCE_BUFFER;
+
+typedef struct _B57XX_TX_CONTEXT
+{
+    PNDIS_PACKET Packet;
+    PB57XX_COALESCE_BUFFER Buffer;
+    ULONG UsedDescriptors;
+} B57XX_TX_CONTEXT, *PB57XX_TX_CONTEXT;
+
+typedef struct _B57XX_RX_CONTEXT
+{
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+#if DBG
+    ULONG Signature;
+#define B57XX_RX_CONTEXT_SIGNATURE  'xR5b'
+
+#endif
+    ULONG Flags;
+#define B57XX_RX_FLAG_HAS_MEMORY 0x00000001
+#define B57XX_RX_FLAG_RECLAIM    0x80000000
+
+    PNDIS_PACKET Packet;
+    PNDIS_BUFFER Mdl;
+    PUCHAR VirtualAddress;
+} B57XX_RX_CONTEXT, *PB57XX_RX_CONTEXT;
+
 /* Custom Blocks for general information and important hardware states */
 
 typedef struct _B57XX_RECEIVE_PRODUCER_BLOCK
@@ -45,7 +90,6 @@ typedef struct _B57XX_RECEIVE_PRODUCER_BLOCK
     ULONG Count; // Number of elements in the ring
     ULONG Index; // Host producer index
     PUCHAR HostBuffer; // Virtual host address
-    ULONG FrameBufferLength; // Aligned size of the buffer for each received frame
 } B57XX_RECEIVE_PRODUCER_BLOCK, *PB57XX_RECEIVE_PRODUCER_BLOCK;
 
 typedef struct _B57XX_RECEIVE_CONSUMER_BLOCK
@@ -58,13 +102,13 @@ typedef struct _B57XX_RECEIVE_CONSUMER_BLOCK
 
 typedef struct _B57XX_SEND_BLOCK
 {
+    PB57XX_TX_CONTEXT TxContext;
     B57XX_RING_CONTROL_BLOCK RingControlBlock;
     PB57XX_SEND_BUFFER_DESCRIPTOR pRing; // Virtual host address
     ULONG Count; // Number of elements in the ring
-    BOOLEAN RingFull;
-    PPNDIS_PACKET pPacketList;
     ULONG ProducerIndex; // Host transmit send producer index (head)
     ULONG ConsumerIndex; // Host completed transmission consumer index (tail)
+    ULONG PendingDescriptors; // Busy buffer descriptors
 } B57XX_SEND_BLOCK, *PB57XX_SEND_BLOCK;
 
 typedef struct _B57XX_ADAPTER
@@ -100,18 +144,22 @@ typedef struct _B57XX_ADAPTER
         ULONG Flags;
         NDIS_MINIPORT_INTERRUPT Interrupt;
         BOOLEAN Pending;
-        NDIS_SPIN_LOCK Lock;
     } Interrupt;
 
     /* RX */
+    NDIS_SPIN_LOCK ReceiveLock;
+    ULONG RxBuffersFree;
+    PB57XX_RX_CONTEXT RxContext;
     B57XX_RECEIVE_PRODUCER_BLOCK MiniProducer;
     B57XX_RECEIVE_PRODUCER_BLOCK StandardProducer;
     B57XX_RECEIVE_PRODUCER_BLOCK JumboProducer;
     B57XX_RECEIVE_CONSUMER_BLOCK ReturnConsumer[1];
 
     /* TX */
-    B57XX_SEND_BLOCK SendProducer[1];
     NDIS_SPIN_LOCK SendLock;
+    B57XX_SEND_BLOCK SendProducer[1];
+    ULONG TxTimeOut;
+    LIST_ENTRY SendQueueList;
 
     /* Status */
     struct _B57XX_STATUS
@@ -138,11 +186,28 @@ typedef struct _B57XX_ADAPTER
     MAC_ADDRESS MulticastList[MAXIMUM_MULTICAST_ADDRESSES];
     ULONG MulticastListSize;
 
+    SINGLE_LIST_ENTRY SendBufferList;
+    SCATTER_GATHER_LIST LocalSgList;
+    B57XX_COALESCE_BUFFER CoalesceBuffer[B57XX_TRANSMIT_BUFFERS];
+
     ULONG PacketFilter;
     USHORT LinkStatus;
     NDIS_WORK_ITEM ResetWorkItem;
     _Interlocked_ volatile LONG ResetLock;
+    NDIS_HANDLE BufferPool;
+    NDIS_HANDLE PacketPool;
 } B57XX_ADAPTER, *PB57XX_ADAPTER;
+
+typedef struct _B57XX_SHARED_MEMORY_METADATA
+{
+    ULONG BlockSize;
+    USHORT VirtOffset;
+    USHORT PhysOffset;
+#if DBG
+    ULONG Signature;
+#define B57XX_SHARED_MEMORY_SIGNATURE     0xBA5EBA5E
+#endif
+}B57XX_SHARED_MEMORY_METADATA, *PB57XX_SHARED_MEMORY_METADATA;
 
 /* MINIPORT FUNCTIONS *****************************************************************************/
 
@@ -158,6 +223,11 @@ MiniportInitialize(
     _In_ NDIS_HANDLE MiniportAdapterHandle,
     _In_ NDIS_HANDLE WrapperConfigurationContext);
 
+BOOLEAN
+NTAPI
+MiniportCheckForHang(
+    _In_ NDIS_HANDLE MiniportAdapterContext);
+
 NDIS_STATUS
 NTAPI
 MiniportReset(
@@ -169,12 +239,18 @@ NTAPI
 MiniportHalt(
     _In_ NDIS_HANDLE MiniportAdapterContext);
 
-NDIS_STATUS
+VOID
 NTAPI
-MiniportSend(
+MiniportSendPackets(
     _In_ NDIS_HANDLE MiniportAdapterContext,
-    _In_ PNDIS_PACKET Packet,
-    _In_ UINT Flags);
+    _In_ PPNDIS_PACKET PacketArray,
+    _In_ UINT NumberOfPackets);
+
+VOID
+NTAPI
+MiniportCancelSendPackets(
+    _In_ NDIS_HANDLE MiniportAdapterContext,
+    _In_ PVOID CancelId);
 
 NDIS_STATUS
 NTAPI
@@ -205,6 +281,12 @@ VOID
 NTAPI
 MiniportEnableInterrupt(
     _In_ NDIS_HANDLE MiniportAdapterContext);
+
+VOID
+NTAPI
+MiniportReturnPacket(
+    _In_ NDIS_HANDLE MiniportAdapterContext,
+    _In_ PNDIS_PACKET Packet);
 
 VOID
 NTAPI
@@ -284,10 +366,6 @@ NICInterruptSignalComplete(
     _In_ PB57XX_ADAPTER Adapter);
 
 VOID
-NICReceiveSignalComplete(
-    _In_ PB57XX_ADAPTER Adapter);
-
-VOID
 NICQueryStatisticCounter(
     _In_ PB57XX_ADAPTER Adapter,
     _In_ NDIS_OID Oid,
@@ -315,6 +393,12 @@ NICPauseAdapter(
 VOID
 NICStartAdapter(
     _In_ PB57XX_ADAPTER Adapter);
+
+VOID
+NICSendPackets(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ PPNDIS_PACKET PacketArray,
+    _In_ UINT NumberOfPackets);
 
 /* B57XX FUNCTIONS ********************************************************************************/
 
@@ -488,6 +572,7 @@ B57XXWriteMailbox(
     _In_ ULONG Address,
     _In_ ULONG Value)
 {
+    /* Write to the low 32-bit part of mailbox register */
     B57XXWriteReg(Adapter, Address + 4, Value);
 }
 
@@ -522,6 +607,23 @@ B57XXConvertAddress(
     pDestination->LowPart = pAddress->LowPart;
 }
 
+FORCEINLINE
+VOID
+B57XX_RELEASE_TX_CONTEXT(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ PB57XX_SEND_BLOCK SendProducer,
+    _In_ PB57XX_TX_CONTEXT TxContext)
+{
+    if (TxContext->Buffer)
+    {
+        PushEntryList(&Adapter->SendBufferList, &TxContext->Buffer->ListEntry);
+        TxContext->Buffer = NULL;
+    }
+
+    ASSERT(SendProducer->PendingDescriptors >= TxContext->UsedDescriptors);
+    SendProducer->PendingDescriptors -= TxContext->UsedDescriptors;
+}
+
 VOID
 B57XXWriteMemoryRCB(
     _In_ PB57XX_ADAPTER Adapter,
@@ -554,10 +656,5 @@ B57XXReadStatistic(
     _In_ ULONG RegOffset,
     _In_ BOOLEAN Is64Bit,
     _Out_ PULONG64 pValue64);
-
-VOID
-B57XXAccumulateAddress(
-    _Out_ PB57XX_PHYSICAL_ADDRESS pDestination,
-    _In_ LONG Offset);
 
 /* EOF */

@@ -51,7 +51,7 @@
 /* B47XX NICs are big endian and need addresses in big endian format */
 typedef struct _B57XX_PHYSICAL_ADDRESS
 {
-    LONG HighPart;
+    ULONG HighPart;
     ULONG LowPart;
 } B57XX_PHYSICAL_ADDRESS, *PB57XX_PHYSICAL_ADDRESS;
 C_ASSERT(sizeof(B57XX_PHYSICAL_ADDRESS) == 8);

@@ -16,21 +16,60 @@ static
 NDIS_STATUS
 InitAllocateSharedMemory(
     _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Length,
-    _Out_ PVOID* pVirtualAddress,
-    _Out_ PB57XX_PHYSICAL_ADDRESS pPhysicalAddress)
+    _In_ ULONG Size,
+    _In_ ULONG Shift,
+    _In_ BOOLEAN Cached,
+    _Out_opt_ PULONG BuffersPerPage,
+    _Out_ PVOID* ResultVirtualAddress,
+    _Out_ PNDIS_PHYSICAL_ADDRESS ResultPhysicalAddress)
 {
-    NDIS_PHYSICAL_ADDRESS Tmp;
+    PB57XX_SHARED_MEMORY_METADATA Metadata;
+    PVOID VirtOriginal;
+    ULONG_PTR VirtualAddress;
+    NDIS_PHYSICAL_ADDRESS PhysOriginal;
+    ULONG BlockSize;
+    ULONG64 PhysicalAddress;
 
-    NdisMAllocateSharedMemory(Adapter->MiniportAdapterHandle, Length, FALSE, pVirtualAddress, &Tmp);
-    if (*pVirtualAddress == NULL)
+    BlockSize = (B57XX_BUFFER_ALIGNMENT - 1) + Shift + Size;
+
+    if (BuffersPerPage)
     {
-        return NDIS_STATUS_RESOURCES;
+        ULONG NumPerPage;
+
+        /* Allocate one-page chunks to reduce memory usage */
+        NumPerPage = (PAGE_SIZE - sizeof(*Metadata)) / BlockSize;
+        NumPerPage = max(NumPerPage, 1);
+        *BuffersPerPage = NumPerPage;
+
+        BlockSize *= NumPerPage;
     }
+    BlockSize += sizeof(*Metadata);
 
-    RtlZeroMemory(*pVirtualAddress, Length);
+    NdisMAllocateSharedMemory(Adapter->MiniportAdapterHandle,
+                              BlockSize,
+                              Cached,
+                              &VirtOriginal,
+                              &PhysOriginal);
+    if (!VirtOriginal)
+        return NDIS_STATUS_RESOURCES;
+    RtlZeroMemory(VirtOriginal, BlockSize);
 
-    B57XXConvertAddress(pPhysicalAddress, &Tmp);
+    VirtualAddress = (ULONG_PTR)VirtOriginal + sizeof(*Metadata);
+    VirtualAddress = ALIGN_UP_BY(VirtualAddress, B57XX_BUFFER_ALIGNMENT) + Shift;
+
+    PhysicalAddress = PhysOriginal.QuadPart + sizeof(*Metadata);
+    PhysicalAddress = ALIGN_UP_BY(PhysicalAddress, B57XX_BUFFER_ALIGNMENT) + Shift;
+
+    Metadata = (PB57XX_SHARED_MEMORY_METADATA)VirtualAddress - 1;
+    Metadata->BlockSize = BlockSize;
+    Metadata->VirtOffset = VirtualAddress - (ULONG_PTR)VirtOriginal;
+    Metadata->PhysOffset = PhysicalAddress - PhysOriginal.QuadPart;
+#if DBG
+    Metadata->Signature = B57XX_SHARED_MEMORY_SIGNATURE;
+#endif
+
+    ResultPhysicalAddress->QuadPart = PhysicalAddress;
+    *ResultVirtualAddress = (PVOID)VirtualAddress;
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -39,21 +78,256 @@ static
 VOID
 FreeSharedMemory(
     _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Length,
+    _In_ BOOLEAN Cached,
     _In_ PVOID VirtualAddress,
-    _In_ PB57XX_PHYSICAL_ADDRESS pPhysicalAddress)
+    _In_ NDIS_PHYSICAL_ADDRESS PhysicalAddress)
 {
-    NDIS_PHYSICAL_ADDRESS Tmp;
+    PB57XX_SHARED_MEMORY_METADATA Metadata;
+    PVOID VirtualAddressOriginal;
+    NDIS_PHYSICAL_ADDRESS PhysicalAddressOriginal;
 
-    if (VirtualAddress == NULL)
+    Metadata = (PB57XX_SHARED_MEMORY_METADATA)VirtualAddress - 1;
+
+    ASSERT(Metadata->Signature == B57XX_SHARED_MEMORY_SIGNATURE);
+
+    VirtualAddressOriginal = (PVOID)((ULONG_PTR)VirtualAddress - Metadata->VirtOffset);
+    PhysicalAddressOriginal.QuadPart = PhysicalAddress.QuadPart - Metadata->PhysOffset;
+
+    NdisMFreeSharedMemory(Adapter->MiniportAdapterHandle,
+                          Metadata->BlockSize,
+                          Cached,
+                          VirtualAddressOriginal,
+                          PhysicalAddressOriginal);
+}
+
+static
+BOOLEAN
+AllocateHostBuffer(
+    _In_ PB57XX_ADAPTER Adapter,
+    _Out_ PB57XX_RX_CONTEXT RxContext)
+{
+    NDIS_STATUS Status;
+
+    NdisAllocatePacket(&Status, &RxContext->Packet, Adapter->PacketPool);
+    if (Status != NDIS_STATUS_SUCCESS)
+        goto Failure;
+
+    *B57XX_RX_CONTEXT_FROM_PACKET(RxContext->Packet) = RxContext;
+
+    NdisAllocateBuffer(&Status,
+                       &RxContext->Mdl,
+                       Adapter->BufferPool,
+                       RxContext->VirtualAddress,
+                       Adapter->MaxFrameSize);
+    if (Status != NDIS_STATUS_SUCCESS)
+        goto Failure;
+
+    NDIS_SET_PACKET_HEADER_SIZE(RxContext->Packet, sizeof(ETH_HEADER));
+    NdisChainBufferAtFront(RxContext->Packet, RxContext->Mdl);
+
+#if DBG
+    RxContext->Signature = B57XX_RX_CONTEXT_SIGNATURE;
+#endif
+
+    return TRUE;
+
+Failure:
+    if (RxContext->Mdl)
     {
-        return;
+        NdisFreeBuffer(RxContext->Mdl);
+        RxContext->Mdl = NULL;
+    }
+    if (RxContext->Packet)
+    {
+        NdisFreePacket(RxContext->Packet);
+        RxContext->Packet = NULL;
     }
 
-    Tmp.HighPart = pPhysicalAddress->HighPart;
-    Tmp.LowPart = pPhysicalAddress->LowPart;
+    return FALSE;
+}
 
-    NdisMFreeSharedMemory(Adapter->MiniportAdapterHandle, Length, FALSE, VirtualAddress, Tmp);
+static
+NDIS_STATUS
+AllocateReceiveBuffers(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    PB57XX_RECEIVE_PRODUCER_BLOCK StandardProducer = &Adapter->StandardProducer;
+    PB57XX_RECEIVE_CONSUMER_BLOCK ReturnConsumer = &Adapter->ReturnConsumer[0];
+    NDIS_STATUS Status;
+    PVOID VirtualAddress;
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+    ULONG i, BuffersPerPage = 0;
+
+    NdisAllocatePacketPool(&Status,
+                           &Adapter->PacketPool,
+                           StandardProducer->Count,
+                           PROTOCOL_RESERVED_SIZE_IN_PACKET);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+
+    NdisAllocateBufferPool(&Status,
+                           &Adapter->BufferPool,
+                           Adapter->StandardProducer.Count);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+
+    Status = NdisAllocateMemoryWithTag((PVOID*)&Adapter->RxContext,
+                                       sizeof(*Adapter->RxContext) * StandardProducer->Count,
+                                       B57XX_TAG);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+    RtlZeroMemory(Adapter->RxContext, sizeof(*Adapter->RxContext) * StandardProducer->Count);
+
+    /* Allocate receive return consumer ring */
+    Status = InitAllocateSharedMemory(Adapter,
+                                      sizeof(*ReturnConsumer->pRing) * StandardProducer->Count,
+                                      0,
+                                      FALSE, /* Non-cached */
+                                      NULL,
+                                      (PVOID*)&ReturnConsumer->pRing,
+                                      &PhysicalAddress);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+
+    B57XXConvertAddress(&ReturnConsumer->RingControlBlock.HostRingAddress, &PhysicalAddress);
+
+    /* Allocate standard receive producer ring */
+    Status = InitAllocateSharedMemory(Adapter,
+                                      sizeof(*StandardProducer->pRing) * StandardProducer->Count,
+                                      0,
+                                      FALSE, /* Non-cached */
+                                      NULL,
+                                      (PVOID*)&Adapter->StandardProducer.pRing,
+                                      &PhysicalAddress);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+
+    B57XXConvertAddress(&StandardProducer->RingControlBlock.HostRingAddress, &PhysicalAddress);
+
+    /* Allocate host receive buffers */
+    for (i = 0; i < StandardProducer->Count; i++)
+    {
+        PB57XX_RX_CONTEXT RxContext = &Adapter->RxContext[i];
+
+        if ((BuffersPerPage == 0) || (i % BuffersPerPage) == 0)
+        {
+            /* Allocate a chunk of memory */
+            Status = InitAllocateSharedMemory(Adapter,
+                                              Adapter->MaxFrameSize,
+                                              0,
+                                              TRUE, /* Cached */
+                                              &BuffersPerPage,
+                                              (PVOID*)&VirtualAddress,
+                                              &PhysicalAddress);
+            if (Status != NDIS_STATUS_SUCCESS)
+                return NDIS_STATUS_RESOURCES;
+
+            RxContext->Flags |= B57XX_RX_FLAG_HAS_MEMORY;
+        }
+        else
+        {
+            VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, B57XX_BUFFER_ALIGNMENT);
+            PhysicalAddress.QuadPart =
+                ALIGN_UP_BY(PhysicalAddress.QuadPart, B57XX_BUFFER_ALIGNMENT);
+        }
+
+        ASSERT((PhysicalAddress.QuadPart % B57XX_BUFFER_ALIGNMENT) == 0);
+
+        RxContext->VirtualAddress = VirtualAddress;
+        RxContext->PhysicalAddress.QuadPart = PhysicalAddress.QuadPart;
+
+        if (!AllocateHostBuffer(Adapter, RxContext))
+            return NDIS_STATUS_RESOURCES;
+
+        /* Split the allocation */
+        VirtualAddress = (PVOID)((ULONG_PTR)VirtualAddress + Adapter->MaxFrameSize);
+        PhysicalAddress.QuadPart += Adapter->MaxFrameSize;
+    }
+
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+NDIS_STATUS
+AllocateSendProducerRing(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    PB57XX_SEND_BLOCK SendProducer = &Adapter->SendProducer[0];
+    NDIS_STATUS Status;
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+
+    Status = NdisAllocateMemoryWithTag((PVOID*)&SendProducer->TxContext,
+                                       sizeof(*SendProducer->TxContext) * SendProducer->Count,
+                                       B57XX_TAG);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+    RtlZeroMemory(SendProducer->TxContext, sizeof(*SendProducer->TxContext) * SendProducer->Count);
+
+    Status = InitAllocateSharedMemory(Adapter,
+                                      sizeof(*SendProducer->pRing) * SendProducer->Count,
+                                      0,
+                                      FALSE, /* Non-cached */
+                                      NULL,
+                                      (PVOID*)&SendProducer->pRing,
+                                      &PhysicalAddress);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+
+    B57XXConvertAddress(&SendProducer->RingControlBlock.HostRingAddress, &PhysicalAddress);
+
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+NDIS_STATUS
+AllocateTransmitBuffers(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    NDIS_STATUS Status;
+    PVOID VirtualAddress;
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+    ULONG i, BuffersPerPage = 0;
+
+    for (i = 0; i < B57XX_TRANSMIT_BUFFERS; i++)
+    {
+        PB57XX_COALESCE_BUFFER CoalesceBuffer = &Adapter->CoalesceBuffer[i];
+
+        if ((BuffersPerPage == 0) || (i % BuffersPerPage) == 0)
+        {
+            /* Allocate a chunk of memory */
+            Status = InitAllocateSharedMemory(Adapter,
+                                              Adapter->MaxFrameSize,
+                                              0,
+                                              FALSE, /* Non-cached */
+                                              &BuffersPerPage,
+                                              (PVOID*)&VirtualAddress,
+                                              &PhysicalAddress);
+            if (Status != NDIS_STATUS_SUCCESS)
+                return Status;
+
+            CoalesceBuffer->Flags |= B57XX_BUFFER_FLAG_HAS_MEMORY;
+        }
+        else
+        {
+            VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, B57XX_BUFFER_ALIGNMENT);
+            PhysicalAddress.QuadPart =
+                ALIGN_UP_BY(PhysicalAddress.QuadPart, B57XX_BUFFER_ALIGNMENT);
+        }
+
+        ASSERT(((ULONG_PTR)VirtualAddress % B57XX_BUFFER_ALIGNMENT) == 0);
+        ASSERT((PhysicalAddress.QuadPart % B57XX_BUFFER_ALIGNMENT) == 0);
+
+        CoalesceBuffer->VirtualAddress = VirtualAddress;
+        CoalesceBuffer->PhysicalAddress.QuadPart = PhysicalAddress.QuadPart;
+
+        PushEntryList(&Adapter->SendBufferList, &CoalesceBuffer->ListEntry);
+
+        /* Split the allocation */
+        VirtualAddress = (PVOID)((ULONG_PTR)VirtualAddress + Adapter->MaxFrameSize);
+        PhysicalAddress.QuadPart += Adapter->MaxFrameSize;
+    }
+
+    return NDIS_STATUS_SUCCESS;
 }
 
 static
@@ -61,14 +335,15 @@ NDIS_STATUS
 AllocateStatusBlock(
     _In_ PB57XX_ADAPTER Adapter)
 {
-    NdisMAllocateSharedMemory(Adapter->MiniportAdapterHandle,
-                              sizeof(*Adapter->Status.pBlock),
-                              FALSE,
-                              (PVOID*)&Adapter->Status.pBlock,
-                              &Adapter->Status.HostAddress);
+    InitAllocateSharedMemory(Adapter,
+                             sizeof(*Adapter->Status.pBlock),
+                             0,
+                             FALSE, /* Non-cached */
+                             NULL,
+                             (PVOID*)&Adapter->Status.pBlock,
+                             &Adapter->Status.HostAddress);
     if (Adapter->Status.pBlock == NULL)
         return NDIS_STATUS_RESOURCES;
-    RtlZeroMemory(Adapter->Status.pBlock, sizeof(*Adapter->Status.pBlock));
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -78,14 +353,15 @@ NDIS_STATUS
 AllocateStatisticsBlock(
     _In_ PB57XX_ADAPTER Adapter)
 {
-    NdisMAllocateSharedMemory(Adapter->MiniportAdapterHandle,
-                              sizeof(B57XX_STATISTICS_BLOCK),
-                              FALSE,
-                              (PVOID*)&Adapter->Statistics.pBlock,
-                              &Adapter->Statistics.HostAddress);
+    InitAllocateSharedMemory(Adapter,
+                             sizeof(B57XX_STATISTICS_BLOCK),
+                             0,
+                             FALSE, /* Non-cached */
+                             NULL,
+                             (PVOID*)&Adapter->Statistics.pBlock,
+                             &Adapter->Statistics.HostAddress);
     if (Adapter->Statistics.pBlock == NULL)
         return NDIS_STATUS_RESOURCES;
-    RtlZeroMemory(Adapter->Statistics.pBlock, sizeof(*Adapter->Statistics.pBlock));
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -96,7 +372,6 @@ AllocateMemory(
     _In_ PB57XX_ADAPTER Adapter)
 {
     NDIS_STATUS Status;
-    ULONG i;
 
     /* Allocate the DMA resources */
     Status = NdisMInitializeScatterGatherDma(Adapter->MiniportAdapterHandle,
@@ -127,78 +402,29 @@ AllocateMemory(
         }
     }
 
-    /* Allocate standard receive producer ring & buffer */
-    Status = InitAllocateSharedMemory(Adapter,
-                                      sizeof(B57XX_RECEIVE_BUFFER_DESCRIPTOR) *
-                                      Adapter->StandardProducer.Count,
-                                      (PVOID*)&Adapter->StandardProducer.pRing,
-                                      &Adapter->StandardProducer.RingControlBlock.HostRingAddress);
-    if (Status != NDIS_STATUS_SUCCESS)
-    {
-        NDIS_MinDbgPrint("Unable to allocate standard receive consumer ring\n");
-        return Status;
-    }
-
-    Status = InitAllocateSharedMemory(Adapter,
-                                      Adapter->StandardProducer.FrameBufferLength *
-                                      Adapter->StandardProducer.Count,
-                                      (PVOID*)&Adapter->StandardProducer.HostBuffer,
-                                      &Adapter->StandardProducer.pRing[0].HostAddress);
-    if (Status != NDIS_STATUS_SUCCESS)
-    {
-        NDIS_MinDbgPrint("Unable to allocate host receive buffers\n");
-        return Status;
-    }
-
-    for (i = 0; i < Adapter->StandardProducer.Count; i++)
-    {
-        if (i != 0)
-        {
-            RtlCopyMemory(&Adapter->StandardProducer.pRing[i].HostAddress,
-                          &Adapter->StandardProducer.pRing[0].HostAddress,
-                          sizeof(B57XX_PHYSICAL_ADDRESS));
-            B57XXAccumulateAddress(&Adapter->StandardProducer.pRing[i].HostAddress,
-                                   i * Adapter->StandardProducer.FrameBufferLength);
-        }
-        Adapter->StandardProducer.pRing[i].Index = i;
-        Adapter->StandardProducer.pRing[i].Length = Adapter->StandardProducer.FrameBufferLength;
-        Adapter->StandardProducer.pRing[i].Flags = B57XX_RBD_PACKET_END;
-    }
-
-    /* Allocate receive return consumer ring */
-    Status = InitAllocateSharedMemory(Adapter,
-                                      sizeof(B57XX_RECEIVE_BUFFER_DESCRIPTOR) *
-                                      Adapter->ReturnConsumer[0].Count,
-                                      (PVOID*)&Adapter->ReturnConsumer[0].pRing,
-                                      &Adapter->ReturnConsumer[0].RingControlBlock.HostRingAddress);
-    if (Status != NDIS_STATUS_SUCCESS)
-    {
-        NDIS_MinDbgPrint("Unable to allocate receive return ring\n");
-        return Status;
-    }
-
-    /* Allocate send producer ring & packet list */
-    Status = InitAllocateSharedMemory(Adapter,
-                                      sizeof(B57XX_SEND_BUFFER_DESCRIPTOR) *
-                                      Adapter->SendProducer[0].Count,
-                                      (PVOID*)&Adapter->SendProducer[0].pRing,
-                                      &Adapter->SendProducer[0].RingControlBlock.HostRingAddress);
+    /* Allocate send producer ring */
+    Status = AllocateSendProducerRing(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
     {
         NDIS_MinDbgPrint("Unable to allocate send ring\n");
         return Status;
     }
 
-    Status = NdisAllocateMemoryWithTag((PVOID*)&Adapter->SendProducer[0].pPacketList,
-                                       sizeof(PNDIS_PACKET) * Adapter->SendProducer[0].Count,
-                                       B57XX_TAG);
+    /* Allocate transmit buffers */
+    Status = AllocateTransmitBuffers(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
     {
-        NDIS_MinDbgPrint("Unable to allocate transmit packet pointer list\n");
+        NDIS_MinDbgPrint("Unable to allocate transmit buffers\n");
         return Status;
     }
-    RtlZeroMemory(Adapter->SendProducer[0].pPacketList,
-                  sizeof(PNDIS_PACKET) * Adapter->SendProducer[0].Count);
+
+    /* Allocate standard receive producer ring & buffer */
+    Status = AllocateReceiveBuffers(Adapter);
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        NDIS_MinDbgPrint("Unable to allocate host receive buffers\n");
+        return Status;
+    }
 
     return NDIS_STATUS_SUCCESS;
 }
@@ -330,6 +556,12 @@ VOID
 FreeAdapter(
     _In_ __drv_freesMem(Mem) PB57XX_ADAPTER Adapter)
 {
+    PB57XX_RECEIVE_PRODUCER_BLOCK StandardProducer = &Adapter->StandardProducer;
+    PB57XX_RECEIVE_CONSUMER_BLOCK ReturnConsumer = &Adapter->ReturnConsumer[0];
+    PB57XX_SEND_BLOCK SendProducer = &Adapter->SendProducer[0];
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+    ULONG i;
+
     /* The ISR handler has to be unregistered first */
     if (Adapter->Interrupt.Interrupt.InterruptObject)
     {
@@ -343,49 +575,94 @@ FreeAdapter(
     }
 
     /* Free shared resources */
-    FreeSharedMemory(Adapter,
-                     Adapter->StandardProducer.FrameBufferLength * Adapter->StandardProducer.Count,
-                     Adapter->StandardProducer.HostBuffer,
-                     &Adapter->StandardProducer.pRing[0].HostAddress);
-
-    FreeSharedMemory(Adapter,
-                     sizeof(B57XX_RECEIVE_BUFFER_DESCRIPTOR) *  Adapter->StandardProducer.Count,
-                     Adapter->StandardProducer.pRing,
-                     &Adapter->StandardProducer.RingControlBlock.HostRingAddress);
-
-    FreeSharedMemory(Adapter,
-                     sizeof(B57XX_RECEIVE_BUFFER_DESCRIPTOR) * Adapter->ReturnConsumer[0].Count,
-                     Adapter->ReturnConsumer[0].pRing,
-                     &Adapter->ReturnConsumer[0].RingControlBlock.HostRingAddress);
-
-    FreeSharedMemory(Adapter,
-                     sizeof(B57XX_SEND_BUFFER_DESCRIPTOR) * Adapter->SendProducer[0].Count,
-                     Adapter->SendProducer[0].pRing,
-                     &Adapter->SendProducer[0].RingControlBlock.HostRingAddress);
-
-    if (Adapter->SendProducer[0].pPacketList != NULL)
+    if (Adapter->Statistics.pBlock)
     {
-        NdisFreeMemory(Adapter->SendProducer[0].pPacketList,
-                       sizeof(PNDIS_PACKET) * Adapter->SendProducer[0].Count,
+        FreeSharedMemory(Adapter,
+                         FALSE, /* Non-cached */
+                         Adapter->Statistics.pBlock,
+                         Adapter->Statistics.HostAddress);
+    }
+    if (Adapter->Status.pBlock)
+    {
+        FreeSharedMemory(Adapter,
+                         FALSE, /* Non-cached */
+                         Adapter->Status.pBlock,
+                         Adapter->Status.HostAddress);
+    }
+    if (Adapter->CoalesceBuffer[0].VirtualAddress)
+    {
+        for (i = 0; i < B57XX_TRANSMIT_BUFFERS; i++)
+        {
+            PB57XX_COALESCE_BUFFER CoalesceBuffer = &Adapter->CoalesceBuffer[i];
+
+            if (CoalesceBuffer->Flags & B57XX_BUFFER_FLAG_HAS_MEMORY)
+            {
+                FreeSharedMemory(Adapter,
+                                 FALSE, /* Non-cached */
+                                 CoalesceBuffer->VirtualAddress,
+                                 CoalesceBuffer->PhysicalAddress);
+            }
+        }
+    }
+    if (SendProducer->pRing)
+    {
+        PhysicalAddress.LowPart = SendProducer->RingControlBlock.HostRingAddress.LowPart;
+        PhysicalAddress.HighPart = SendProducer->RingControlBlock.HostRingAddress.HighPart;
+
+        FreeSharedMemory(Adapter,
+                         FALSE, /* Non-cached */
+                         SendProducer->pRing,
+                         PhysicalAddress);
+    }
+    if (StandardProducer->pRing)
+    {
+        PhysicalAddress.LowPart = StandardProducer->RingControlBlock.HostRingAddress.LowPart;
+        PhysicalAddress.HighPart = StandardProducer->RingControlBlock.HostRingAddress.HighPart;
+
+        FreeSharedMemory(Adapter,
+                         FALSE, /* Non-cached */
+                         StandardProducer->pRing,
+                         PhysicalAddress);
+    }
+    if (ReturnConsumer->pRing)
+    {
+        PhysicalAddress.LowPart = ReturnConsumer->RingControlBlock.HostRingAddress.LowPart;
+        PhysicalAddress.HighPart = ReturnConsumer->RingControlBlock.HostRingAddress.HighPart;
+
+        FreeSharedMemory(Adapter,
+                         FALSE, /* Non-cached */
+                         ReturnConsumer->pRing,
+                         PhysicalAddress);
+    }
+    if (Adapter->RxContext)
+    {
+        for (i = 0; i < StandardProducer->Count; i++)
+        {
+            PB57XX_RX_CONTEXT RxContext = &Adapter->RxContext[i];
+
+            if (RxContext->Flags & B57XX_RX_FLAG_HAS_MEMORY)
+            {
+                FreeSharedMemory(Adapter,
+                                 TRUE, /* Cached */
+                                 RxContext->VirtualAddress,
+                                 RxContext->PhysicalAddress);
+            }
+
+            if (RxContext->Mdl)
+                NdisFreeBuffer(RxContext->Mdl);
+            if (RxContext->Packet)
+                NdisFreePacket(RxContext->Packet);
+        }
+
+        NdisFreeMemory(Adapter->RxContext,
+                       sizeof(*Adapter->RxContext) * StandardProducer->Count,
                        0);
     }
-
-    if (Adapter->Status.pBlock != NULL)
+    if (SendProducer->TxContext)
     {
-        NdisMFreeSharedMemory(Adapter->MiniportAdapterHandle,
-                              sizeof(*Adapter->Status.pBlock),
-                              FALSE,
-                              Adapter->Status.pBlock,
-                              Adapter->Status.HostAddress);
-    }
-
-    if (Adapter->Statistics.pBlock != NULL)
-    {
-        NdisMFreeSharedMemory(Adapter->MiniportAdapterHandle,
-                              sizeof(*Adapter->Statistics.pBlock),
-                              FALSE,
-                              Adapter->Statistics.pBlock,
-                              Adapter->Statistics.HostAddress);
+        NdisFreeMemory(SendProducer->TxContext,
+                       sizeof(*SendProducer->TxContext) * SendProducer->Count,
+                       0);
     }
 
     /* Destroy the adapter context */
@@ -433,15 +710,17 @@ MiniportInitialize(
 
     RtlZeroMemory(Adapter, sizeof(*Adapter));
     Adapter->MiniportAdapterHandle = MiniportAdapterHandle;
-    NdisAllocateSpinLock(&Adapter->Interrupt.Lock);
     NdisAllocateSpinLock(&Adapter->SendLock);
+    NdisAllocateSpinLock(&Adapter->ReceiveLock);
     NdisInitializeWorkItem(&Adapter->ResetWorkItem, NICResetWorker, Adapter);
 
     /* Notify NDIS of some characteristics of our NIC */
     NdisMSetAttributesEx(Adapter->MiniportAdapterHandle,
                          Adapter,
-                         0,
-                         NDIS_ATTRIBUTE_BUS_MASTER,
+                         2, /* CheckForHangTimeInSeconds */
+                         NDIS_ATTRIBUTE_BUS_MASTER |
+                         NDIS_ATTRIBUTE_DESERIALIZE |
+                         NDIS_ATTRIBUTE_USES_SAFE_BUFFER_APIS,
                          NdisInterfacePci);
 
     /* Get PCI configuration of our NIC */
@@ -504,6 +783,83 @@ Cleanup:
     return Status;
 }
 
+static
+VOID
+NICFlushTransmitQueue(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    PB57XX_SEND_BLOCK SendProducer = &Adapter->SendProducer[0];
+    LIST_ENTRY DoneList;
+    PLIST_ENTRY Entry;
+    ULONG ProducerIndex, ConsumerIndex;
+
+    InitializeListHead(&DoneList);
+
+    NdisAcquireSpinLock(&Adapter->SendLock);
+
+    ProducerIndex = SendProducer->ProducerIndex;
+    ConsumerIndex = SendProducer->ConsumerIndex;
+
+    /* Remove pending transmissions from the transmit ring */
+    while (ConsumerIndex != ProducerIndex)
+    {
+        PB57XX_TX_CONTEXT TxContext = &SendProducer->TxContext[ConsumerIndex];
+        PNDIS_PACKET Packet = TxContext->Packet;
+
+        ASSERT(Packet);
+
+        InsertTailList(&DoneList, B57XX_LIST_ENTRY_FROM_PACKET(Packet));
+
+        B57XX_RELEASE_TX_CONTEXT(Adapter, SendProducer, TxContext);
+
+        ConsumerIndex = (ConsumerIndex + TxContext->UsedDescriptors) % SendProducer->Count;
+    }
+
+    /* Remove pending transmissions from the internal queue */
+    while (!IsListEmpty(&Adapter->SendQueueList))
+    {
+        Entry = RemoveHeadList(&Adapter->SendQueueList);
+
+        InsertTailList(&DoneList, Entry);
+    }
+
+    NdisReleaseSpinLock(&Adapter->SendLock);
+
+    while (!IsListEmpty(&DoneList))
+    {
+        Entry = RemoveHeadList(&DoneList);
+
+        NdisMSendComplete(Adapter->MiniportAdapterHandle,
+                          B57XX_PACKET_FROM_LIST_ENTRY(Entry),
+                          NDIS_STATUS_REQUEST_ABORTED);
+    }
+}
+
+static
+VOID
+NICWaitForReceiveIndications(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    PB57XX_RECEIVE_PRODUCER_BLOCK StandardProducer = &Adapter->StandardProducer;
+    BOOLEAN RxStopped;
+
+    ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
+
+    while (TRUE)
+    {
+        NdisAcquireSpinLock(&Adapter->ReceiveLock);
+
+        RxStopped = (Adapter->RxBuffersFree == StandardProducer->Count);
+
+        NdisReleaseSpinLock(&Adapter->ReceiveLock);
+
+        if (RxStopped)
+            break;
+
+        NdisMSleep(10);
+    }
+}
+
 VOID
 NICStartAdapter(
     _In_ PB57XX_ADAPTER Adapter)
@@ -540,6 +896,16 @@ NICResetWorker(
     UNREFERENCED_PARAMETER(WorkItem);
 
     NICPauseAdapter(Adapter);
+
+    NICFlushTransmitQueue(Adapter);
+
+    /*
+     * Always wait for all buffers to be returned to the driver
+     * before resetting the hardware. Mailbox writes done by
+     * MiniportReturnPacket() can cause problems when the hardware in reset state,
+     * also we unconditionally initialize the TX's and RX's descriptors in NICSoftReset().
+     */
+    NICWaitForReceiveIndications(Adapter);
 
     Status = NICSoftReset(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
@@ -582,8 +948,9 @@ MiniportHalt(
 {
     PB57XX_ADAPTER Adapter = MiniportAdapterContext;
 
-    NDIS_MinDbgPrint("B57XX Halt\n");
+    NDIS_DbgPrint(MID_TRACE, ("B57XX Halt\n"));
 
+    NICWaitForReceiveIndications(Adapter);
     NICShutdown(Adapter);
 
     FreeAdapter(Adapter);
@@ -618,7 +985,7 @@ DriverEntry(
 
     Characteristics.MajorNdisVersion = NDIS_MINIPORT_MAJOR_VERSION;
     Characteristics.MinorNdisVersion = NDIS_MINIPORT_MINOR_VERSION;
-    Characteristics.CheckForHangHandler = NULL;
+    Characteristics.CheckForHangHandler = MiniportCheckForHang;
     Characteristics.DisableInterruptHandler = MiniportDisableInterrupt;
     Characteristics.EnableInterruptHandler = MiniportEnableInterrupt;
     Characteristics.HaltHandler = MiniportHalt;
@@ -626,14 +993,11 @@ DriverEntry(
     Characteristics.InitializeHandler = MiniportInitialize;
     Characteristics.ISRHandler = MiniportISR;
     Characteristics.QueryInformationHandler = MiniportQueryInformation;
-    Characteristics.ReconfigureHandler = NULL;
     Characteristics.ResetHandler = MiniportReset;
-    Characteristics.SendHandler = MiniportSend;
     Characteristics.SetInformationHandler = MiniportSetInformation;
-    Characteristics.TransferDataHandler = NULL;
-    Characteristics.ReturnPacketHandler = NULL;
-    Characteristics.SendPacketsHandler = NULL;
-    Characteristics.AllocateCompleteHandler = NULL;
+    Characteristics.ReturnPacketHandler = MiniportReturnPacket;
+    Characteristics.SendPacketsHandler = MiniportSendPackets;
+    Characteristics.CancelSendPacketsHandler = MiniportCancelSendPackets;
     Characteristics.AdapterShutdownHandler = MiniportShutdown;
 
     Status = NdisMRegisterMiniport(WrapperHandle, &Characteristics, sizeof(Characteristics));
