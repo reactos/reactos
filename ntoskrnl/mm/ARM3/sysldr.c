@@ -971,17 +971,6 @@ MiSnapThunk(IN PVOID DllBase,
     return Status;
 }
 
-#ifdef KDBG
-VOID
-MmReferenceSystemImage(
-    _Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry)
-{
-    /* MmUnloadSystemImage doesn't dereference boot loaded images */
-    if (LdrEntry->LoadedImports != MM_SYSLDR_BOOT_LOADED)
-        LdrEntry->LoadCount++;
-}
-#endif
-
 NTSTATUS
 NTAPI
 MmUnloadSystemImage(IN PVOID ImageHandle)
