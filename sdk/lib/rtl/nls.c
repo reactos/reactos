@@ -846,6 +846,11 @@ RtlUpcaseUnicodeToOemN(OUT PCHAR OemString,
         for (i = 0; i < Size; i++)
         {
             UpcaseChar = RtlpUpcaseUnicodeChar(*UnicodeString);
+
+            /* A best-fit mapping can yield a lowercase char
+             * (e.g. U+00AE -> 'r' in code page 437), so upcase it too */
+            UpcaseChar = RtlpUpcaseUnicodeChar(
+                NlsOemToUnicodeTable[(UCHAR)NlsUnicodeToOemTable[UpcaseChar]]);
             *OemString = NlsUnicodeToOemTable[UpcaseChar];
             OemString++;
             UnicodeString++;
