@@ -586,6 +586,7 @@ KiSetPriorityThread(IN PKTHREAD Thread,
     BOOLEAN RequestInterrupt = FALSE;
     KPRIORITY OldPriority;
     PKTHREAD NewThread;
+    KTHREAD_STATE State;
     ASSERT((Priority >= 0) && (Priority <= HIGH_PRIORITY));
 
     /* Check if priority changed */
@@ -594,8 +595,11 @@ KiSetPriorityThread(IN PKTHREAD Thread,
         /* Loop priority setting in case we need to start over */
         for (;;)
         {
+            /* Read the state once, it can change under PRCB lock */
+            State = (KTHREAD_STATE)ReadUCharNoFence(&Thread->State);
+
             /* Choose action based on thread's state */
-            if (Thread->State == Ready)
+            if (State == Ready)
             {
                 /* Make sure we're not on the ready queue */
                 if (!Thread->ProcessReadyQueue)
@@ -643,7 +647,7 @@ KiSetPriorityThread(IN PKTHREAD Thread,
                     Thread->Priority = (SCHAR)Priority;
                 }
             }
-            else if (Thread->State == Standby)
+            else if (State == Standby)
             {
                 /* Get the PRCB for the thread and lock it */
                 Processor = Thread->NextProcessor;
@@ -683,7 +687,7 @@ KiSetPriorityThread(IN PKTHREAD Thread,
                     continue;
                 }
             }
-            else if (Thread->State == Running)
+            else if (State == Running)
             {
                 /* Get the PRCB for the thread and lock it */
                 Processor = Thread->NextProcessor;
@@ -731,12 +735,6 @@ KiSetPriorityThread(IN PKTHREAD Thread,
                     KiReleasePrcbLock(Prcb);
                     continue;
                 }
-            }
-            else if (Thread->State == DeferredReady)
-            {
-                /* FIXME: TODO */
-                DPRINT1("Deferred state not yet supported\n");
-                ASSERT(FALSE);
             }
             else
             {
