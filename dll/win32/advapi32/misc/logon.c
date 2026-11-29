@@ -1174,9 +1174,13 @@ LogonUserExW(
     UNICODE_STRING DomainName;
     UNICODE_STRING UserName;
     UNICODE_STRING Password;
-    PMSV1_0_INTERACTIVE_LOGON AuthInfo = NULL;
+    PMSV1_0_INTERACTIVE_LOGON IntAuthInfo = NULL;
+    PMSV1_0_LM20_LOGON NetAuthInfo = NULL;
+    PVOID AuthInfo = NULL;
     ULONG AuthInfoLength;
     ULONG_PTR Ptr;
+    WCHAR ComputerName[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD ComputerNameLength;
     TOKEN_SOURCE TokenSource;
     PTOKEN_GROUPS TokenGroups = NULL;
     PMSV1_0_INTERACTIVE_PROFILE ProfileBuffer = NULL;
@@ -1248,53 +1252,134 @@ LogonUserExW(
     RtlInitUnicodeString(&Password,
                          lpszPassword);
 
-    AuthInfoLength = sizeof(MSV1_0_INTERACTIVE_LOGON)+
-                     DomainName.MaximumLength +
-                     UserName.MaximumLength +
-                     Password.MaximumLength;
-
-    AuthInfo = RtlAllocateHeap(RtlGetProcessHeap(),
-                               HEAP_ZERO_MEMORY,
-                               AuthInfoLength);
-    if (AuthInfo == NULL)
+    if (dwLogonType == LOGON32_LOGON_NETWORK)
     {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
-        goto done;
+        ComputerNameLength = MAX_COMPUTERNAME_LENGTH + 1;
+        if (!GetComputerNameW(ComputerName, &ComputerNameLength))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto done;
+        }
+
+        AuthInfoLength = sizeof(MSV1_0_LM20_LOGON)+
+                         DomainName.MaximumLength +
+                         UserName.MaximumLength +
+                         ((ComputerNameLength + 1) * sizeof(WCHAR)) +
+                         Password.MaximumLength;
+
+        NetAuthInfo = RtlAllocateHeap(RtlGetProcessHeap(),
+                                      HEAP_ZERO_MEMORY,
+                                      AuthInfoLength);
+        if (NetAuthInfo == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
+        }
+
+        NetAuthInfo->MessageType = MsV1_0NetworkLogon;
+
+        Ptr = (ULONG_PTR)NetAuthInfo + sizeof(MSV1_0_LM20_LOGON);
+
+        NetAuthInfo->LogonDomainName.Length = DomainName.Length;
+        NetAuthInfo->LogonDomainName.MaximumLength = DomainName.MaximumLength;
+        NetAuthInfo->LogonDomainName.Buffer = (DomainName.Buffer == NULL) ? NULL : (PWCHAR)Ptr;
+        if (DomainName.MaximumLength > 0)
+        {
+            RtlCopyMemory(NetAuthInfo->LogonDomainName.Buffer,
+                          DomainName.Buffer,
+                          DomainName.MaximumLength);
+
+            Ptr += DomainName.MaximumLength;
+        }
+
+        NetAuthInfo->UserName.Length = UserName.Length;
+        NetAuthInfo->UserName.MaximumLength = UserName.MaximumLength;
+        NetAuthInfo->UserName.Buffer = (PWCHAR)Ptr;
+        if (UserName.MaximumLength > 0)
+            RtlCopyMemory(NetAuthInfo->UserName.Buffer,
+                          UserName.Buffer,
+                          UserName.MaximumLength);
+
+        Ptr += UserName.MaximumLength;
+
+        NetAuthInfo->Workstation.Length = ComputerNameLength * sizeof(WCHAR);
+        NetAuthInfo->Workstation.MaximumLength = (ComputerNameLength + 1) * sizeof(WCHAR);
+        NetAuthInfo->Workstation.Buffer = (PWCHAR)Ptr;
+        if (ComputerNameLength > 0)
+            RtlCopyMemory(NetAuthInfo->Workstation.Buffer,
+                          ComputerName,
+                          (ComputerNameLength + 1) * sizeof(WCHAR));
+
+        Ptr += ((ComputerNameLength + 1) * sizeof(WCHAR));
+
+        NetAuthInfo->CaseSensitiveChallengeResponse.Length = Password.Length;
+        NetAuthInfo->CaseSensitiveChallengeResponse.MaximumLength = Password.MaximumLength;
+        NetAuthInfo->CaseSensitiveChallengeResponse.Buffer = (PCHAR)Ptr;
+        if (Password.MaximumLength > 0)
+            RtlCopyMemory(NetAuthInfo->CaseSensitiveChallengeResponse.Buffer,
+                          Password.Buffer,
+                          Password.MaximumLength);
+
+        Ptr += Password.MaximumLength;
+
+        NetAuthInfo->ParameterControl = MSV1_0_CLEARTEXT_PASSWORD_ALLOWED |
+                                        MSV1_0_ALLOW_SERVER_TRUST_ACCOUNT |
+                                        MSV1_0_ALLOW_WORKSTATION_TRUST_ACCOUNT;
+
+        AuthInfo = NetAuthInfo;
     }
-
-    AuthInfo->MessageType = MsV1_0InteractiveLogon;
-
-    Ptr = (ULONG_PTR)AuthInfo + sizeof(MSV1_0_INTERACTIVE_LOGON);
-
-    AuthInfo->LogonDomainName.Length = DomainName.Length;
-    AuthInfo->LogonDomainName.MaximumLength = DomainName.MaximumLength;
-    AuthInfo->LogonDomainName.Buffer = (DomainName.Buffer == NULL) ? NULL : (PWCHAR)Ptr;
-    if (DomainName.MaximumLength > 0)
+    else
     {
-        RtlCopyMemory(AuthInfo->LogonDomainName.Buffer,
-                      DomainName.Buffer,
-                      DomainName.MaximumLength);
+        AuthInfoLength = sizeof(MSV1_0_INTERACTIVE_LOGON)+
+                         DomainName.MaximumLength +
+                         UserName.MaximumLength +
+                         Password.MaximumLength;
 
-        Ptr += DomainName.MaximumLength;
+        IntAuthInfo = RtlAllocateHeap(RtlGetProcessHeap(),
+                                      HEAP_ZERO_MEMORY,
+                                      AuthInfoLength);
+        if (IntAuthInfo == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto done;
+        }
+
+        IntAuthInfo->MessageType = MsV1_0InteractiveLogon;
+
+        Ptr = (ULONG_PTR)IntAuthInfo + sizeof(MSV1_0_INTERACTIVE_LOGON);
+
+        IntAuthInfo->LogonDomainName.Length = DomainName.Length;
+        IntAuthInfo->LogonDomainName.MaximumLength = DomainName.MaximumLength;
+        IntAuthInfo->LogonDomainName.Buffer = (DomainName.Buffer == NULL) ? NULL : (PWCHAR)Ptr;
+        if (DomainName.MaximumLength > 0)
+        {
+            RtlCopyMemory(IntAuthInfo->LogonDomainName.Buffer,
+                          DomainName.Buffer,
+                          DomainName.MaximumLength);
+
+            Ptr += DomainName.MaximumLength;
+        }
+
+        IntAuthInfo->UserName.Length = UserName.Length;
+        IntAuthInfo->UserName.MaximumLength = UserName.MaximumLength;
+        IntAuthInfo->UserName.Buffer = (PWCHAR)Ptr;
+        if (UserName.MaximumLength > 0)
+            RtlCopyMemory(IntAuthInfo->UserName.Buffer,
+                          UserName.Buffer,
+                          UserName.MaximumLength);
+
+        Ptr += UserName.MaximumLength;
+
+        IntAuthInfo->Password.Length = Password.Length;
+        IntAuthInfo->Password.MaximumLength = Password.MaximumLength;
+        IntAuthInfo->Password.Buffer = (PWCHAR)Ptr;
+        if (Password.MaximumLength > 0)
+            RtlCopyMemory(IntAuthInfo->Password.Buffer,
+                          Password.Buffer,
+                          Password.MaximumLength);
+
+        AuthInfo = IntAuthInfo;
     }
-
-    AuthInfo->UserName.Length = UserName.Length;
-    AuthInfo->UserName.MaximumLength = UserName.MaximumLength;
-    AuthInfo->UserName.Buffer = (PWCHAR)Ptr;
-    if (UserName.MaximumLength > 0)
-        RtlCopyMemory(AuthInfo->UserName.Buffer,
-                      UserName.Buffer,
-                      UserName.MaximumLength);
-
-    Ptr += UserName.MaximumLength;
-
-    AuthInfo->Password.Length = Password.Length;
-    AuthInfo->Password.MaximumLength = Password.MaximumLength;
-    AuthInfo->Password.Buffer = (PWCHAR)Ptr;
-    if (Password.MaximumLength > 0)
-        RtlCopyMemory(AuthInfo->Password.Buffer,
-                      Password.Buffer,
-                      Password.MaximumLength);
 
     /* Create the Logon SID */
     AllocateLocallyUniqueId(&LogonId);
@@ -1355,7 +1440,7 @@ LogonUserExW(
                           &OriginName,
                           LogonType,
                           AuthenticationPackage,
-                          (PVOID)AuthInfo,
+                          AuthInfo,
                           AuthInfoLength,
                           TokenGroups,
                           &TokenSource,
