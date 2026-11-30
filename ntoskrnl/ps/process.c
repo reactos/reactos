@@ -32,28 +32,28 @@ CHAR PspForegroundQuantum[3];
 CHAR PspFixedQuantums[6] =
 {
     /* Short quantums */
-    3 * 6, /* Level 1 */
-    3 * 6, /* Level 2 */
-    3 * 6, /* Level 3 */
+    3 * KE_DEFAULT_THREAD_QUANTUM, /* Level 1 */
+    3 * KE_DEFAULT_THREAD_QUANTUM, /* Level 2 */
+    3 * KE_DEFAULT_THREAD_QUANTUM, /* Level 3 */
 
     /* Long quantums */
-    6 * 6, /* Level 1 */
-    6 * 6, /* Level 2 */
-    6 * 6  /* Level 3 */
+    6 * KE_DEFAULT_THREAD_QUANTUM, /* Level 1 */
+    6 * KE_DEFAULT_THREAD_QUANTUM, /* Level 2 */
+    6 * KE_DEFAULT_THREAD_QUANTUM  /* Level 3 */
 };
 
 /* Variable quantum table */
 CHAR PspVariableQuantums[6] =
 {
     /* Short quantums */
-    1 * 6, /* Level 1 */
-    2 * 6, /* Level 2 */
-    3 * 6, /* Level 3 */
+    1 * KE_DEFAULT_THREAD_QUANTUM, /* Level 1 */
+    2 * KE_DEFAULT_THREAD_QUANTUM, /* Level 2 */
+    3 * KE_DEFAULT_THREAD_QUANTUM, /* Level 3 */
 
     /* Long quantums */
-    2 * 6, /* Level 1 */
-    4 * 6, /* Level 2 */
-    6 * 6  /* Level 3 */
+    2 * KE_DEFAULT_THREAD_QUANTUM, /* Level 1 */
+    4 * KE_DEFAULT_THREAD_QUANTUM, /* Level 2 */
+    6 * KE_DEFAULT_THREAD_QUANTUM  /* Level 3 */
 };
 
 /* Priority table */
@@ -230,7 +230,7 @@ PspComputeQuantumAndPriority(IN PEPROCESS Process,
     else
     {
         /* Process is idle, use default quantum */
-        LocalQuantum = 6;
+        LocalQuantum = KE_DEFAULT_THREAD_QUANTUM;
     }
 
     /* Return quantum to caller */
