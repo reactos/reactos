@@ -460,10 +460,10 @@ MatchToken(
 }
 
 DWORD
-WINAPI 
+WINAPI
 NsGetFriendlyNameFromIfName(
     _In_ DWORD dwUnknown1,
-    _In_ PWSTR pszIfName, 
+    _In_ PWSTR pszIfName,
     _Inout_ PWSTR pszFriendlyName,
     _Inout_ PDWORD pdwFriendlyName)
 {
@@ -500,7 +500,7 @@ DWORD
 WINAPI
 NsGetIfNameFromFriendlyName(
     _In_ DWORD dwUnknown1,
-    _In_ PWSTR pszFriendlyName, 
+    _In_ PWSTR pszFriendlyName,
     _Inout_ PWSTR pszIfName,
     _Inout_ PDWORD pdwIfName)
 {

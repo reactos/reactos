@@ -370,7 +370,7 @@ InterpretCommand(
 
     /* Done */
     return ERROR_SUCCESS;
-} 
+}
 
 
 /*
