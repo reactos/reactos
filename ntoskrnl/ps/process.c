@@ -20,7 +20,7 @@ extern ULONG PsMinimumWorkingSet, PsMaximumWorkingSet;
 POBJECT_TYPE PsProcessType = NULL;
 
 LIST_ENTRY PsActiveProcessHead;
-KGUARDED_MUTEX PspActiveProcessMutex;
+EX_PUSH_LOCK PspActiveProcessLock;
 
 LARGE_INTEGER ShortPsLockDelay;
 
@@ -134,7 +134,8 @@ PsGetNextProcessEx(_In_opt_ PEPROCESS OldProcess, _In_ BOOLEAN Reverse)
     PSTRACE(PS_PROCESS_DEBUG, "Process: %p\n", OldProcess);
 
     /* Acquire the Active Process Lock */
-    KeAcquireGuardedMutex(&PspActiveProcessMutex);
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&PspActiveProcessLock);
 
     /* Check if we're already starting somewhere */
     if (OldProcess)
@@ -165,7 +166,8 @@ PsGetNextProcessEx(_In_opt_ PEPROCESS OldProcess, _In_ BOOLEAN Reverse)
     }
 
     /* Release the lock */
-    KeReleaseGuardedMutex(&PspActiveProcessMutex);
+    ExReleasePushLockShared(&PspActiveProcessLock);
+    KeLeaveCriticalRegion();
 
     /* Dereference the Process we had referenced earlier */
     if (OldProcess) ObDereferenceObject(OldProcess);
@@ -182,7 +184,7 @@ PsGetNextProcess(_In_opt_ PEPROCESS OldProcess)
 /**
  * Computes the quantum for a process.
  *
- * @pre PspActiveProcessMutex must be held by the caller.
+ * @pre PspActiveProcessLock must be held by the caller.
  */
 static
 UCHAR
@@ -232,11 +234,13 @@ PspComputeQuantumAndPriority(IN PEPROCESS Process,
     }
 
     /* Synchronize with quantum table changes */
-    KeAcquireGuardedMutex(&PspActiveProcessMutex);
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&PspActiveProcessLock);
 
     *Quantum = PspComputeQuantum(Process, Mode == PsProcessPriorityForeground);
 
-    KeReleaseGuardedMutex(&PspActiveProcessMutex);
+    ExReleasePushLockShared(&PspActiveProcessLock);
+    KeLeaveCriticalRegion();
 
     /* Return priority */
     return PspPriorityTable[Process->PriorityClass];
@@ -262,7 +266,8 @@ PsChangeQuantumTable(IN BOOLEAN Immediate,
     }
 
     /* Update the quantum configuration */
-    KeAcquireGuardedMutex(&PspActiveProcessMutex);
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&PspActiveProcessLock);
 
     /* Get the quantum table to use */
     if (PspQuantumTypeFromMask(PrioritySeparation) == PSP_VARIABLE_QUANTUMS)
@@ -317,7 +322,8 @@ PsChangeQuantumTable(IN BOOLEAN Immediate,
 
     PsPrioritySeparation = Separation;
 
-    KeReleaseGuardedMutex(&PspActiveProcessMutex);
+    ExReleasePushLockExclusive(&PspActiveProcessLock);
+    KeLeaveCriticalRegion();
 
     /* Check if we should apply these changes real-time */
     if (Immediate)
@@ -330,12 +336,12 @@ PsChangeQuantumTable(IN BOOLEAN Immediate,
             KeEnterCriticalRegion();
             ExAcquirePushLockExclusive(&Process->ProcessLock);
 
-            KeAcquireGuardedMutex(&PspActiveProcessMutex);
+            ExAcquirePushLockShared(&PspActiveProcessLock);
 
             Quantum = PspComputeQuantum(Process,
                                         Process->Vm.Flags.MemoryPriority != MEMORY_PRIORITY_BACKGROUND);
 
-            KeReleaseGuardedMutex(&PspActiveProcessMutex);
+            ExReleasePushLockShared(&PspActiveProcessLock);
 
             /* Now set the quantum */
             KeSetQuantumProcess(&Process->Pcb, Quantum);
@@ -798,14 +804,14 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
      * (under the active process lock so that the new process doesn't
      *  miss a quantum table update)
      */
-    KeAcquireGuardedMutex(&PspActiveProcessMutex);
+    ExAcquirePushLockExclusive(&PspActiveProcessLock);
 
     Quantum = PspComputeQuantum(Process,
                                  Process->Vm.Flags.MemoryPriority != MEMORY_PRIORITY_BACKGROUND);
     KeSetQuantumProcess(&Process->Pcb, Quantum);
     InsertTailList(&PsActiveProcessHead, &Process->ActiveProcessLinks);
 
-    KeReleaseGuardedMutex(&PspActiveProcessMutex);
+    ExReleasePushLockExclusive(&PspActiveProcessLock);
 
     ExReleasePushLockExclusive(&Process->ProcessLock);
     KeLeaveCriticalRegion();

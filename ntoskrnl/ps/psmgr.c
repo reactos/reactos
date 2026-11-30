@@ -364,7 +364,7 @@ PspInitPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 
     /* Initialize the active process list and its lock */
     InitializeListHead(&PsActiveProcessHead);
-    KeInitializeGuardedMutex(&PspActiveProcessMutex);
+    ExInitializePushLock(&PspActiveProcessLock);
 
     /* Setup the quantum table */
     PsChangeQuantumTable(FALSE, PsRawPrioritySeparation);
