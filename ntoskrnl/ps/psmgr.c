@@ -362,6 +362,10 @@ PspInitPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
         ExInitializeCallBack(&PspLoadImageNotifyRoutine[i]);
     }
 
+    /* Initialize the active process list and its lock */
+    InitializeListHead(&PsActiveProcessHead);
+    KeInitializeGuardedMutex(&PspActiveProcessMutex);
+
     /* Setup the quantum table */
     PsChangeQuantumTable(FALSE, PsRawPrioritySeparation);
 
@@ -383,10 +387,6 @@ PspInitPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
     PspDefaultPagedLimit <<= 20;
     PspDefaultNonPagedLimit <<= 20;
     if (PspDefaultPagefileLimit != MAXULONG) PspDefaultPagefileLimit <<= 20;
-
-    /* Initialize the Active Process List */
-    InitializeListHead(&PsActiveProcessHead);
-    KeInitializeGuardedMutex(&PspActiveProcessMutex);
 
     /* Get the idle process */
     PsIdleProcess = PsGetCurrentProcess();

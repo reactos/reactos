@@ -179,29 +179,49 @@ PsGetNextProcess(_In_opt_ PEPROCESS OldProcess)
     return PsGetNextProcessEx(OldProcess, FALSE);
 }
 
+/**
+ * Computes the quantum for a process.
+ *
+ * @pre PspActiveProcessMutex must be held by the caller.
+ */
+static
+UCHAR
+PspComputeQuantum(_In_ PEPROCESS Process,
+                  _In_ BOOLEAN Foreground)
+{
+    if (Process->PriorityClass == PROCESS_PRIORITY_CLASS_IDLE)
+    {
+        return KE_DEFAULT_THREAD_QUANTUM;
+    }
+
+    if (Process->Job && PspUseJobSchedulingClasses)
+    {
+        return PspJobSchedulingClasses[Process->Job->SchedulingClass];
+    }
+
+    return PspForegroundQuantum[Foreground ? PsPrioritySeparation : 0];
+}
+
 KPRIORITY
 NTAPI
 PspComputeQuantumAndPriority(IN PEPROCESS Process,
                              IN PSPROCESSPRIORITYMODE Mode,
                              OUT PUCHAR Quantum)
 {
-    ULONG i;
-    UCHAR LocalQuantum, MemoryPriority;
+    UCHAR MemoryPriority;
     PAGED_CODE();
     PSTRACE(PS_PROCESS_DEBUG, "Process: %p Mode: %lx\n", Process, Mode);
 
     /* Check if this is a foreground process */
     if (Mode == PsProcessPriorityForeground)
     {
-        /* Set the memory priority and use priority separation */
+        /* Set the memory priority */
         MemoryPriority = MEMORY_PRIORITY_FOREGROUND;
-        i = PsPrioritySeparation;
     }
     else
     {
-        /* Set the background memory priority and no separation */
+        /* Set the background memory priority */
         MemoryPriority = MEMORY_PRIORITY_BACKGROUND;
-        i = 0;
     }
 
     /* Make sure that the process mode isn't spinning */
@@ -211,30 +231,12 @@ PspComputeQuantumAndPriority(IN PEPROCESS Process,
         MmSetMemoryPriorityProcess(Process, MemoryPriority);
     }
 
-    /* Make sure that the process isn't idle */
-    if (Process->PriorityClass != PROCESS_PRIORITY_CLASS_IDLE)
-    {
-        /* Does the process have a job? */
-        if ((Process->Job) && (PspUseJobSchedulingClasses))
-        {
-            /* Use job quantum */
-            LocalQuantum = PspJobSchedulingClasses[Process->Job->
-                                                   SchedulingClass];
-        }
-        else
-        {
-            /* Use calculated quantum */
-            LocalQuantum = PspForegroundQuantum[i];
-        }
-    }
-    else
-    {
-        /* Process is idle, use default quantum */
-        LocalQuantum = KE_DEFAULT_THREAD_QUANTUM;
-    }
+    /* Synchronize with quantum table changes */
+    KeAcquireGuardedMutex(&PspActiveProcessMutex);
 
-    /* Return quantum to caller */
-    *Quantum = LocalQuantum;
+    *Quantum = PspComputeQuantum(Process, Mode == PsProcessPriorityForeground);
+
+    KeReleaseGuardedMutex(&PspActiveProcessMutex);
 
     /* Return priority */
     return PspPriorityTable[Process->PriorityClass];
@@ -246,18 +248,21 @@ PsChangeQuantumTable(IN BOOLEAN Immediate,
                      IN ULONG PrioritySeparation)
 {
     PEPROCESS Process = NULL;
-    ULONG i;
+    ULONG Separation;
     UCHAR Quantum;
     PCHAR QuantumTable;
     PAGED_CODE();
     PSTRACE(PS_PROCESS_DEBUG,
             "%lx PrioritySeparation: %lx\n", Immediate, PrioritySeparation);
 
-    /* Write the current priority separation */
-    PsPrioritySeparation = PspPrioritySeparationFromMask(PrioritySeparation);
+    Separation = PspPrioritySeparationFromMask(PrioritySeparation);
+    if (Separation == 3)
+    {
+        Separation = 2;
+    }
 
-    /* Normalize it if it was too high */
-    if (PsPrioritySeparation == 3) PsPrioritySeparation = 2;
+    /* Update the quantum configuration */
+    KeAcquireGuardedMutex(&PspActiveProcessMutex);
 
     /* Get the quantum table to use */
     if (PspQuantumTypeFromMask(PrioritySeparation) == PSP_VARIABLE_QUANTUMS)
@@ -310,6 +315,10 @@ PsChangeQuantumTable(IN BOOLEAN Immediate,
                   QuantumTable,
                   sizeof(PspForegroundQuantum));
 
+    PsPrioritySeparation = Separation;
+
+    KeReleaseGuardedMutex(&PspActiveProcessMutex);
+
     /* Check if we should apply these changes real-time */
     if (Immediate)
     {
@@ -317,34 +326,21 @@ PsChangeQuantumTable(IN BOOLEAN Immediate,
         Process = PsGetNextProcess(Process);
         while (Process)
         {
-            /* Use the priority separation if this is a foreground process */
-            i = (Process->Vm.Flags.MemoryPriority ==
-                 MEMORY_PRIORITY_BACKGROUND) ?
-                 0: PsPrioritySeparation;
+            /* Synchronize with process priority changes */
+            KeEnterCriticalRegion();
+            ExAcquirePushLockExclusive(&Process->ProcessLock);
 
-            /* Make sure that the process isn't idle */
-            if (Process->PriorityClass != PROCESS_PRIORITY_CLASS_IDLE)
-            {
-                /* Does the process have a job? */
-                if ((Process->Job) && (PspUseJobSchedulingClasses))
-                {
-                    /* Use job quantum */
-                    Quantum = PspJobSchedulingClasses[Process->Job->SchedulingClass];
-                }
-                else
-                {
-                    /* Use calculated quantum */
-                    Quantum = PspForegroundQuantum[i];
-                }
-            }
-            else
-            {
-                /* Process is idle, use default quantum */
-                Quantum = 6;
-            }
+            KeAcquireGuardedMutex(&PspActiveProcessMutex);
+
+            Quantum = PspComputeQuantum(Process,
+                                        Process->Vm.Flags.MemoryPriority != MEMORY_PRIORITY_BACKGROUND);
+
+            KeReleaseGuardedMutex(&PspActiveProcessMutex);
 
             /* Now set the quantum */
             KeSetQuantumProcess(&Process->Pcb, Quantum);
+            ExReleasePushLockExclusive(&Process->ProcessLock);
+            KeLeaveCriticalRegion();
 
             /* Get the next process */
             Process = PsGetNextProcess(Process);
@@ -707,6 +703,13 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
     /* Check if we have a section object and map the system DLL */
     if (SectionObject) PspMapSystemDll(Process, NULL, FALSE);
 
+    /* Set scheduling parameters before the process can be opened by PID */
+    Process->Pcb.BasePriority =
+        (SCHAR)PspComputeQuantumAndPriority(Process,
+                                            PsProcessPriorityBackground,
+                                            &Quantum);
+    Process->Pcb.QuantumReset = Quantum;
+
     /* Create a handle for the Process */
     CidEntry.Object = Process;
     CidEntry.GrantedAccess = 0;
@@ -787,10 +790,25 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
 
     }
 
-    /* The process can now be activated */
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&Process->ProcessLock);
+
+    /*
+     * Account for quantum table changes and inherited job scheduling
+     * (under the active process lock so that the new process doesn't
+     *  miss a quantum table update)
+     */
     KeAcquireGuardedMutex(&PspActiveProcessMutex);
+
+    Quantum = PspComputeQuantum(Process,
+                                 Process->Vm.Flags.MemoryPriority != MEMORY_PRIORITY_BACKGROUND);
+    KeSetQuantumProcess(&Process->Pcb, Quantum);
     InsertTailList(&PsActiveProcessHead, &Process->ActiveProcessLinks);
+
     KeReleaseGuardedMutex(&PspActiveProcessMutex);
+
+    ExReleasePushLockExclusive(&Process->ProcessLock);
+    KeLeaveCriticalRegion();
 
     /* Create an access state */
     Status = SeCreateAccessStateEx(CurrentThread,
@@ -816,14 +834,6 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
 
     /* Cleanup on failure */
     if (!NT_SUCCESS(Status)) goto Cleanup;
-
-    /* Compute Quantum and Priority */
-    ASSERT(IsListEmpty(&Process->ThreadListHead) == TRUE);
-    Process->Pcb.BasePriority =
-        (SCHAR)PspComputeQuantumAndPriority(Process,
-                                            PsProcessPriorityBackground,
-                                            &Quantum);
-    Process->Pcb.QuantumReset = Quantum;
 
     /* Check if we have a parent other then the initial system process */
     Process->GrantedAccess = PROCESS_TERMINATE;
@@ -1357,23 +1367,52 @@ PsSetProcessWindowStation(PEPROCESS Process,
     Process->Win32WindowStation = WindowStation;
 }
 
-/*
- * @implemented
+/**
+ * Updates the process base priority and quantum according to its
+ * priority class and scheduling mode.
+ *
+ * @pre The caller must hold ProcessLock exclusively.
+ */
+VOID
+NTAPI
+PspSetProcessPriorityAndQuantum(_In_ PEPROCESS Process,
+                                _In_ PSPROCESSPRIORITYMODE Mode)
+{
+    UCHAR Quantum;
+    ULONG Priority;
+    PSTRACE(PS_PROCESS_DEBUG, "Process: %p Mode: %lx\n", Process, Mode);
+
+    /* Compute quantum and priority */
+    Priority = PspComputeQuantumAndPriority(Process, Mode, &Quantum);
+
+    /* Set them */
+    KeSetPriorityAndQuantumProcess(&Process->Pcb, Priority, Quantum);
+}
+
+/**
+ * Sets the process base priority, quantum and memory priority
+ * according to its priority class and scheduling mode.
+ *
+ * @param Process
+ *     Pointer to the process whose scheduling parameters are to be updated.
+ *
+ * @param Mode
+ *     Specifies the foreground, background or spinning scheduling mode.
+ *
+ * @pre The caller must _not_ hold ProcessLock.
  */
 VOID
 NTAPI
 PsSetProcessPriorityByClass(IN PEPROCESS Process,
-                            IN PSPROCESSPRIORITYMODE Type)
+                            IN PSPROCESSPRIORITYMODE Mode)
 {
-    UCHAR Quantum;
-    ULONG Priority;
-    PSTRACE(PS_PROCESS_DEBUG, "Process: %p Type: %lx\n", Process, Type);
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&Process->ProcessLock);
 
-    /* Compute quantum and priority */
-    Priority = PspComputeQuantumAndPriority(Process, Type, &Quantum);
+    PspSetProcessPriorityAndQuantum(Process, Mode);
 
-    /* Set them */
-    KeSetPriorityAndQuantumProcess(&Process->Pcb, Priority, Quantum);
+    ExReleasePushLockExclusive(&Process->ProcessLock);
+    KeLeaveCriticalRegion();
 }
 
 /*
