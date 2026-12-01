@@ -231,6 +231,8 @@ KeSetEventBoostPriority(IN PKEVENT Event,
                         IN PKTHREAD *WaitingThread OPTIONAL)
 {
     KIRQL OldIrql;
+    KPRIORITY Priority;
+    KPRIORITY HandoffPriority;
     PKWAIT_BLOCK WaitBlock;
     PKTHREAD Thread = KeGetCurrentThread(), WaitThread;
     ASSERT(Event->Header.Type == EventSynchronizationObject);
@@ -270,14 +272,26 @@ KeSetEventBoostPriority(IN PKEVENT Event,
         WaitThread = WaitBlock->Thread;
         if (WaitingThread) *WaitingThread = WaitThread;
 
-        /* Calculate new priority */
-        Thread->Priority = KiComputeNewPriority(Thread, 0);
+        KiAcquireThreadLock(Thread);
+
+        /* Compute the priority to use for the waiter boost */
+        HandoffPriority = KiComputePriorityThread(Thread, KI_PRIORITY_EXCLUDE_ALL_BOOSTS);
+        if (Thread->UnusualBoost)
+        {
+            /* Remove the unusual boost from the signaling thread */
+            Priority = KiComputePriorityThread(Thread, KI_PRIORITY_EXCLUDE_UNUSUAL_BOOST);
+            KiSetPriorityBoosts(Thread, Thread->ForegroundBoost, 0);
+
+            /* Allow the scheduler to reconsider the next thread */
+            KiSetPriorityThread(Thread, Priority);
+        }
+        KiReleaseThreadLock(Thread);
 
         /* Unlink the waiting thread */
         KiUnlinkThread(WaitThread, STATUS_SUCCESS);
 
         /* Request priority boosting */
-        WaitThread->AdjustIncrement = Thread->Priority;
+        WaitThread->AdjustIncrement = (SCHAR)HandoffPriority;
         WaitThread->AdjustReason = AdjustBoost;
 
         /* Ready the thread */
