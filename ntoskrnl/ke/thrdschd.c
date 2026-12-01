@@ -150,9 +150,10 @@ FASTCALL
 KiDeferredReadyThread(IN PKTHREAD Thread)
 {
     PKPRCB Prcb;
+    PEPROCESS Process;
     BOOLEAN Preempted;
     ULONG Processor;
-    KPRIORITY UnwaitPriority;
+    KPRIORITY ForegroundBoost;
     KPRIORITY OldPriority;
     PKTHREAD NextThread;
 
@@ -227,39 +228,23 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
                 }
             }
 
-            /* Now check if we have no decrement and boosts are enabled */
-            if (!(Thread->PriorityDecrement) && !(Thread->DisableBoost))
+            /* Now check if we have no unusual boost and boosts are enabled.
+               Leave unusual boosts in effect until priority decay or handoff */
+            if (!Thread->UnusualBoost && !Thread->DisableBoost)
             {
-                /* Make sure we have an increment */
-                ASSERT(Thread->AdjustIncrement >= 0);
-
-                /* Calculate the new priority after the increment */
-                UnwaitPriority = Thread->BasePriority + Thread->AdjustIncrement;
-                OldPriority = UnwaitPriority;
+                /* Foreground boost eligibility is based on the owning process */
+                Process = CONTAINING_RECORD(Thread->ApcStatePointer[OriginalApcEnvironment]->Process,
+                                            EPROCESS,
+                                            Pcb);
 
                 /* Check if this is a foreground process */
-                if (CONTAINING_RECORD(Thread->ApcState.Process, EPROCESS, Pcb)->
-                    Vm.Flags.MemoryPriority == MEMORY_PRIORITY_FOREGROUND)
+                ForegroundBoost = 0;
+                if (Process->Vm.Flags.MemoryPriority == MEMORY_PRIORITY_FOREGROUND)
                 {
-                    /* Apply the foreground boost */
-                    OldPriority += PsPrioritySeparation;
+                    ForegroundBoost = PsPrioritySeparation;
                 }
 
-                /* Check if this new priority is higher */
-                if (OldPriority > Thread->Priority)
-                {
-                    /* Make sure we don't go into the real time range */
-                    if (OldPriority >= LOW_REALTIME_PRIORITY)
-                    {
-                        /* Normalize it back down one notch */
-                        OldPriority = LOW_REALTIME_PRIORITY - 1;
-                    }
-
-                    KiSetPriorityBoosts(Thread, max(0, OldPriority - UnwaitPriority), 0);
-
-                    /* Set this new priority */
-                    Thread->Priority = (SCHAR)OldPriority;
-                }
+                KiApplyUnwaitBoost(Thread, Thread->AdjustIncrement, ForegroundBoost);
             }
         }
         else

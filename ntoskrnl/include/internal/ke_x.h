@@ -1481,6 +1481,51 @@ KiAddUnusualBoost(
 }
 
 //
+// This routine computes the priority of a deferred ready thread for AdjustUnwait.
+//
+FORCEINLINE
+VOID
+KiApplyUnwaitBoost(
+    _Inout_ PKTHREAD Thread,
+    _In_ KPRIORITY Increment,
+    _In_ KPRIORITY ForegroundBoost)
+{
+    KPRIORITY UnwaitPriority;
+    KPRIORITY Priority;
+
+    ASSERT(Thread->Priority < LOW_REALTIME_PRIORITY);
+    ASSERT(!Thread->UnusualBoost && !Thread->DisableBoost);
+    ASSERT(Increment >= 0);
+
+    /* Wait increments are relative to the base priority */
+    UnwaitPriority = Thread->BasePriority + Increment;
+
+    /* Reuse the actual foreground increment in case the previous
+       unwait was limited to priority 15 */
+    if (Thread->ForegroundBoost)
+    {
+        ForegroundBoost = Thread->ForegroundBoost;
+    }
+
+    Priority = UnwaitPriority + ForegroundBoost;
+
+    /*
+     * Compare before limiting the priority to 15 to account for a new
+     * foreground boost at priority 15. For example, an unwait priority
+     * of 14 and a separation of 2 give a foreground increment of 1
+     */
+    if (Priority > Thread->Priority)
+    {
+        Priority = min(Priority, LOW_REALTIME_PRIORITY - 1);
+
+        /* A higher unwait priority reduces the foreground increment at 15 */
+        KiSetPriorityBoosts(Thread, max(0, Priority - UnwaitPriority), 0);
+
+        Thread->Priority = (SCHAR)Priority;
+    }
+}
+
+//
 // Flags for KiComputePriorityThread
 //
 #define KI_PRIORITY_EXCLUDE_FOREGROUND_BOOST  0x01
