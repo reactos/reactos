@@ -589,7 +589,7 @@ ExpBoostOwnerThread(IN PKTHREAD Thread,
             (OwnerThread->Priority < EXP_RESOURCE_BOOST_PRIORITY))
         {
             /* Set the new priority */
-            OwnerThread->PriorityDecrement += EXP_RESOURCE_BOOST_PRIORITY - OwnerThread->Priority;
+            KiAddUnusualBoost(OwnerThread, EXP_RESOURCE_BOOST_PRIORITY - OwnerThread->Priority);
 
             /* Update quantum */
             OwnerThread->Quantum = OwnerThread->QuantumReset;

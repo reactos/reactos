@@ -81,14 +81,7 @@ KiScanReadyQueues(IN PKDPC Dpc,
                         }
 
                         /* Verify priority decrement and set the new one */
-                        ASSERT((Thread->PriorityDecrement >= 0) &&
-                               (Thread->PriorityDecrement <=
-                                Thread->Priority));
-                        Thread->PriorityDecrement += (THREAD_BOOST_PRIORITY -
-                                                      Thread->Priority);
-                        ASSERT((Thread->PriorityDecrement >= 0) &&
-                               (Thread->PriorityDecrement <=
-                                THREAD_BOOST_PRIORITY));
+                        KiAddUnusualBoost(Thread, THREAD_BOOST_PRIORITY - Thread->Priority);
 
                         /* Update priority and insert into ready list */
                         Thread->Priority = THREAD_BOOST_PRIORITY;

@@ -152,6 +152,7 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
     PKPRCB Prcb;
     BOOLEAN Preempted;
     ULONG Processor;
+    KPRIORITY UnwaitPriority;
     KPRIORITY OldPriority;
     PKTHREAD NextThread;
 
@@ -174,16 +175,8 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
             OldPriority = min(Thread->AdjustIncrement + 1,
                               LOW_REALTIME_PRIORITY - 3);
 
-            /* Make sure we're not decreasing outside of the priority range */
-            ASSERT((Thread->PriorityDecrement >= 0) &&
-                   (Thread->PriorityDecrement <= Thread->Priority));
-
-            /* Calculate the new priority decrement based on the boost */
-            Thread->PriorityDecrement += ((SCHAR)OldPriority - Thread->Priority);
-
-            /* Again verify that this decrement is valid */
-            ASSERT((Thread->PriorityDecrement >= 0) &&
-                   (Thread->PriorityDecrement <= OldPriority));
+            /* Account for the handoff increment as an unusual boost */
+            KiAddUnusualBoost(Thread, OldPriority - Thread->Priority);
 
             /* Set the new priority */
             Thread->Priority = (SCHAR)OldPriority;
@@ -241,7 +234,8 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
                 ASSERT(Thread->AdjustIncrement >= 0);
 
                 /* Calculate the new priority after the increment */
-                OldPriority = Thread->BasePriority + Thread->AdjustIncrement;
+                UnwaitPriority = Thread->BasePriority + Thread->AdjustIncrement;
+                OldPriority = UnwaitPriority;
 
                 /* Check if this is a foreground process */
                 if (CONTAINING_RECORD(Thread->ApcState.Process, EPROCESS, Pcb)->
@@ -261,19 +255,7 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
                         OldPriority = LOW_REALTIME_PRIORITY - 1;
                     }
 
-                    /* Check if the priority is higher then the boosted base */
-                    if (OldPriority > (Thread->BasePriority +
-                                       Thread->AdjustIncrement))
-                    {
-                        /* Setup a priority decrement to nullify the boost  */
-                        Thread->PriorityDecrement = ((SCHAR)OldPriority -
-                                                    Thread->BasePriority -
-                                                    Thread->AdjustIncrement);
-                    }
-
-                    /* Make sure that the priority decrement is valid */
-                    ASSERT((Thread->PriorityDecrement >= 0) &&
-                           (Thread->PriorityDecrement <= OldPriority));
+                    KiSetPriorityBoosts(Thread, max(0, OldPriority - UnwaitPriority), 0);
 
                     /* Set this new priority */
                     Thread->Priority = (SCHAR)OldPriority;

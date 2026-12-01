@@ -1630,7 +1630,27 @@ typedef struct _KTHREAD
     BOOLEAN KernelStackResident;
 #endif // ]
     SCHAR BasePriority;
+#ifdef __REACTOS__
+    //
+    // ReactOS extension to the NT 5.2 priority model. As in Windows 8+,
+    // the priority decrement is split into foreground and unusual boosts
+    // (without changing the layout of KTHREAD).
+    //
+    // Each boost represents the actual increment applied to Priority and
+    // the total priority decrement is the sum of both fields.
+    //
+    union
+    {
+        SCHAR PriorityDecrement;
+        struct
+        {
+            UCHAR ForegroundBoost : 4;
+            UCHAR UnusualBoost : 4;
+        };
+    };
+#else
     SCHAR PriorityDecrement;
+#endif
 #if (NTDDI_VERSION >= NTDDI_LONGHORN) // [
     BOOLEAN Preempted;
     UCHAR AdjustReason;
