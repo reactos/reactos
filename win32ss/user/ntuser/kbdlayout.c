@@ -832,7 +832,7 @@ KbdCheckKeyNames(
             return FALSE;
         }
 
-        /* The terminator is an entry with pwsz == NULL, as in NtUserGetKeyNameText.
+        /* The terminator is an entry with VSC_LPWSTR::pwsz == NULL, as in NtUserGetKeyNameText.
          * VSC_LPWSTR::vsc is not checked: some layouts start with an entry whose vsc is 0. */
         if (!pNames[i].pwsz)
             return TRUE;
