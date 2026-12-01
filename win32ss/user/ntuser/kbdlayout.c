@@ -802,7 +802,7 @@ KbdCheckVkToWchars(
 
 /**
  * @brief
- * Verifies and rebases the key name. This table ends with an entry that has vsc == 0.
+ * Verifies and rebases the key name. This table ends with an entry that has pwsz == NULL.
  *
  * @param[in]     pv      The state of validation.
  * @param[in,out] ppNames The target VSC_LPWSTR table to verify and rebase the key name.
