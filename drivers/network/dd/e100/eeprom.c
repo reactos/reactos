@@ -149,7 +149,7 @@ EeEepromRead(
         return FALSE;
     }
 
-    EepromWords = 1 << Adapter->EepromAddressBusWidth;
+    EepromWords = 1U << Adapter->EepromAddressBusWidth;
     INFO("EEPROM Size %lu\n", EepromWords);
     ASSERT(EepromWords <= FXP_EEPROM_MAX_WORDS);
 

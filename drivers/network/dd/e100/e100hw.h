@@ -325,7 +325,7 @@ le32enc(
 FORCEINLINE
 USHORT
 be16dec(
-    _In_ const VOID* Data)
+    _In_reads_bytes_(2) const VOID* Data)
 {
     const UCHAR* P = Data;
 

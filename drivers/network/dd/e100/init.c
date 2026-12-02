@@ -13,8 +13,6 @@
 
 /* GLOBALS ********************************************************************/
 
-C_ASSERT((SYSTEM_CACHE_ALIGNMENT_SIZE % FXP_BUFFER_ALIGNMENT) == 0);
-
 E100_PAGED_DATA static const struct
 {
     USHORT DeviceID;
@@ -587,7 +585,7 @@ EeAllocateReceiveBuffers(
             /* Allocate a chunk of memory */
             Status = EeAllocateSharedMemory(Adapter,
                                             RfdBufferSize,
-                                            SYSTEM_CACHE_ALIGNMENT_SIZE,
+                                            E100_BUFFER_ALIGNMENT,
                                             E100_RECEIVE_BUFFER_SHIFT,
                                             TRUE, /* Cached */
                                             &RfdPerPage,
@@ -603,8 +601,8 @@ EeAllocateReceiveBuffers(
         }
         else
         {
-            VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, SYSTEM_CACHE_ALIGNMENT_SIZE);
-            PhysicalAddress = ALIGN_UP_BY(PhysicalAddress, SYSTEM_CACHE_ALIGNMENT_SIZE);
+            VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, E100_BUFFER_ALIGNMENT);
+            PhysicalAddress = ALIGN_UP_BY(PhysicalAddress, E100_BUFFER_ALIGNMENT);
 
             /*
              * NOTE: This makes the LinkAddress and RbdAddress fields
@@ -691,7 +689,7 @@ EeAllocateTransmitBuffers(
             /* Allocate a chunk of memory */
             Status = EeAllocateSharedMemory(Adapter,
                                             E100_TRANSMIT_BLOCK_SIZE,
-                                            SYSTEM_CACHE_ALIGNMENT_SIZE,
+                                            E100_BUFFER_ALIGNMENT,
                                             0,
                                             FALSE, /* Non-cached */
                                             &BuffersPerPage,
@@ -704,12 +702,12 @@ EeAllocateTransmitBuffers(
         }
         else
         {
-            VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, SYSTEM_CACHE_ALIGNMENT_SIZE);
-            PhysicalAddress = ALIGN_UP_BY(PhysicalAddress, SYSTEM_CACHE_ALIGNMENT_SIZE);
+            VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, E100_BUFFER_ALIGNMENT);
+            PhysicalAddress = ALIGN_UP_BY(PhysicalAddress, E100_BUFFER_ALIGNMENT);
         }
 
-        ASSERT(((ULONG_PTR)VirtualAddress % SYSTEM_CACHE_ALIGNMENT_SIZE) == 0);
-        ASSERT((PhysicalAddress % SYSTEM_CACHE_ALIGNMENT_SIZE) == 0);
+        ASSERT(((ULONG_PTR)VirtualAddress % E100_BUFFER_ALIGNMENT) == 0);
+        ASSERT((PhysicalAddress % E100_BUFFER_ALIGNMENT) == 0);
 
         CoalesceBuffer->VirtualAddress = VirtualAddress;
         CoalesceBuffer->PhysicalAddress = PhysicalAddress;
@@ -736,7 +734,7 @@ EeAllocateControlBlock(
 
     Status = EeAllocateSharedMemory(Adapter,
                                     sizeof(*Adapter->ControlBlock),
-                                    SYSTEM_CACHE_ALIGNMENT_SIZE,
+                                    E100_BUFFER_ALIGNMENT,
                                     0,
                                     FALSE, /* Non-cached */
                                     NULL,
