@@ -222,6 +222,9 @@ KeBoostPriorityThread(IN PKTHREAD Thread,
 {
     KIRQL OldIrql;
     KPRIORITY Priority;
+    KPRIORITY BoostPriority;
+    KPRIORITY ForegroundBoost;
+    KPRIORITY UnusualBoost;
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
     /* Lock the Dispatcher Database */
@@ -233,17 +236,25 @@ KeBoostPriorityThread(IN PKTHREAD Thread,
         /* Lock the thread */
         KiAcquireThreadLock(Thread);
 
-        /* Check again, and make sure there's not already a boost */
+        UnusualBoost = Thread->UnusualBoost;
+
+        /* Check again, and make sure there's no unusual boost */
         if ((Thread->Priority < LOW_REALTIME_PRIORITY) &&
-            !(Thread->PriorityDecrement))
+            !UnusualBoost)
         {
+            ForegroundBoost = Thread->ForegroundBoost;
+
             /* Compute the new priority and see if it's higher */
-            Priority = Thread->BasePriority + Increment;
+            BoostPriority = Thread->BasePriority + min(Increment, LOW_REALTIME_PRIORITY);
+            Priority = BoostPriority + ForegroundBoost;
             if (Priority > Thread->Priority)
             {
                 if (Priority >= LOW_REALTIME_PRIORITY)
                 {
                     Priority = LOW_REALTIME_PRIORITY - 1;
+
+                    /* Recalculate the foreground increment at priority 15 */
+                    KiSetPriorityBoosts(Thread, max(0, Priority - BoostPriority), 0);
                 }
 
                 /* Reset the quantum */
