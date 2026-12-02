@@ -123,19 +123,34 @@ NTAPI
 KeSetDisableBoostThread(IN OUT PKTHREAD Thread,
                         IN BOOLEAN Disable)
 {
+    KIRQL OldIrql;
+    BOOLEAN WasDisabled;
     ASSERT_THREAD(Thread);
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
+
+    /* Synchornize the flag change with foreground boosts on wake */
+    OldIrql = KiAcquireDispatcherLock();
+    KiAcquireThreadLock(Thread);
 
     /* Check if we're enabling or disabling */
     if (Disable)
     {
         /* Set the bit */
-        return InterlockedBitTestAndSet(&Thread->ThreadFlags, 1);
+        WasDisabled = InterlockedBitTestAndSet(&Thread->ThreadFlags, 1);
+        if (!WasDisabled)
+        {
+            KiRemoveForegroundBoostThread(Thread);
+        }
     }
     else
     {
         /* Remove the bit */
-        return InterlockedBitTestAndReset(&Thread->ThreadFlags, 1);
+        WasDisabled = InterlockedBitTestAndReset(&Thread->ThreadFlags, 1);
     }
+
+    KiReleaseThreadLock(Thread);
+    KiReleaseDispatcherLock(OldIrql);
+    return WasDisabled;
 }
 
 VOID

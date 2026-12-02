@@ -2085,7 +2085,7 @@ NtSetInformationProcess(
             {
                 /* Lock it */
                 KeEnterCriticalRegion();
-                ExAcquirePushLockShared(&Process->ProcessLock);
+                ExAcquirePushLockExclusive(&Process->ProcessLock);
 
                 /* Call Ke to do the work */
                 KeSetDisableBoostProcess(&Process->Pcb, DisableBoost);
@@ -2101,7 +2101,7 @@ NtSetInformationProcess(
                 }
 
                 /* Release the lock and rundown */
-                ExReleasePushLockShared(&Process->ProcessLock);
+                ExReleasePushLockExclusive(&Process->ProcessLock);
                 KeLeaveCriticalRegion();
                 ExReleaseRundownProtection(&Process->RundownProtect);
 
