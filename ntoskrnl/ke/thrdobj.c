@@ -81,6 +81,43 @@ KeQueryBasePriorityThread(IN PKTHREAD Thread)
     return BaseIncrement;
 }
 
+/**
+ * @brief Remove the thread's foreground priority increment.
+ *
+ * @pre The caller holds the dispatcher lock and the thread lock.
+ */
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Thread->ThreadLock)
+#endif
+VOID
+KiRemoveForegroundBoostThread(_Inout_ PKTHREAD Thread)
+{
+    KPRIORITY Priority;
+    KPRIORITY ForegroundBoost;
+    KPRIORITY UnusualBoost;
+
+    ForegroundBoost = Thread->ForegroundBoost;
+    if (!ForegroundBoost)
+    {
+        return;
+    }
+
+    UnusualBoost = Thread->UnusualBoost;
+
+    /* Transfer the foreground increment to the unusual boost
+       to keep the thread at its current priority */
+    if (UnusualBoost)
+    {
+        KiSetPriorityBoosts(Thread, 0, UnusualBoost + ForegroundBoost);
+    }
+    else
+    {
+        Priority = KiComputePriorityThread(Thread, KI_PRIORITY_EXCLUDE_FOREGROUND_BOOST);
+        KiSetPriorityBoosts(Thread, 0, 0);
+        KiSetPriorityThread(Thread, Priority);
+    }
+}
+
 BOOLEAN
 NTAPI
 KeSetDisableBoostThread(IN OUT PKTHREAD Thread,

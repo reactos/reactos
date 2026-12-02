@@ -1440,6 +1440,7 @@ NtSetInformationProcess(
     KAFFINITY ValidAffinity, Affinity = 0;
     KPRIORITY BasePriority = 0;
     UCHAR MemoryPriority = 0;
+    BOOLEAN RemoveForegroundBoost;
     BOOLEAN DisableBoost = 0;
     ULONG DefaultHardErrorMode = 0;
     ULONG DebugFlags = 0, EnableFixup = 0, Boost = 0;
@@ -1881,11 +1882,12 @@ NtSetInformationProcess(
                 }
             }
 
-            /* Call Ke */
-            KeSetPriorityAndQuantumProcess(&Process->Pcb, BasePriority, 0);
-
             /* Now set the memory priority */
-            MmSetMemoryPriorityProcess(Process, MemoryPriority);
+            RemoveForegroundBoost = PspSetProcessMemoryPriority(Process, MemoryPriority);
+
+            /* Call Ke */
+            KeSetPriorityAndQuantumProcess(&Process->Pcb, BasePriority, 0, RemoveForegroundBoost);
+
             ExReleasePushLockExclusive(&Process->ProcessLock);
             KeLeaveCriticalRegion();
             Status = STATUS_SUCCESS;

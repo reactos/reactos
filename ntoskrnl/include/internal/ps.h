@@ -185,6 +185,15 @@ PsChangeQuantumTable(
     IN ULONG PrioritySeparation
 );
 
+_Requires_exclusive_lock_held_(Process->ProcessLock)
+BOOLEAN
+NTAPI
+PspSetProcessMemoryPriority(
+    _Inout_ PEPROCESS Process,
+    _In_ UCHAR MemoryPriority
+);
+
+_Requires_exclusive_lock_held_(Process->ProcessLock)
 VOID
 NTAPI
 PspSetProcessPriorityAndQuantum(
