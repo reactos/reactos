@@ -802,7 +802,7 @@ KbdCheckVkToWchars(
 
 /**
  * @brief
- * Verifies and rebases the key name. This table ends with an entry that has vsc == 0.
+ * Verifies and rebases the key name. This table ends with an entry that has pwsz == NULL.
  *
  * @param[in]     pv      The state of validation.
  * @param[in,out] ppNames The target VSC_LPWSTR table to verify and rebase the key name.
@@ -815,19 +815,28 @@ KbdCheckKeyNames(
     _In_ PCSTR pszName)
 {
     VSC_LPWSTR *pNames;
-    ULONG i, cNames;
+    ULONG i;
 
     if (!KbdRebaseSlot(pv, (PVOID*)ppNames, sizeof(VSC_LPWSTR), TYPE_ALIGNMENT(VSC_LPWSTR),
-                       TRUE, pszName) ||
-        !KbdMeasureTable(pv, *ppNames, sizeof(VSC_LPWSTR), sizeof(BYTE),
-                         TYPE_ALIGNMENT(VSC_LPWSTR), KBD_MAX_KEYNAMES, &cNames, pszName))
+                       TRUE, pszName))
     {
         return FALSE;
     }
 
     pNames = *ppNames;
-    for (i = 0; i < cNames; ++i)
+    for (i = 0; i < KBD_MAX_KEYNAMES; ++i)
     {
+        if (!KbdIsBufInRange(pv, &pNames[i], sizeof(VSC_LPWSTR), TYPE_ALIGNMENT(VSC_LPWSTR)))
+        {
+            ERR("%s: Element %lu is out of range\n", pszName, i);
+            return FALSE;
+        }
+
+        /* The terminator is an entry with VSC_LPWSTR::pwsz == NULL, as in NtUserGetKeyNameText.
+         * VSC_LPWSTR::vsc is not checked: some layouts start with an entry whose vsc is 0. */
+        if (!pNames[i].pwsz)
+            return TRUE;
+
         if (!KbdRebaseSlot(pv, (PVOID*)&pNames[i].pwsz, sizeof(WCHAR), TYPE_ALIGNMENT(WCHAR),
                            TRUE, pszName) ||
             !KbdCheckWideString(pv, pNames[i].pwsz))
@@ -836,7 +845,9 @@ KbdCheckKeyNames(
             return FALSE;
         }
     }
-    return TRUE;
+
+    ERR("%s: No terminator within %lu elements\n", pszName, KBD_MAX_KEYNAMES);
+    return FALSE;
 }
 
 /**
