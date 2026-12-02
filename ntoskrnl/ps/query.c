@@ -1734,16 +1734,28 @@ NtSetInformationProcess(
                 break;
             }
 
+            KeEnterCriticalRegion();
+            ExAcquirePushLockExclusive(&Process->ProcessLock);
+
             if ((PriorityClass.PriorityClass != Process->PriorityClass) &&
                 (PriorityClass.PriorityClass == PROCESS_PRIORITY_CLASS_REALTIME))
             {
-                /* Check the privilege */
+                ExReleasePushLockExclusive(&Process->ProcessLock);
+                KeLeaveCriticalRegion();
+
+                /* The privilege check may acquire the process lock */
                 HasPrivilege = SeCheckPrivilegedObject(SeIncreaseBasePriorityPrivilege,
                                                        ProcessHandle,
                                                        PROCESS_SET_INFORMATION,
                                                        PreviousMode);
-                if (!HasPrivilege)
+
+                KeEnterCriticalRegion();
+                ExAcquirePushLockExclusive(&Process->ProcessLock);
+                if (!HasPrivilege &&
+                    (PriorityClass.PriorityClass != Process->PriorityClass))
                 {
+                    ExReleasePushLockExclusive(&Process->ProcessLock);
+                    KeLeaveCriticalRegion();
                     ObDereferenceObject(Process);
                     DPRINT1("Privilege to change priority to realtime lacking\n");
                     return STATUS_PRIVILEGE_NOT_HELD;
@@ -1760,10 +1772,14 @@ NtSetInformationProcess(
             Process->PriorityClass = PriorityClass.PriorityClass;
 
             /* Set process priority mode (foreground or background) */
-            PsSetProcessPriorityByClass(Process,
-                                        PriorityClass.Foreground ?
-                                        PsProcessPriorityForeground :
-                                        PsProcessPriorityBackground);
+            PspSetProcessPriorityAndQuantum(Process,
+                                            PriorityClass.Foreground ?
+                                            PsProcessPriorityForeground :
+                                            PsProcessPriorityBackground);
+
+            ExReleasePushLockExclusive(&Process->ProcessLock);
+            KeLeaveCriticalRegion();
+
             Status = STATUS_SUCCESS;
             break;
 
@@ -1840,14 +1856,25 @@ NtSetInformationProcess(
             }
 
             /* Check if the new base is higher */
+            KeEnterCriticalRegion();
+            ExAcquirePushLockExclusive(&Process->ProcessLock);
             if (BasePriority > Process->Pcb.BasePriority)
             {
+                ExReleasePushLockExclusive(&Process->ProcessLock);
+                KeLeaveCriticalRegion();
+
+                /* The privilege check may acquire the process lock. */
                 HasPrivilege = SeCheckPrivilegedObject(SeIncreaseBasePriorityPrivilege,
                                                        ProcessHandle,
                                                        PROCESS_SET_INFORMATION,
                                                        PreviousMode);
-                if (!HasPrivilege)
+
+                KeEnterCriticalRegion();
+                ExAcquirePushLockExclusive(&Process->ProcessLock);
+                if (!HasPrivilege && (BasePriority > Process->Pcb.BasePriority))
                 {
+                    ExReleasePushLockExclusive(&Process->ProcessLock);
+                    KeLeaveCriticalRegion();
                     ObDereferenceObject(Process);
                     DPRINT1("Privilege to change priority from %lx to %lx lacking\n", Process->Pcb.BasePriority, BasePriority);
                     return STATUS_PRIVILEGE_NOT_HELD;
@@ -1859,6 +1886,8 @@ NtSetInformationProcess(
 
             /* Now set the memory priority */
             MmSetMemoryPriorityProcess(Process, MemoryPriority);
+            ExReleasePushLockExclusive(&Process->ProcessLock);
+            KeLeaveCriticalRegion();
             Status = STATUS_SUCCESS;
             break;
 
