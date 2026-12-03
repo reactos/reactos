@@ -1331,58 +1331,6 @@ IntGetDesktopObjectHandle(PDESKTOP DesktopObject)
     return hDesk;
 }
 
-PUSER_MESSAGE_QUEUE FASTCALL
-IntGetFocusMessageQueue(VOID)
-{
-    PDESKTOP pdo = IntGetActiveDesktop();
-    if (!pdo)
-    {
-        TRACE("No active desktop\n");
-        return(NULL);
-    }
-    return (PUSER_MESSAGE_QUEUE)pdo->ActiveMessageQueue;
-}
-
-VOID FASTCALL
-IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
-{
-    PUSER_MESSAGE_QUEUE Old;
-    PDESKTOP pdo = IntGetActiveDesktop();
-    if (!pdo)
-    {
-        TRACE("No active desktop\n");
-        return;
-    }
-    if (NewQueue != NULL)
-    {
-        if (NewQueue->Desktop != NULL)
-        {
-            TRACE("Message Queue already attached to another desktop!\n");
-            return;
-        }
-        IntReferenceMessageQueue(NewQueue);
-        (void)InterlockedExchangePointer((PVOID*)&NewQueue->Desktop, pdo);
-    }
-    Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
-    if (Old != NULL)
-    {
-        (void)InterlockedExchangePointer((PVOID*)&Old->Desktop, 0);
-        gpqForegroundPrev = Old;
-        IntDereferenceMessageQueue(Old);
-    }
-    // Only one Q can have active foreground even when there are more than one desktop.
-    if (NewQueue)
-    {
-        gpqForeground = pdo->ActiveMessageQueue;
-    }
-    else
-    {
-        gpqForeground = NULL;
-        ERR("ptiLastInput is CLEARED!!\n");
-        ptiLastInput = NULL; // ReactOS hacks... should check for process death.
-    }
-}
-
 PWND FASTCALL
 IntGetThreadDesktopWindow(PTHREADINFO pti)
 {
@@ -3443,10 +3391,10 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     }
 
     /* Desktop is being re-set so clear out foreground. */
-    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground)
+    if (pti->rpdesk != pdesk && pti->MessageQueue == UserForegroundQueue)
     {
         // Like above, there shouldn't be any windows, hooks or anything active on this threads desktop!
-        IntSetFocusMessageQueue(NULL);
+        UserFgSetQueue(NULL);
     }
 
     /* Before doing the switch, map the new desktop heap and allocate the new pcti */

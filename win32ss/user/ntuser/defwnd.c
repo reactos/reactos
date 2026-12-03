@@ -266,7 +266,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                if ( pwndPopUP != UserGetDesktopWindow()->spwndChild )
                {
                   // Get original active window.
-                  PWND pwndOrigActive = gpqForeground->spwndActive;
+                  PWND pwndOrigActive = UserForegroundQueue->spwndActive;
 
                   co_WinPosSetWindowPos(pWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
@@ -276,7 +276,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                   UserDerefObjectCo(pwndPopUP);
 
                   // If the change was made, break out.
-                  if (pwndOrigActive != gpqForeground->spwndActive)
+                  if (pwndOrigActive != UserForegroundQueue->spwndActive)
                      break;
                }
             }
@@ -398,7 +398,7 @@ UserPaintCaption(PWND pWnd, INT Flags)
 
   if ( (pWnd->style & WS_VISIBLE) && ((pWnd->style & WS_CAPTION) == WS_CAPTION) )
   {
-      if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == gpqForeground)
+      if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == UserForegroundQueue)
          Flags |= DC_ACTIVE;
     /*
      * When themes are not enabled we can go on and paint the non client area.
@@ -590,7 +590,7 @@ co_UserTrackSystemMenu(_In_ PWND pWnd, _In_ LONG nClickPos, _In_opt_ PUINT puCmd
     // Check style and make window foreground
     if ((pWnd->style & WS_DISABLED) ||
         (pWnd->state2 & WNDS2_INDESTROY) ||
-        (pWnd->head.pti->MessageQueue != gpqForeground && !co_IntSetForegroundWindow(pWnd)))
+        (pWnd->head.pti->MessageQueue != UserForegroundQueue && !co_IntSetForegroundWindow(pWnd)))
     {
         UserDerefObjectCo(pWnd);
         return FALSE;

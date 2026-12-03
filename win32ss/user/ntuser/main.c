@@ -695,7 +695,7 @@ InitThreadCallback(PETHREAD Thread)
     ptiCurrent->TIF_flags |= TIF_GUITHREADINITIALIZED;
 
     if (!(ptiCurrent->ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_APPSTARTING)) &&
-         (gptiForeground && gptiForeground->ppi == ptiCurrent->ppi ))
+         (UserForegroundThread && UserForegroundThread->ppi == ptiCurrent->ppi ))
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
@@ -876,12 +876,12 @@ ExitThreadCallback(PETHREAD Thread)
     if (!UserAssignmentUnlock((PVOID*)&(ptiCurrent->KeyboardLayout)))
         ptiCurrent->pClientInfo->hKL = NULL;
 
-    if (gptiForeground == ptiCurrent)
+    if (UserForegroundThread == ptiCurrent)
     {
 //       IntNotifyWinEvent(EVENT_OBJECT_FOCUS, NULL, OBJID_CLIENT, CHILDID_SELF, 0);
 //       IntNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, NULL, OBJID_WINDOW, CHILDID_SELF, 0);
 
-       gptiForeground = NULL;
+       UserForegroundThread = NULL;
     }
 
     /* Restore display mode when we are the last thread, and we changed the display mode */
@@ -893,7 +893,7 @@ ExitThreadCallback(PETHREAD Thread)
 /*    if (ptiLastInput == ptiCurrent)
     {
        if (!ppiCurrent->ptiList)
-          ptiLastInput = gptiForeground;
+          ptiLastInput = UserForegroundThread;
        else
           ptiLastInput = ppiCurrent->ptiList;
        ERR_CH(UserThread, "DTI: ptiLastInput is Cleared!!\n");

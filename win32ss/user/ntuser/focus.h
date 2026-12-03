@@ -1,7 +1,5 @@
 #pragma once
 
-extern PUSER_MESSAGE_QUEUE gpqForeground;
-extern PUSER_MESSAGE_QUEUE gpqForegroundPrev;
 extern PTHREADINFO ptiLastInput;
 
 /*

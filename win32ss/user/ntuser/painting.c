@@ -1357,7 +1357,7 @@ IntFlashWindowEx(PWND pWnd, PFLASHWINFO pfwi)
       Ret = !!(FlashState & FLASHW_ACTIVE);
 
       if ( (pfwi->dwFlags & FLASHW_TIMERNOFG) == FLASHW_TIMERNOFG &&
-           gpqForeground == pWnd->head.pti->MessageQueue )
+           UserForegroundQueue == pWnd->head.pti->MessageQueue )
       {
           // Flashing until foreground, set this to Stop.
           pfwi->dwFlags = FLASHW_STOP;
@@ -1367,7 +1367,7 @@ IntFlashWindowEx(PWND pWnd, PFLASHWINFO pfwi)
    // Toggle activate flag.
    if ( pfwi->dwFlags == FLASHW_STOP )
    {
-      if (gpqForeground && gpqForeground->spwndActive == pWnd)
+      if (UserForegroundQueue && UserForegroundQueue->spwndActive == pWnd)
          Activate = TRUE;
       else
          Activate = FALSE;

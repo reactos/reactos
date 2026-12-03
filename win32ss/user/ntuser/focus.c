@@ -10,9 +10,6 @@
 #include <immdev.h>
 DBG_DEFAULT_CHANNEL(UserFocus);
 
-PUSER_MESSAGE_QUEUE gpqForeground = NULL;
-PUSER_MESSAGE_QUEUE gpqForegroundPrev = NULL;
-PTHREADINFO gptiForeground = NULL;
 PPROCESSINFO gppiLockSFW = NULL;
 ULONG guSFWLockCount = 0; // Rule #8, No menus are active. So should be zero.
 PTHREADINFO ptiLastInput = NULL;
@@ -33,7 +30,7 @@ IsFGLocked(VOID)
 HWND FASTCALL
 IntGetCaptureWindow(VOID)
 {
-    PUSER_MESSAGE_QUEUE ForegroundQueue = IntGetFocusMessageQueue();
+    PUSER_MESSAGE_QUEUE ForegroundQueue = UserFgGetInputQueue();
     if (!ForegroundQueue)
         return NULL;
     return (ForegroundQueue->spwndCapture ? UserHMGetHandle(ForegroundQueue->spwndCapture) : NULL);
@@ -367,7 +364,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
 
       UserRefObjectCo(Wnd, &Ref);
 
-      if (!gpqForeground)
+      if (!UserForegroundQueue)
       {
           // No foreground queue set.
           co_IntSetForegroundMessageQueue( Wnd, pti, (BOOL)Type, 0);
@@ -377,7 +374,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
           // Same Active and Wnd.
           if ( pmq->spwndActive == Wnd )
           {
-              WPARAM wParam = (Wnd->head.pti->MessageQueue == gpqForeground);
+              WPARAM wParam = (Wnd->head.pti->MessageQueue == UserForegroundQueue);
 
               co_IntSendMessage( UserHMGetHandle(Wnd), WM_NCACTIVATE, wParam, 0);
 
@@ -399,7 +396,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
    {
       if ( tid &&                  // TID,
            pmq->spwndActive &&     // Active WND not zero,
-           gpqForeground == pmq )  // Same message queues.
+           UserForegroundQueue == pmq )  // Same message queues.
       {
            Wnd = pmq->spwndActive; // Use active window from current queue.
 
@@ -413,7 +410,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
 
            UserDerefObjectCo(Wnd);
       }
-      else if (gpqForeground != pmq)
+      else if (UserForegroundQueue != pmq)
       {
            // Not the same message queue so clear flags for foreground switching.
            pti->TIF_flags &= ~TIF_ALLOWFOREGROUNDACTIVATE;
@@ -479,11 +476,11 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
 
          if (Window != pwndTemp || (WindowPrev && !IntIsWindowVisible(WindowPrev)))
          {
-            if (!Async || pti->MessageQueue == gpqForeground)
+            if (!Async || pti->MessageQueue == UserForegroundQueue)
             {
                UINT flags = SWP_NOSIZE | SWP_NOMOVE;
                if (Window == pwndTemp) flags |= SWP_NOACTIVATE;
-               //ERR("co_IntSendActivateMessages SetWindowPos! Async %d pti Q == FGQ %d\n",Async,pti->MessageQueue == gpqForeground);
+               //ERR("co_IntSendActivateMessages SetWindowPos! Async %d pti Q == FGQ %d\n",Async,pti->MessageQueue == UserForegroundQueue);
                co_WinPosSetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, flags);
             }
          }
@@ -592,7 +589,7 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
 
       co_IntSendMessage( UserHMGetHandle(Window),
                          WM_NCACTIVATE,
-                        (WPARAM)(Window == (gpqForeground ? gpqForeground->spwndActive : NULL)),
+                        (WPARAM)(Window == (UserForegroundQueue ? UserForegroundQueue->spwndActive : NULL)),
                          0);
 
       co_IntSendMessage( UserHMGetHandle(Window),
@@ -731,7 +728,7 @@ IsAllowedFGActive(PTHREADINFO pti, PWND Wnd)
    // Not allowed if one or more,,
    if (!ToggleFGActivate(pti) ||              // bits not set,
         pti->rpdesk != gpdeskInputDesktop ||  // not current Desktop,
-        pti->MessageQueue == gpqForeground || // if already the queue foreground,
+        pti->MessageQueue == UserForegroundQueue || // if already the queue foreground,
         IsFGLocked() ||                       // foreground is locked,
         (Wnd->ExStyle & WS_EX_NOACTIVATE))    // or, does not become the foreground window when the user clicks it.
    {
@@ -749,11 +746,11 @@ CanForceFG(PPROCESSINFO ppi)
 {
    if (!ptiLastInput ||
         ptiLastInput->ppi == ppi ||
-       !gptiForeground ||
-        gptiForeground->ppi == ppi ||
+       !UserForegroundThread ||
+        UserForegroundThread->ppi == ppi ||
         ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_SETFOREGROUNDALLOWED) ||
         gppiInputProvider == ppi ||
-       !gpqForeground
+       !UserForegroundQueue
       ) return TRUE;
    //ERR("CanForceFG is FALSE\n");
    return FALSE;
@@ -778,30 +775,30 @@ co_IntSetForegroundMessageQueue(
       return FALSE;
    }
 
-   if ( !gptiForeground || gptiForeground->TIF_flags & TIF_INCLEANUP )
+   if ( !UserForegroundThread || UserForegroundThread->TIF_flags & TIF_INCLEANUP )
       ptiPrev = NULL;
    else
-      ptiPrev = gptiForeground;
+      ptiPrev = UserForegroundThread;
 
    if (Wnd)
    {
       ptiChg = Wnd->head.pti;
-      IntSetFocusMessageQueue(Wnd->head.pti->MessageQueue);
-      gptiForeground = Wnd->head.pti;
+      UserFgSetQueue(Wnd->head.pti->MessageQueue);
+      UserForegroundThread = Wnd->head.pti;
       //ERR("Set Foreground pti 0x%p Q 0x%p hWnd 0x%p\n", Wnd->head.pti, Wnd->head.pti->MessageQueue, UserHMGetHandle(Wnd));
    }
    else
    {
       ptiChg = NULL;
-      IntSetFocusMessageQueue(NULL);
-      gptiForeground = NULL;
+      UserFgSetQueue(NULL);
+      UserForegroundThread = NULL;
       //ERR("Set Foreground pti 0x0 Q 0x0 hWnd 0x0\n");
    }
 
    //
    // Process the changing out of the message queues.
    //
-   if (gpqForegroundPrev != gpqForeground)
+   if (UserPreviousForegroundQueue != UserForegroundQueue)
    {
       pumqPrev = NULL;
       if ( ptiPrev && !(ptiPrev->TIF_flags & TIF_INCLEANUP) )
@@ -818,7 +815,7 @@ co_IntSetForegroundMessageQueue(
           {
               MSG Msg;
               HWND hWndPrev = pumqPrev->spwndActive ? UserHMGetHandle(pumqPrev->spwndActive) : NULL;
-              HANDLE tid = gptiForeground ? PsGetThreadId(gptiForeground->pEThread) : NULL; // TID from changing Window PTI.
+              HANDLE tid = UserForegroundThread ? PsGetThreadId(UserForegroundThread->pEThread) : NULL; // TID from changing Window PTI.
 
               Msg.message = WM_ASYNC_SETACTIVEWINDOW;
               Msg.hwnd = hWndPrev;
@@ -934,7 +931,7 @@ co_IntSetForegroundAndFocusWindow(
 
    TRACE("SetForegroundAndFocusWindow(%x, %s)\n", hWnd, (MouseActivate ? "TRUE" : "FALSE"));
 
-   PrevForegroundQueue = IntGetFocusMessageQueue(); // Use this active desktop.
+   PrevForegroundQueue = UserFgGetInputQueue(); // Use this active desktop.
    pti = PsGetCurrentThreadWin32Thread();
 
    if (Wnd && PrevForegroundQueue)
@@ -1097,7 +1094,7 @@ co_IntSetActiveWindow(
 
    if (WndPrev)
    {
-      if (ThreadQueue == gpqForeground) gpqForegroundPrev = ThreadQueue;
+      if (ThreadQueue == UserForegroundQueue) UserPreviousForegroundQueue = ThreadQueue;
       if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE)) return FALSE;
    }
 
@@ -1205,9 +1202,9 @@ IntUserSetActiveWindow(
       }
       else //if (ThreadQueue != Wnd->head.pti->MessageQueue)
       {
-         //PUSER_MESSAGE_QUEUE ForegroundQueue = IntGetFocusMessageQueue();
+         //PUSER_MESSAGE_QUEUE ForegroundQueue = UserFgGetInputQueue();
          // Rule 1 & 4, We are foreground so set this FG window or NULL foreground....
-         if (!gpqForeground || gpqForeground == ThreadQueue)
+         if (!UserForegroundQueue || UserForegroundQueue == ThreadQueue)
          {
             DoFG = TRUE;
          }
@@ -1279,11 +1276,11 @@ UserSetActiveWindow( _In_opt_ PWND Wnd )
      Now Handle wines Msg.c test_SetActiveWindow( 0 )...
   */
   TRACE("USAW: Previous active window\n");
-  if (  gpqForegroundPrev &&
-        gpqForegroundPrev->spwndActivePrev &&
-       (gpqForegroundPrev->spwndActivePrev->style & (WS_VISIBLE|WS_DISABLED)) == WS_VISIBLE  &&
-      !(gpqForegroundPrev->spwndActivePrev->state2 & WNDS2_BOTTOMMOST) &&
-       (Wnd = VerifyWnd(gpqForegroundPrev->spwndActivePrev)) != NULL )
+  if (  UserPreviousForegroundQueue &&
+        UserPreviousForegroundQueue->spwndActivePrev &&
+       (UserPreviousForegroundQueue->spwndActivePrev->style & (WS_VISIBLE|WS_DISABLED)) == WS_VISIBLE  &&
+      !(UserPreviousForegroundQueue->spwndActivePrev->state2 & WNDS2_BOTTOMMOST) &&
+       (Wnd = VerifyWnd(UserPreviousForegroundQueue->spwndActivePrev)) != NULL )
   {
      TRACE("USAW:PAW hwnd %p\n", UserHMGetHandle(Wnd));
      return IntUserSetActiveWindow(Wnd, FALSE, TRUE, FALSE);
@@ -1357,7 +1354,7 @@ co_UserSetFocus(PWND Window)
       /* Activate pwndTop if needed. */
       if (pwndTop != ThreadQueue->spwndActive)
       {
-         PUSER_MESSAGE_QUEUE ForegroundQueue = IntGetFocusMessageQueue(); // Keep it based on desktop.
+         PUSER_MESSAGE_QUEUE ForegroundQueue = UserFgGetInputQueue(); // Keep it based on desktop.
          if (ThreadQueue != ForegroundQueue && IsAllowedFGActive(pti, pwndTop)) // Rule 2 & 3.
          {
             //ERR("SetFocus: Set Foreground!\n");
@@ -1417,7 +1414,7 @@ co_UserSetFocus(PWND Window)
 HWND FASTCALL
 UserGetForegroundWindow(VOID)
 {
-    PUSER_MESSAGE_QUEUE ForegroundQueue = IntGetFocusMessageQueue();
+    PUSER_MESSAGE_QUEUE ForegroundQueue = UserFgGetInputQueue();
     if (!ForegroundQueue)
         return NULL;
     return (ForegroundQueue->spwndActive ? UserHMGetHandle(ForegroundQueue->spwndActive) : NULL);

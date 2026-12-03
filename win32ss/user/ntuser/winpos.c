@@ -404,7 +404,7 @@ co_WinPosActivateOtherWindow(PWND Wnd)
    if (IntIsDesktopWindow(Wnd))
    {
       //ERR("WinPosActivateOtherWindow Set Focus Msg Q No window!\n");
-      IntSetFocusMessageQueue(NULL);
+      UserFgSetQueue(NULL);
       return;
    }
 
@@ -457,7 +457,7 @@ co_WinPosActivateOtherWindow(PWND Wnd)
 done:
    if (WndTo) UserRefObjectCo(WndTo, &Ref);
 
-   if (gpqForeground && (!gpqForeground->spwndActive || Wnd == gpqForeground->spwndActive))
+   if (UserForegroundQueue && (!UserForegroundQueue->spwndActive || Wnd == UserForegroundQueue->spwndActive))
    {
       /* ReactOS can pass WndTo = NULL to co_IntSetForegroundWindow and returns FALSE. */
       //ERR("WinPosActivateOtherWindow Set FG 0x%p hWnd %p\n", WndTo, WndTo ? UserHMGetHandle(WndTo) : NULL);
@@ -2275,7 +2275,7 @@ co_WinPosSetWindowPos(
       {
          //ERR("SetWindowPos Set FG Window!\n");
          if ( pti->MessageQueue->spwndActive != Window ||
-              pti->MessageQueue != gpqForeground )
+              pti->MessageQueue != UserForegroundQueue )
          {
             //ERR("WPSWP : set active window\n");
             if (!(Window->state & WNDS_BEINGACTIVATED)) // Inside SAW?
@@ -2870,7 +2870,7 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
 
    if ((Cmd == SW_HIDE) || (Cmd == SW_MINIMIZE))
    {
-      if ( Wnd == pti->MessageQueue->spwndActive && pti->MessageQueue == IntGetFocusMessageQueue()  )
+      if ( Wnd == pti->MessageQueue->spwndActive && pti->MessageQueue == UserFgGetInputQueue()  )
       {
           if (UserIsDesktopWindow(Wnd->spwndParent))
           {

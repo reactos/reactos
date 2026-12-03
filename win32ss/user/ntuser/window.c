@@ -475,7 +475,7 @@ static void IntSendDestroyMsg(HWND hWnd)
        */
       // Rule #1
       if ( ti->MessageQueue->spwndActive == Window || // Fixes CORE-106 RegSvr32 exit and return focus to CMD.
-          (ti->MessageQueue->spwndActive == NULL && ti->MessageQueue == IntGetFocusMessageQueue()) )
+          (ti->MessageQueue->spwndActive == NULL && ti->MessageQueue == UserFgGetInputQueue()) )
       {
          co_WinPosActivateOtherWindow(Window);
       }
@@ -4258,7 +4258,7 @@ NtUserQueryWindow(HWND hWnd, DWORD Index)
          break;
 
       case QUERY_WINDOW_FOREGROUND:
-         Result = (pWnd->head.pti->MessageQueue == gpqForeground);
+         Result = (pWnd->head.pti->MessageQueue == UserForegroundQueue);
          break;
 
       case QUERY_WINDOW_DEFAULT_IME: /* default IME window */
@@ -4272,9 +4272,9 @@ NtUserQueryWindow(HWND hWnd, DWORD Index)
          break;
 
       case QUERY_WINDOW_ACTIVE_IME:
-         if (gpqForeground && gpqForeground->spwndActive)
+         if (UserForegroundQueue && UserForegroundQueue->spwndActive)
          {
-             pwndActive = gpqForeground->spwndActive;
+             pwndActive = UserForegroundQueue->spwndActive;
              pti = PsGetCurrentThreadWin32Thread();
              if (pti->rpdesk == pwndActive->head.rpdesk)
              {

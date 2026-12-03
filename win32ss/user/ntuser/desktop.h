@@ -58,7 +58,6 @@ typedef struct _DESKTOP
 extern PDESKTOP gpdeskInputDesktop;
 extern PCLS DesktopWindowClass;
 extern HDC ScreenDeviceContext;
-extern PTHREADINFO gptiForeground;
 extern PTHREADINFO gptiDesktopThread;
 extern PKEVENT gpDesktopThreadStartedEvent;
 extern PKEVENT gpDesktopSwitchEvent;
@@ -120,11 +119,7 @@ UserGetDesktopWindow(VOID);
 HWND FASTCALL
 IntGetCurrentThreadDesktopWindow(VOID);
 
-PUSER_MESSAGE_QUEUE FASTCALL
-IntGetFocusMessageQueue(VOID);
 
-VOID FASTCALL
-IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue);
 
 PDESKTOP FASTCALL
 IntGetActiveDesktop(VOID);

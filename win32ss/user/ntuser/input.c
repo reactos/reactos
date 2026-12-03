@@ -95,7 +95,7 @@ DoTheScreenSaver(VOID)
             }
             else
             {
-                PUSER_MESSAGE_QUEUE ForegroundQueue = IntGetFocusMessageQueue();
+                PUSER_MESSAGE_QUEUE ForegroundQueue = UserFgGetInputQueue();
                 if (ForegroundQueue && ForegroundQueue->spwndActive)
                     UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_START_SCREENSAVE, 1); // lParam 1 == Secure
                 else
@@ -775,7 +775,7 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
 
            ptiTo->MessageQueue->iCursorLevel -= ptiFrom->iCursorLevel;
 
-           if (ptiFrom->MessageQueue == gpqForeground)
+           if (ptiFrom->MessageQueue == UserForegroundQueue)
            {
               ERR("ptiFrom is Foreground\n");
               ptiTo->MessageQueue->spwndActive  = ptiFrom->MessageQueue->spwndActive;
@@ -785,9 +785,9 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
               RtlCopyMemory(&ptiTo->MessageQueue->CaretInfo,
                             &ptiFrom->MessageQueue->CaretInfo,
                             sizeof(ptiTo->MessageQueue->CaretInfo));
-              IntSetFocusMessageQueue(NULL);
-              IntSetFocusMessageQueue(ptiTo->MessageQueue);
-              gptiForeground = ptiTo;
+              UserFgSetQueue(NULL);
+              UserFgSetQueue(ptiTo->MessageQueue);
+              UserForegroundThread = ptiTo;
            }
            else
            {
@@ -866,11 +866,11 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
            PWND spwndActive = ptiTo->MessageQueue->spwndActive;
            PWND spwndFocus  = ptiTo->MessageQueue->spwndFocus;
 
-           if (gptiForeground == ptiFrom)
+           if (UserForegroundThread == ptiFrom)
            {
               ERR("ptiTo is now pti FG.\n");
               // MessageQueue foreground is set so switch threads.
-              gptiForeground = ptiTo;
+              UserForegroundThread = ptiTo;
            }
            ptiTo->MessageQueue->cThreads--;
            ERR("ptiTo E Share count %u\n", ptiTo->MessageQueue->cThreads);

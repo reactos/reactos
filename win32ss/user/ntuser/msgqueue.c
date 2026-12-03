@@ -2389,13 +2389,13 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
        UserDereferenceObject(pCursor);
    }
 
-   if (gpqForeground == MessageQueue)
+   if (UserForegroundQueue == MessageQueue)
    {
-      IntSetFocusMessageQueue(NULL);
+      UserFgSetQueue(NULL);
    }
-   if (gpqForegroundPrev == MessageQueue)
+   if (UserPreviousForegroundQueue == MessageQueue)
    {
-      gpqForegroundPrev = NULL;
+      UserPreviousForegroundQueue = NULL;
    }
    if (gpqCursor == MessageQueue)
    {

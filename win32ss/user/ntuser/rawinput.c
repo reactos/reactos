@@ -425,7 +425,7 @@ UserGetRawInputTarget(
     if (!Registration)
         return FALSE;
 
-    pFocusQueue = IntGetFocusMessageQueue();
+    pFocusQueue = UserFgGetInputQueue();
     if (!pFocusQueue)
         return FALSE;
 

@@ -290,10 +290,10 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
             pWnd = pHotKey->pWnd;
             if (pWnd == PWND_BOTTOM)
             {
-                if (gpqForeground == NULL)
+                if (UserForegroundQueue == NULL)
                     return FALSE;
 
-                pWnd = gpqForeground->spwndFocus;
+                pWnd = UserForegroundQueue->spwndFocus;
             }
 
             if (pWnd)
@@ -309,8 +309,8 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
                     /* WM_SETHOTKEY notifies with WM_SYSCOMMAND, not WM_HOTKEY */
                     if (bIsDown)
                     {
-                        if (gpqForeground && gpqForeground->spwndActive)
-                            pWnd = gpqForeground->spwndActive;
+                        if (UserForegroundQueue && UserForegroundQueue->spwndActive)
+                            pWnd = UserForegroundQueue->spwndActive;
                         UserPostMessage(UserHMGetHandle(pWnd), WM_SYSCOMMAND,
                                         SC_HOTKEY, (LPARAM)UserHMGetHandle(pHotKey->pWnd));
                     }
