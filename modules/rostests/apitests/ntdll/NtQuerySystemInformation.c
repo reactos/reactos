@@ -14,11 +14,17 @@ TestProcessList(
     DWORD ExpectedProcess)
 {
     PSYSTEM_PROCESS_INFORMATION Info;
+    PSYSTEM_THREAD_INFORMATION ThreadInfo;
     PVOID Buffer, NewBuffer;
     ULONG Size = 0x10000;
     ULONG Length, Offset = 0, NextOffset = 0;
+    ULONG EntrySize, ThreadIndex;
+    ULONG ThreadInfoSize = InfoClass == SystemExtendedProcessInformation ?
+        sizeof(SYSTEM_EXTENDED_THREAD_INFORMATION) :
+        sizeof(SYSTEM_THREAD_INFORMATION);
     NTSTATUS Status;
     BOOL Terminated = FALSE, FoundProcess = FALSE;
+    BOOL ValidThreads = TRUE;
 
     Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
     if (!Buffer)
@@ -86,6 +92,34 @@ TestProcessList(
 
         NextOffset = Info->NextEntryOffset;
 
+        EntrySize = NextOffset ? NextOffset : Length - Offset;
+        if (EntrySize < sizeof(*Info) || EntrySize > Length - Offset)
+        {
+            break;
+        }
+
+        if (Info->NumberOfThreads > (EntrySize - sizeof(*Info)) / ThreadInfoSize)
+        {
+            ValidThreads = FALSE;
+            break;
+        }
+
+        if (Info->UniqueProcessId != NULL)
+        {
+            ThreadInfo = (PSYSTEM_THREAD_INFORMATION)(Info + 1);
+            for (ThreadIndex = 0; ThreadIndex < Info->NumberOfThreads; ThreadIndex += 1)
+            {
+                if (ThreadInfo->ClientId.UniqueProcess != Info->UniqueProcessId ||
+                    ThreadInfo->ClientId.UniqueThread == NULL)
+                {
+                    ValidThreads = FALSE;
+                    break;
+                }
+
+                ThreadInfo = (PSYSTEM_THREAD_INFORMATION)((PUCHAR)ThreadInfo + ThreadInfoSize);
+            }
+        }
+
         if (NextOffset == 0)
         {
             Terminated = TRUE;
@@ -107,6 +141,7 @@ TestProcessList(
        NextOffset,
        Length);
     ok(FoundProcess, "Class %u: process %lu was not found\n", InfoClass, ExpectedProcess);
+    ok(ValidThreads, "Class %u: invalid thread records at offset %lu\n", InfoClass, Offset);
 
 Cleanup:
     HeapFree(GetProcessHeap(), 0, Buffer);
@@ -211,6 +246,76 @@ Cleanup:
     CloseHandle(Exited.hProcess);
 }
 
+static
+DWORD
+WINAPI
+ThreadExitRoutine(PVOID Start)
+{
+    WaitForSingleObject(Start, INFINITE);
+    return 0;
+}
+
+static
+VOID
+TestProcessThreadExit(VOID)
+{
+    HANDLE Start, Threads[16];
+    ULONG Round, Index, Started, Query;
+    DWORD WaitStatus;
+
+    Start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Start != NULL, "CreateEventW failed with error %lu\n", GetLastError());
+    if (!Start)
+    {
+        return;
+    }
+
+    for (Round = 0; Round < 4; Round += 1)
+    {
+        ResetEvent(Start);
+        Started = 0;
+        for (Index = 0; Index < RTL_NUMBER_OF(Threads); Index += 1)
+        {
+            Threads[Started] = CreateThread(NULL,
+                                            0,
+                                            ThreadExitRoutine,
+                                            Start,
+                                            0,
+                                            NULL);
+            if (!Threads[Started])
+            {
+                break;
+            }
+            Started += 1;
+        }
+        ok_eq_ulong(Started, RTL_NUMBER_OF(Threads));
+
+        /* Query while the threads leave the kernel thread list */
+        SetEvent(Start);
+        for (Query = 0; Query < 32; Query += 1)
+        {
+            TestProcessList(SystemProcessInformation, GetCurrentProcessId());
+            TestProcessList(SystemExtendedProcessInformation, GetCurrentProcessId());
+        }
+
+        if (Started)
+        {
+            WaitStatus = WaitForMultipleObjects(Started, Threads, TRUE, 10000);
+            ok(WaitStatus == WAIT_OBJECT_0, "Thread wait returned %lu\n", WaitStatus);
+            if (WaitStatus != WAIT_OBJECT_0)
+            {
+                WaitForMultipleObjects(Started, Threads, TRUE, INFINITE);
+            }
+        }
+
+        for (Index = 0; Index < Started; Index += 1)
+        {
+            CloseHandle(Threads[Index]);
+        }
+    }
+    CloseHandle(Start);
+}
+
 START_TEST(NtQuerySystemInformation)
 {
     NTSTATUS Status;
@@ -230,4 +335,5 @@ START_TEST(NtQuerySystemInformation)
     ok_hex(Status, STATUS_INVALID_INFO_CLASS);
 
     TestProcessListTermination();
+    TestProcessThreadExit();
 }
