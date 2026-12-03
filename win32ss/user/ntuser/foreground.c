@@ -22,58 +22,393 @@ PUSER_MESSAGE_QUEUE
 FASTCALL
 UserFgGetInputQueue(VOID)
 {
-    PDESKTOP pdo = IntGetActiveDesktop();
-    if (!pdo)
-    {
-        TRACE("No active desktop\n");
-        return(NULL);
-    }
-    return (PUSER_MESSAGE_QUEUE)pdo->ActiveMessageQueue;
+    PDESKTOP Desktop;
+
+    ASSERT(UserIsEntered());
+    Desktop = IntGetActiveDesktop();
+    return Desktop ? Desktop->ActiveMessageQueue : NULL;
 }
 
 /**
- * @param NewQueue New active queue for the input desktop or NULL to clear it.
+ * @param Queue Previous foreground queue or NULL to clear it.
+ *
+ * @pre The USER lock is held exclusively.
+ *
+ * @remark The reference is released on replacement or queue destruction.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSetPreviousQueue(_In_opt_ PUSER_MESSAGE_QUEUE Queue)
+{
+    PUSER_MESSAGE_QUEUE PreviousQueue;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Queue == UserPreviousForegroundQueue)
+    {
+        return;
+    }
+
+    if (Queue)
+    {
+        IntReferenceMessageQueue(Queue);
+    }
+
+    PreviousQueue = UserPreviousForegroundQueue;
+    UserPreviousForegroundQueue = Queue;
+
+    if (PreviousQueue)
+    {
+        IntDereferenceMessageQueue(PreviousQueue);
+    }
+}
+
+/**
+ * @param Desktop Desktop whose active queue is being changed.
+ * @param Queue New active queue or NULL to clear it.
+ *
+ * @return TRUE on success. FALSE leaves the foreground state unchanged.
+ *
+ * @pre The USER lock is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+static
+BOOLEAN
+FASTCALL
+UserFgpSetQueue(
+    _In_opt_ PDESKTOP Desktop,
+    _In_opt_ PUSER_MESSAGE_QUEUE Queue)
+{
+    PUSER_MESSAGE_QUEUE PreviousQueue;
+    BOOLEAN InputDesktop;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!Desktop)
+    {
+        return FALSE;
+    }
+    InputDesktop = Desktop == IntGetActiveDesktop();
+
+    if (Queue && (Queue->QF_flags & QF_INDESTROY))
+    {
+        return FALSE;
+    }
+
+    PreviousQueue = Desktop->ActiveMessageQueue;
+    if (PreviousQueue == Queue)
+    {
+        if (InputDesktop)
+        {
+            UserForegroundQueue = Queue;
+            if (!Queue)
+            {
+                ptiLastInput = NULL;
+            }
+        }
+        return TRUE;
+    }
+
+    if (Queue)
+    {
+        if (Queue->Desktop)
+        {
+            return FALSE;
+        }
+
+        IntReferenceMessageQueue(Queue);
+    }
+
+    /* Update the desktop and queue before dereferencing the old queue */
+    if (Queue)
+    {
+        Queue->Desktop = Desktop;
+    }
+    Desktop->ActiveMessageQueue = Queue;
+    if (InputDesktop)
+    {
+        UserForegroundQueue = Queue;
+    }
+
+    if (PreviousQueue)
+    {
+        ASSERT(PreviousQueue->Desktop == Desktop);
+        PreviousQueue->Desktop = NULL;
+        if (InputDesktop)
+        {
+            UserFgSetPreviousQueue(PreviousQueue);
+        }
+        IntDereferenceMessageQueue(PreviousQueue);
+    }
+
+    if (InputDesktop && !Queue)
+    {
+        ptiLastInput = NULL;
+    }
+
+    return TRUE;
+}
+
+/**
+ * @param Thread Thread selected for foreground input or NULL.
+ *
+ * @pre The USER lock is held exclusively.
+ * @pre A non-NULL Thread belongs to the foreground queue.
+ *
+ * @remarks
+ *     PS is notified when the foreground process changes.
+ *     The shared desktop thread represents an empty foreground selection.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSetThread(_In_opt_ PTHREADINFO Thread)
+{
+    PDESKTOP Desktop;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Thread)
+    {
+        ASSERT(Thread->MessageQueue == UserForegroundQueue);
+    }
+
+    Desktop = IntGetActiveDesktop();
+    if (Desktop)
+    {
+        if (Thread == gptiDesktopThread)
+        {
+            Desktop->ForegroundThread = NULL;
+        }
+        else
+        {
+            if (Thread)
+            {
+                ASSERT(Thread->rpdesk == Desktop);
+            }
+            Desktop->ForegroundThread = Thread;
+        }
+    }
+    UserForegroundThread = Thread;
+
+}
+
+/**
+ * @param Thread New foreground thread or NULL to clear the foreground selection.
+ *
+ * @return TRUE if the queue and thread were selected. FALSE leaves both unchanged.
+ *
+ * @pre The USER lock is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+BOOLEAN
+FASTCALL
+UserFgSetForegroundThread(_In_opt_ PTHREADINFO Thread)
+{
+    ASSERT(UserIsEnteredExclusive());
+    if (Thread)
+    {
+        if (Thread->TIF_flags & TIF_INCLEANUP)
+        {
+            return FALSE;
+        }
+
+        if (!Thread->MessageQueue)
+        {
+            return FALSE;
+        }
+
+        if (Thread != gptiDesktopThread && Thread->rpdesk != IntGetActiveDesktop())
+        {
+            return FALSE;
+        }
+    }
+
+    if (!UserFgpSetQueue(IntGetActiveDesktop(), Thread ? Thread->MessageQueue : NULL))
+    {
+        return FALSE;
+    }
+
+    UserFgSetThread(Thread);
+    return TRUE;
+}
+
+/**
+ * @param From Thread whose active queue is being merged.
+ * @param To Thread receiving the queue's active and focused windows.
+ *
+ * @return FALSE if the receiving queue cannot be selected.
+ *
+ * @pre The USER lock is held exclusively. Both threads use the same desktop.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+BOOLEAN
+FASTCALL
+UserFgAttachInputQueue(_In_ PTHREADINFO From,
+                       _In_ PTHREADINFO To)
+{
+    PDESKTOP Desktop = From->rpdesk;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Desktop == To->rpdesk);
+    if (!Desktop || Desktop->ActiveMessageQueue != From->MessageQueue)
+    {
+        return TRUE;
+    }
+    if (!UserFgpSetQueue(Desktop, To->MessageQueue))
+    {
+        return FALSE;
+    }
+
+    if (Desktop == IntGetActiveDesktop())
+    {
+        UserFgSetThread(To);
+    }
+    else
+    {
+        Desktop->ForegroundThread = To;
+    }
+    return TRUE;
+}
+
+/**
+ * @param From Thread leaving the shared input queue.
+ * @param To Thread remaining in the queue.
+ *
+ * @pre The USER lock is held exclusively. Both threads share an input queue.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgDetachInputQueue(_In_ PTHREADINFO From,
+                       _In_ PTHREADINFO To)
+{
+    PDESKTOP Desktop = From->rpdesk;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(From->MessageQueue == To->MessageQueue);
+    if (Desktop && Desktop->ForegroundThread == From)
+    {
+        if (Desktop == IntGetActiveDesktop())
+        {
+            UserFgSetThread(To);
+        }
+        else
+        {
+            Desktop->ForegroundThread = To;
+        }
+    }
+}
+
+/**
+ * @param Queue Queue being destroyed by MsqDestroyMessageQueue.
+ *
+ * @pre The USER lock is held exclusively.
+ * @pre The caller holds a queue reference.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgClearQueue(_In_ PUSER_MESSAGE_QUEUE Queue)
+{
+    PDESKTOP Desktop;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (UserForegroundThread && UserForegroundThread->MessageQueue == Queue)
+    {
+        UserFgSetThread(NULL);
+    }
+
+    if (UserForegroundQueue == Queue)
+    {
+        UserForegroundQueue = NULL;
+        ptiLastInput = NULL;
+    }
+
+    if (UserPreviousForegroundQueue == Queue)
+    {
+        UserFgSetPreviousQueue(NULL);
+    }
+
+    Desktop = Queue->Desktop;
+    if (Desktop)
+    {
+        ASSERT(Desktop->ActiveMessageQueue == Queue);
+        Desktop->ForegroundThread = NULL;
+        Desktop->ActiveMessageQueue = NULL;
+        Queue->Desktop = NULL;
+        IntDereferenceMessageQueue(Queue);
+    }
+}
+
+/**
+ * @param Thread Thread leaving the GUI subsystem.
  *
  * @pre The USER lock is held exclusively.
  */
 _Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
-UserFgSetQueue(_In_opt_ PUSER_MESSAGE_QUEUE NewQueue)
+UserFgClearThread(_In_ PTHREADINFO Thread)
 {
-    PUSER_MESSAGE_QUEUE Old;
-    PDESKTOP pdo = IntGetActiveDesktop();
-    if (!pdo)
+    ASSERT(UserIsEnteredExclusive());
+    if (Thread->rpdesk && Thread->rpdesk->ForegroundThread == Thread)
     {
-        TRACE("No active desktop\n");
-        return;
+        Thread->rpdesk->ForegroundThread = NULL;
     }
-    if (NewQueue != NULL)
+
+    if (UserForegroundThread == Thread)
     {
-        if (NewQueue->Desktop != NULL)
+        UserFgSetThread(NULL);
+    }
+}
+
+/**
+ * @param Desktop New input desktop, already selected by NtUserSwitchDesktop.
+ *
+ * @pre The USER lock is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSwitchDesktop(_In_ PDESKTOP Desktop)
+{
+    PTHREADINFO Thread;
+    PDESKTOP PreviousDesktop;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Desktop == IntGetActiveDesktop());
+
+    /* The desktop thread shares one input queue across all desktops */
+    if (UserForegroundThread && UserForegroundThread == gptiDesktopThread && UserForegroundQueue)
+    {
+        PreviousDesktop = UserForegroundQueue->Desktop;
+        if (PreviousDesktop && PreviousDesktop != Desktop)
         {
-            TRACE("Message Queue already attached to another desktop!\n");
-            return;
+            UserFgpSetQueue(PreviousDesktop, NULL);
         }
-        IntReferenceMessageQueue(NewQueue);
-        (void)InterlockedExchangePointer((PVOID*)&NewQueue->Desktop, pdo);
     }
-    Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
-    if (Old != NULL)
+
+    Thread = Desktop->ForegroundThread;
+
+    if (!Thread && !Desktop->ActiveMessageQueue)
     {
-        (void)InterlockedExchangePointer((PVOID*)&Old->Desktop, 0);
-        UserPreviousForegroundQueue = Old;
-        IntDereferenceMessageQueue(Old);
+        Thread = gptiDesktopThread;
+        if (Thread && !UserFgpSetQueue(Desktop, Thread->MessageQueue))
+        {
+            Thread = NULL;
+        }
     }
-    // Only one Q can have active foreground even when there are more than one desktop.
-    if (NewQueue)
+
+    if (Thread)
     {
-        UserForegroundQueue = pdo->ActiveMessageQueue;
+        ASSERT(!(Thread->TIF_flags & TIF_INCLEANUP));
+        ASSERT(Thread->MessageQueue == Desktop->ActiveMessageQueue);
+        if (Thread != gptiDesktopThread)
+        {
+            ASSERT(Thread->rpdesk == Desktop);
+        }
     }
-    else
-    {
-        UserForegroundQueue = NULL;
-        ERR("ptiLastInput is CLEARED!!\n");
-        ptiLastInput = NULL; // ReactOS hacks... should check for process death.
-    }
+
+    UserFgSetPreviousQueue(NULL);
+    UserForegroundQueue = Desktop->ActiveMessageQueue;
+    UserFgSetThread(Thread);
 }

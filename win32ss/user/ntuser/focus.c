@@ -768,6 +768,7 @@ co_IntSetForegroundMessageQueue(
 {
    PTHREADINFO ptiChg, ptiPrev;
    PUSER_MESSAGE_QUEUE pumq, pumqChg, pumqPrev;
+   PUSER_MESSAGE_QUEUE PreviousForegroundQueue;
    BOOL Removed, Ret = TRUE;
 
    if (Wnd && !VerifyWnd(Wnd))
@@ -775,30 +776,46 @@ co_IntSetForegroundMessageQueue(
       return FALSE;
    }
 
-   if ( !UserForegroundThread || UserForegroundThread->TIF_flags & TIF_INCLEANUP )
-      ptiPrev = NULL;
-   else
-      ptiPrev = UserForegroundThread;
-
-   if (Wnd)
+   if (Wnd && Wnd->head.rpdesk != IntGetActiveDesktop())
    {
-      ptiChg = Wnd->head.pti;
-      UserFgSetQueue(Wnd->head.pti->MessageQueue);
-      UserForegroundThread = Wnd->head.pti;
-      //ERR("Set Foreground pti 0x%p Q 0x%p hWnd 0x%p\n", Wnd->head.pti, Wnd->head.pti->MessageQueue, UserHMGetHandle(Wnd));
+      return FALSE;
    }
-   else
+
+   /* Reference the old foreground queue across activation callbacks */
+   PreviousForegroundQueue = UserForegroundQueue;
+   if (PreviousForegroundQueue)
    {
-      ptiChg = NULL;
-      UserFgSetQueue(NULL);
-      UserForegroundThread = NULL;
-      //ERR("Set Foreground pti 0x0 Q 0x0 hWnd 0x0\n");
+      IntReferenceMessageQueue(PreviousForegroundQueue);
+   }
+
+   ptiPrev = UserForegroundThread;
+   if (ptiPrev && (ptiPrev->TIF_flags & TIF_INCLEANUP))
+   {
+      ptiPrev = NULL;
+   }
+
+   /* Keep both THREADINFO structures allocated across activation callbacks */
+   if (ptiPrev)
+   {
+      IntReferenceThreadInfo(ptiPrev);
+   }
+
+   ptiChg = Wnd ? Wnd->head.pti : NULL;
+   if (ptiChg)
+   {
+      IntReferenceThreadInfo(ptiChg);
+   }
+
+   if (!UserFgSetForegroundThread(ptiChg))
+   {
+      Ret = FALSE;
+      goto Cleanup;
    }
 
    //
    // Process the changing out of the message queues.
    //
-   if (UserPreviousForegroundQueue != UserForegroundQueue)
+   if (PreviousForegroundQueue != UserForegroundQueue)
    {
       pumqPrev = NULL;
       if ( ptiPrev && !(ptiPrev->TIF_flags & TIF_INCLEANUP) )
@@ -878,7 +895,7 @@ co_IntSetForegroundMessageQueue(
                  //ERR("SFWAMQ : SAW I pti 0x%p hWnd 0x%p\n", ptiChg, Wnd ? UserHMGetHandle(Wnd) : NULL);
                  Ret = co_IntSetActiveWindow(Wnd, MouseActivate, TRUE/*Type*/, FALSE);
                  //if (!Ret) ERR("SFWAMQ : ISAW : return error\n");
-                 return Ret;
+                 goto Cleanup;
               }
           }
       }
@@ -898,6 +915,21 @@ co_IntSetForegroundMessageQueue(
           IntDeactivateWindow(pti, tid);
       }
    }
+
+Cleanup:
+   if (PreviousForegroundQueue)
+   {
+      IntDereferenceMessageQueue(PreviousForegroundQueue);
+   }
+   if (ptiChg)
+   {
+      IntDereferenceThreadInfo(ptiChg);
+   }
+   if (ptiPrev)
+   {
+      IntDereferenceThreadInfo(ptiPrev);
+   }
+
    return Ret;
 }
 
@@ -1094,7 +1126,7 @@ co_IntSetActiveWindow(
 
    if (WndPrev)
    {
-      if (ThreadQueue == UserForegroundQueue) UserPreviousForegroundQueue = ThreadQueue;
+      if (ThreadQueue == UserForegroundQueue) UserFgSetPreviousQueue(ThreadQueue);
       if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE)) return FALSE;
    }
 

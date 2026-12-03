@@ -12,8 +12,59 @@ UserFgGetInputQueue(
 );
 
 _Requires_exclusive_lock_held_(UserLock)
+BOOLEAN
+FASTCALL
+UserFgSetForegroundThread(
+    _In_opt_ PTHREADINFO Thread
+);
+
+_Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
-UserFgSetQueue(
-    _In_opt_ PUSER_MESSAGE_QUEUE NewQueue
+UserFgSetThread(
+    _In_opt_ PTHREADINFO Thread
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSetPreviousQueue(
+    _In_opt_ PUSER_MESSAGE_QUEUE Queue
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgClearQueue(
+    _In_ PUSER_MESSAGE_QUEUE Queue
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgClearThread(
+    _In_ PTHREADINFO Thread
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSwitchDesktop(
+    _In_ PDESKTOP Desktop
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+BOOLEAN
+FASTCALL
+UserFgAttachInputQueue(
+    _In_ PTHREADINFO From,
+    _In_ PTHREADINFO To
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgDetachInputQueue(
+    _In_ PTHREADINFO From,
+    _In_ PTHREADINFO To
 );

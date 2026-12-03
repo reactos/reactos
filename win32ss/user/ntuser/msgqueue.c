@@ -2351,6 +2351,7 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
    if (MessageQueue->cThreads)
    {
       if (MessageQueue->ptiSysLock == pti) MessageQueue->ptiSysLock = NULL;
+      return;
    }
 
    if (MessageQueue->cThreads == 0) //// Fix a crash related to CORE-10471 testing.
@@ -2389,14 +2390,6 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
        UserDereferenceObject(pCursor);
    }
 
-   if (UserForegroundQueue == MessageQueue)
-   {
-      UserFgSetQueue(NULL);
-   }
-   if (UserPreviousForegroundQueue == MessageQueue)
-   {
-      UserPreviousForegroundQueue = NULL;
-   }
    if (gpqCursor == MessageQueue)
    {
       gpqCursor = NULL;
@@ -2433,17 +2426,14 @@ MsqCreateMessageQueue(PTHREADINFO pti)
 VOID FASTCALL
 MsqDestroyMessageQueue(_In_ PTHREADINFO pti)
 {
-   PDESKTOP desk;
    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
 
    NT_ASSERT(MessageQueue != NULL);
-   MessageQueue->QF_flags |= QF_INDESTROY;
-
-   /* remove the message queue from any desktops */
-   if ((desk = InterlockedExchangePointer((PVOID*)&MessageQueue->Desktop, 0)))
+   /* Input attachment can move one thread out of a shared queue */
+   if (MessageQueue->cThreads == 1)
    {
-      (void)InterlockedExchangePointer((PVOID*)&desk->ActiveMessageQueue, 0);
-      IntDereferenceMessageQueue(MessageQueue);
+      MessageQueue->QF_flags |= QF_INDESTROY;
+      UserFgClearQueue(MessageQueue);
    }
 
    /* clean it up */

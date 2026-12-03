@@ -876,13 +876,8 @@ ExitThreadCallback(PETHREAD Thread)
     if (!UserAssignmentUnlock((PVOID*)&(ptiCurrent->KeyboardLayout)))
         ptiCurrent->pClientInfo->hKL = NULL;
 
-    if (UserForegroundThread == ptiCurrent)
-    {
-//       IntNotifyWinEvent(EVENT_OBJECT_FOCUS, NULL, OBJID_CLIENT, CHILDID_SELF, 0);
-//       IntNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, NULL, OBJID_WINDOW, CHILDID_SELF, 0);
-
-       UserForegroundThread = NULL;
-    }
+    /* Clear the desktop's thread pointer before IntSetThreadDesktop detaches it */
+    UserFgClearThread(ptiCurrent);
 
     /* Restore display mode when we are the last thread, and we changed the display mode */
     if (ppiCurrent->cThreads == 0)

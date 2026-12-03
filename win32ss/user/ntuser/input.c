@@ -743,6 +743,7 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
     MSG msg;
     PATTACHINFO pai;
     PCURICON_OBJECT CurIcon;
+    BOOLEAN Foreground;
 
     /* Can not be the same thread. */
     if (ptiFrom == ptiTo) return STATUS_INVALID_PARAMETER;
@@ -773,11 +774,25 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
         if (ptiTo->MessageQueue != ptiFrom->MessageQueue)
         {
 
+           Foreground = ptiFrom->rpdesk &&
+                        ptiFrom->rpdesk->ActiveMessageQueue == ptiFrom->MessageQueue;
+           if (Foreground && !UserFgAttachInputQueue(ptiFrom, ptiTo))
+           {
+              gpai = pai->paiNext;
+              ExFreePoolWithTag(pai, USERTAG_ATTACHINFO);
+              paiCount--;
+              return STATUS_INVALID_PARAMETER;
+           }
+
            ptiTo->MessageQueue->iCursorLevel -= ptiFrom->iCursorLevel;
 
-           if (ptiFrom->MessageQueue == UserForegroundQueue)
+           if (Foreground)
            {
               ERR("ptiFrom is Foreground\n");
+              if (ptiFrom->rpdesk == IntGetActiveDesktop())
+              {
+                 ptiLastInput = NULL;
+              }
               ptiTo->MessageQueue->spwndActive  = ptiFrom->MessageQueue->spwndActive;
               ptiTo->MessageQueue->spwndFocus   = ptiFrom->MessageQueue->spwndFocus;
               ptiTo->MessageQueue->spwndCapture = ptiFrom->MessageQueue->spwndCapture;
@@ -785,9 +800,6 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
               RtlCopyMemory(&ptiTo->MessageQueue->CaretInfo,
                             &ptiFrom->MessageQueue->CaretInfo,
                             sizeof(ptiTo->MessageQueue->CaretInfo));
-              UserFgSetQueue(NULL);
-              UserFgSetQueue(ptiTo->MessageQueue);
-              UserForegroundThread = ptiTo;
            }
            else
            {
@@ -800,13 +812,13 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
 
            CurIcon = ptiFrom->MessageQueue->CursorObject;
 
-           MsqDestroyMessageQueue(ptiFrom);
-
+           /* Hold a cursor reference across MsqDestroyMessageQueue */
            if (CurIcon)
            {
-              // Could be global. Keep it above the water line!
               UserReferenceObject(CurIcon);
            }
+
+           MsqDestroyMessageQueue(ptiFrom);
 
            if (CurIcon && UserObjectInDestroy(UserHMGetHandle(CurIcon)))
            {
@@ -821,6 +833,11 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
            {
               ERR("ptiTo receiving ptiFrom Cursor\n");
               ptiTo->MessageQueue->CursorObject = CurIcon;
+           }
+           else if (CurIcon)
+           {
+              /* The destination keeps its existing cursor */
+              UserDereferenceObject(CurIcon);
            }
 
            ptiFrom->MessageQueue->cThreads++;
@@ -866,12 +883,7 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
            PWND spwndActive = ptiTo->MessageQueue->spwndActive;
            PWND spwndFocus  = ptiTo->MessageQueue->spwndFocus;
 
-           if (UserForegroundThread == ptiFrom)
-           {
-              ERR("ptiTo is now pti FG.\n");
-              // MessageQueue foreground is set so switch threads.
-              UserForegroundThread = ptiTo;
-           }
+           UserFgDetachInputQueue(ptiFrom, ptiTo);
            ptiTo->MessageQueue->cThreads--;
            ERR("ptiTo E Share count %u\n", ptiTo->MessageQueue->cThreads);
            ASSERT(ptiTo->MessageQueue->cThreads >= 1);

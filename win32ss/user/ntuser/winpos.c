@@ -404,7 +404,7 @@ co_WinPosActivateOtherWindow(PWND Wnd)
    if (IntIsDesktopWindow(Wnd))
    {
       //ERR("WinPosActivateOtherWindow Set Focus Msg Q No window!\n");
-      UserFgSetQueue(NULL);
+      UserFgSetForegroundThread(NULL);
       return;
    }
 

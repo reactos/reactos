@@ -1192,8 +1192,8 @@ IntResolveDesktop(
         if (bInherit)
             ObjectAttributes->Attributes |= OBJ_INHERIT;
 
-        /* 
-         * A sandboxed process can be denied a piece of DESKTOP_ALL_ACCESS 
+        /*
+         * A sandboxed process can be denied a piece of DESKTOP_ALL_ACCESS
          * on its startup desktop and must still be able to connect to it.
          */
         Status = ObOpenObjectByName(ObjectAttributes,
@@ -3086,6 +3086,8 @@ NtUserSwitchDesktop(HDESK hdesk)
     /* Set the global state */
     gpdeskInputDesktop = pdesk;
 
+    UserFgSwitchDesktop(pdesk);
+
     /* Show the new desktop window */
     co_IntShowDesktop(pdesk, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN), bRedrawDesktop);
 
@@ -3390,13 +3392,6 @@ IntSetThreadDesktop(IN HDESK hDesktop,
         return FALSE;
     }
 
-    /* Desktop is being re-set so clear out foreground. */
-    if (pti->rpdesk != pdesk && pti->MessageQueue == UserForegroundQueue)
-    {
-        // Like above, there shouldn't be any windows, hooks or anything active on this threads desktop!
-        UserFgSetQueue(NULL);
-    }
-
     /* Before doing the switch, map the new desktop heap and allocate the new pcti */
     if (pdesk != NULL)
     {
@@ -3467,6 +3462,16 @@ IntSetThreadDesktop(IN HDESK hDesktop,
             }
             return FALSE;
         }
+    }
+
+    /* Clear the old desktop's foreground thread before changing pti->rpdesk */
+    if (pti->rpdesk != pdesk)
+    {
+        if (pti->MessageQueue == UserForegroundQueue)
+        {
+            UserFgSetForegroundThread(NULL);
+        }
+        UserFgClearThread(pti);
     }
 
     pdeskOld = pti->rpdesk;

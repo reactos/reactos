@@ -36,6 +36,8 @@ typedef struct _DESKTOP
     /* ReactOS */
     /* Pointer to the active queue. */
     struct _USER_MESSAGE_QUEUE *ActiveMessageQueue;
+    /* Selected app thread, cleared before it leaves this desktop */
+    PTHREADINFO ForegroundThread;
     /* Handle of the desktop window. */
     HWND DesktopWindow;
     /* Thread blocking input */
@@ -118,8 +120,6 @@ UserGetDesktopWindow(VOID);
 
 HWND FASTCALL
 IntGetCurrentThreadDesktopWindow(VOID);
-
-
 
 PDESKTOP FASTCALL
 IntGetActiveDesktop(VOID);
