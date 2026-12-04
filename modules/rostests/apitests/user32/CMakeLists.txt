@@ -16,6 +16,7 @@ list(APPEND SOURCE
     DrawText.c
     desktop.c
     EmptyClipboard.c
+    ForegroundWindow.c
     EnumDisplaySettings.c
     GetClassInfo.c
     GetDCEx.c
