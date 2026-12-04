@@ -18,7 +18,9 @@
 #define NDEBUG
 #include <debug.h>
 
-#define RTL_SRWLOCK_SPIN_COUNT 1024
+#define RTL_SRWLOCK_SPIN_COUNT              1024
+#define RTL_SRWLOCK_MAX_BACKOFF             64
+#define RTL_SRWLOCK_BACKOFF_UNINITIALIZED   MAXULONG
 
 #ifdef _WIN64
 #define RtlpSrwDecrementShareCount InterlockedDecrement64
@@ -42,13 +44,15 @@ RtlpSrwKeyedEventFailure(_In_ NTSTATUS Status)
  * @brief Wait for our wait block to be signaled.
  */
 static VOID
-RtlpWaitForSRWLock(_Inout_ PRTL_SRWLOCK_WAIT_BLOCK WaitBlock)
+RtlpWaitForSRWLock(
+    _Inout_ PRTL_SRWLOCK_WAIT_BLOCK WaitBlock,
+    _In_ BOOLEAN Multiprocessor)
 {
     ULONG SpinCount;
     NTSTATUS Status;
 
     /* Spin for a short time on MP systems */
-    SpinCount = NtCurrentPeb()->NumberOfProcessors > 1 ? RTL_SRWLOCK_SPIN_COUNT : 0;
+    SpinCount = Multiprocessor ? RTL_SRWLOCK_SPIN_COUNT : 0;
     while (SpinCount && (ReadAcquire(&WaitBlock->Flags) & RTL_SRWLOCK_FLAGS_WAIT))
     {
         SpinCount -= 1;
@@ -233,15 +237,68 @@ RtlpOptimizeSRWLockList(
 }
 
 /**
- * @brief Attempt to acquire the lock without waiting. On failure,
- *        return the last observed lock value through LockValue.
+ * @brief Determine the initial backoff count on the first retry.
+ */
+static inline ULONG
+RtlpInitializeSRWLockBackoff(_In_ ULONG Backoff)
+{
+    if (Backoff == RTL_SRWLOCK_BACKOFF_UNINITIALIZED)
+    {
+        return NtCurrentPeb()->NumberOfProcessors > 1 ? 1 : 0;
+    }
+
+    return Backoff;
+}
+
+/**
+ * @brief Perform bounded exponential backoff after a failed CMPXCHG.
+ */
+static inline VOID
+RtlpBackoffSRWLock(
+    _In_ PRTL_SRWLOCK Lock,
+    _Inout_ PRTL_SRWLOCK_INTERNAL LockValue,
+    _Inout_ PULONG Backoff)
+{
+    ULONG Spins;
+
+    *Backoff = RtlpInitializeSRWLockBackoff(*Backoff);
+    if (*Backoff == 0)
+    {
+        return;
+    }
+
+    for (Spins = *Backoff; Spins != 0; Spins -= 1)
+    {
+        YieldProcessor();
+    }
+
+    if (*Backoff < RTL_SRWLOCK_MAX_BACKOFF)
+    {
+        *Backoff *= 2;
+    }
+
+    /* Recheck the lock after giving the other processors time to update it */
+    LockValue->Ptr = ReadPointerAcquire(&Lock->Ptr);
+}
+
+/**
+ * @brief Attempt acquisition without queuing a wait block.
+ *
+ * @param[in,out] LockValue
+ *     Initial lock value. Receives the last observed value on failure.
+ * @param[in,out] Backoff
+ *     Number of processor pauses before the next retry.
+ *     MAXULONG defers initialization until the first failed CMPXCHG.
+ *     Zero denotes a UP system.
+ *     NULL disables backoff.
  */
 static inline
 BOOLEAN
 RtlpTryAcquireSRWLock(
     _Inout_ PRTL_SRWLOCK Lock,
     _In_ BOOLEAN Exclusive,
-    _Inout_ PRTL_SRWLOCK_INTERNAL LockValue)
+    _Inout_ PRTL_SRWLOCK_INTERNAL LockValue,
+    _Inout_opt_ PULONG Backoff)
 {
     RTL_SRWLOCK_INTERNAL OldValue = *LockValue;
     RTL_SRWLOCK_INTERNAL NewValue, Observed;
@@ -271,6 +328,11 @@ RtlpTryAcquireSRWLock(
         }
 
         OldValue = Observed;
+
+        if (Backoff)
+        {
+            RtlpBackoffSRWLock(Lock, &OldValue, Backoff);
+        }
     }
 
     *LockValue = OldValue;
@@ -286,14 +348,19 @@ VOID
 RtlpAcquireSRWLockContended(
     _Inout_ PRTL_SRWLOCK Lock,
     _In_ BOOLEAN Exclusive,
-    _In_ RTL_SRWLOCK_INTERNAL OldValue)
+    _In_ RTL_SRWLOCK_INTERNAL OldValue,
+    _In_ ULONG Backoff)
 {
     RTL_SRWLOCK_WAIT_BLOCK WaitBlock;
     RTL_SRWLOCK_INTERNAL NewValue, Observed;
+    BOOLEAN Mp;
 
     ASSERT(!((ULONG_PTR)&WaitBlock & RTL_SRWLOCK_MASK));
 
-    while (!RtlpTryAcquireSRWLock(Lock, Exclusive, &OldValue))
+    Backoff = RtlpInitializeSRWLockBackoff(Backoff);
+    Mp = Backoff != 0;
+
+    while (!RtlpTryAcquireSRWLock(Lock, Exclusive, &OldValue, &Backoff))
     {
         WaitBlock.Previous = NULL;
         WaitBlock.ShareCount = 0;
@@ -331,6 +398,7 @@ RtlpAcquireSRWLockContended(
         if (Observed.Value != OldValue.Value)
         {
             OldValue = Observed;
+            RtlpBackoffSRWLock(Lock, &OldValue, &Backoff);
             continue;
         }
 
@@ -340,10 +408,11 @@ RtlpAcquireSRWLockContended(
             RtlpOptimizeSRWLockList(Lock, NewValue);
         }
 
-        RtlpWaitForSRWLock(&WaitBlock);
+        RtlpWaitForSRWLock(&WaitBlock, Mp);
         ASSERT(WaitBlock.ShareCount == 0);
 
         /* Retry the acquisition after wakeup */
+        Backoff = Mp ? 1 : 0;
         OldValue.Ptr = ReadPointerAcquire(&Lock->Ptr);
     }
 }
@@ -469,11 +538,12 @@ NTAPI
 RtlAcquireSRWLockExclusive(_Inout_ PRTL_SRWLOCK SRWLock)
 {
     RTL_SRWLOCK_INTERNAL OldValue;
+    ULONG Backoff = RTL_SRWLOCK_BACKOFF_UNINITIALIZED;
 
     OldValue.Ptr = ReadPointerAcquire(&SRWLock->Ptr);
-    if (!RtlpTryAcquireSRWLock(SRWLock, TRUE, &OldValue))
+    if (!RtlpTryAcquireSRWLock(SRWLock, TRUE, &OldValue, &Backoff))
     {
-        RtlpAcquireSRWLockContended(SRWLock, TRUE, OldValue);
+        RtlpAcquireSRWLockContended(SRWLock, TRUE, OldValue, Backoff);
     }
 }
 
@@ -488,11 +558,12 @@ NTAPI
 RtlAcquireSRWLockShared(_Inout_ PRTL_SRWLOCK SRWLock)
 {
     RTL_SRWLOCK_INTERNAL OldValue;
+    ULONG Backoff = RTL_SRWLOCK_BACKOFF_UNINITIALIZED;
 
     OldValue.Ptr = ReadPointerAcquire(&SRWLock->Ptr);
-    if (!RtlpTryAcquireSRWLock(SRWLock, FALSE, &OldValue))
+    if (!RtlpTryAcquireSRWLock(SRWLock, FALSE, &OldValue, &Backoff))
     {
-        RtlpAcquireSRWLockContended(SRWLock, FALSE, OldValue);
+        RtlpAcquireSRWLockContended(SRWLock, FALSE, OldValue, Backoff);
     }
 }
 
@@ -511,7 +582,7 @@ RtlTryAcquireSRWLockExclusive(_Inout_ PRTL_SRWLOCK SRWLock)
     RTL_SRWLOCK_INTERNAL OldValue;
 
     OldValue.Ptr = ReadPointerAcquire(&SRWLock->Ptr);
-    return RtlpTryAcquireSRWLock(SRWLock, TRUE, &OldValue);
+    return RtlpTryAcquireSRWLock(SRWLock, TRUE, &OldValue, NULL);
 }
 
 /**
@@ -529,7 +600,7 @@ RtlTryAcquireSRWLockShared(_Inout_ PRTL_SRWLOCK SRWLock)
     RTL_SRWLOCK_INTERNAL OldValue;
 
     OldValue.Ptr = ReadPointerAcquire(&SRWLock->Ptr);
-    return RtlpTryAcquireSRWLock(SRWLock, FALSE, &OldValue);
+    return RtlpTryAcquireSRWLock(SRWLock, FALSE, &OldValue, NULL);
 }
 
 /**
