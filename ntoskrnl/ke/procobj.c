@@ -867,12 +867,12 @@ KeQueryRuntimeProcess(IN PKPROCESS Process,
 
     ASSERT_PROCESS(Process);
 
+    /* Lock the process */
+    KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
+
     /* Initialize user and kernel times */
     TotalUser = Process->UserTime;
     TotalKernel = Process->KernelTime;
-
-    /* Lock the process */
-    KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
     /* Loop all child threads and sum up their times */
     ListHead = &Process->ThreadListHead;
