@@ -164,11 +164,25 @@ FASTCALL
 UserFgSetThread(_In_opt_ PTHREADINFO Thread)
 {
     PDESKTOP Desktop;
+    PEPROCESS PreviousProcess;
+    PEPROCESS Process;
 
     ASSERT(UserIsEnteredExclusive());
     if (Thread)
     {
         ASSERT(Thread->MessageQueue == UserForegroundQueue);
+    }
+
+    PreviousProcess = NULL;
+    if (UserForegroundThread && UserForegroundThread != gptiDesktopThread)
+    {
+        PreviousProcess = PsGetThreadProcess(UserForegroundThread->pEThread);
+    }
+
+    Process = NULL;
+    if (Thread && Thread != gptiDesktopThread)
+    {
+        Process = PsGetThreadProcess(Thread->pEThread);
     }
 
     Desktop = IntGetActiveDesktop();
@@ -189,6 +203,21 @@ UserFgSetThread(_In_opt_ PTHREADINFO Thread)
     }
     UserForegroundThread = Thread;
 
+    /* The foreground process has not changed */
+    if (Process == PreviousProcess)
+    {
+        return;
+    }
+
+    if (PreviousProcess)
+    {
+        PsSetProcessPriorityByClass(PreviousProcess, PsProcessPriorityBackground);
+    }
+
+    if (Process)
+    {
+        PsSetProcessPriorityByClass(Process, PsProcessPriorityForeground);
+    }
 }
 
 /**
@@ -378,7 +407,9 @@ UserFgSwitchDesktop(_In_ PDESKTOP Desktop)
     ASSERT(Desktop == IntGetActiveDesktop());
 
     /* The desktop thread shares one input queue across all desktops */
-    if (UserForegroundThread && UserForegroundThread == gptiDesktopThread && UserForegroundQueue)
+    if (UserForegroundThread &&
+        UserForegroundThread == gptiDesktopThread &&
+        UserForegroundQueue)
     {
         PreviousDesktop = UserForegroundQueue->Desktop;
         if (PreviousDesktop && PreviousDesktop != Desktop)

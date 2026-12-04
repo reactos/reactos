@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     ReactOS Win32k subsystem
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     Header file for foreground window and input queue management
+ * COPYRIGHT:   Copyright 2026 Gleb Surikov <glebs.surikovs@gmail.com>
+ */
+
 #pragma once
 
 extern PUSER_MESSAGE_QUEUE UserForegroundQueue;
