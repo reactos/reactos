@@ -2219,8 +2219,8 @@ HungAppSysTimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
    // Process list of windows that are hung and waiting.
 }
 
-BOOLEAN FASTCALL
-MsqInitializeMessageQueue(PTHREADINFO pti, PUSER_MESSAGE_QUEUE MessageQueue)
+static VOID FASTCALL
+MsqInitializeMessageQueue(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue)
 {
    InitializeListHead(&MessageQueue->HardwareMessagesListHead); // Keep here!
    InitializeListHead(&MessageQueue->RawInputListHead);
@@ -2234,11 +2234,6 @@ MsqInitializeMessageQueue(PTHREADINFO pti, PUSER_MESSAGE_QUEUE MessageQueue)
       UserReferenceObject(MessageQueue->CursorObject);
    }
    RtlCopyMemory(MessageQueue->afKeyState, gafAsyncKeyState, sizeof(gafAsyncKeyState));
-   MessageQueue->ptiMouse = pti;
-   MessageQueue->ptiKeyboard = pti;
-   MessageQueue->cThreads++;
-
-   return TRUE;
 }
 
 VOID FASTCALL
@@ -2353,116 +2348,102 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
    }
 }
 
-VOID FASTCALL
-MsqCleanupMessageQueue(PTHREADINFO pti)
+/**
+ * @brief Mark an empty queue for destruction and release its input state.
+ * The caller releases its own queue reference after this call.
+ */
+static VOID FASTCALL
+MsqDestroyEmptyQueue(_Inout_ PUSER_MESSAGE_QUEUE Queue)
 {
-   PUSER_MESSAGE_QUEUE MessageQueue;
-   PLIST_ENTRY CurrentEntry;
-   PUSER_MESSAGE CurrentMessage;
+    PUSER_MESSAGE Message;
+    PCURICON_OBJECT Cursor;
 
-   MessageQueue = pti->MessageQueue;
-   MessageQueue->cThreads--;
+    ASSERT(Queue->cThreads == 0);
+    Queue->QF_flags |= QF_INDESTROY;
+    UserFgClearQueue(Queue);
 
-   if (pti->hPrevRawInput)
-   {
-      UserFreeRawInput(MessageQueue, pti->hPrevRawInput);
-      pti->hPrevRawInput = NULL;
-   }
+    while (!IsListEmpty(&Queue->HardwareMessagesListHead))
+    {
+        Message = CONTAINING_RECORD(Queue->HardwareMessagesListHead.Flink,
+                                    USER_MESSAGE,
+                                    ListEntry);
+        MsqDestroyMessage(Message);
+    }
+    UserCleanupRawInput(Queue);
 
-   if (MessageQueue->cThreads)
-   {
-      if (MessageQueue->ptiSysLock == pti) MessageQueue->ptiSysLock = NULL;
-      return;
-   }
+    Cursor = Queue->CursorObject;
+    if (Cursor)
+    {
+        if (IntGetSysCursorInfo()->CurrentCursorObject == Cursor)
+        {
+            HDC Screen = IntGetScreenDC();
 
-   if (MessageQueue->cThreads == 0) //// Fix a crash related to CORE-10471 testing.
-   {
-      /* cleanup posted messages */
-      while (!IsListEmpty(&MessageQueue->HardwareMessagesListHead))
-      {
-         CurrentEntry = MessageQueue->HardwareMessagesListHead.Flink;
-         CurrentMessage = CONTAINING_RECORD(CurrentEntry, USER_MESSAGE, ListEntry);
-         ERR("MQ Cleanup Post Messages %p\n",CurrentMessage);
-         MsqDestroyMessage(CurrentMessage);
-      }
+            if (Screen)
+            {
+                GreMovePointer(Screen, -1, -1);
+            }
+            IntGetSysCursorInfo()->CurrentCursorObject = NULL;
+        }
+        Queue->CursorObject = NULL;
+        UserDereferenceObject(Cursor);
+    }
+    if (gpqCursor == Queue)
+    {
+        gpqCursor = NULL;
+    }
+}
 
-      UserCleanupRawInput(MessageQueue);
-   } ////
+static PUSER_MESSAGE_QUEUE FASTCALL
+MsqAllocateMessageQueue(VOID)
+{
+    PUSER_MESSAGE_QUEUE Queue;
 
-   if (MessageQueue->CursorObject)
-   {
-       PCURICON_OBJECT pCursor = MessageQueue->CursorObject;
-
-       /* Change to another cursor if we going to dereference current one
-          Note: we can't use UserSetCursor because it uses current thread
-                message queue instead of queue given for cleanup */
-       if (IntGetSysCursorInfo()->CurrentCursorObject == pCursor)
-       {
-           HDC hdcScreen;
-
-           /* Get the screen DC */
-           hdcScreen = IntGetScreenDC();
-           if (hdcScreen)
-               GreMovePointer(hdcScreen, -1, -1);
-           IntGetSysCursorInfo()->CurrentCursorObject = NULL;
-       }
-
-       TRACE("DereferenceObject pCursor\n");
-       UserDereferenceObject(pCursor);
-   }
-
-   if (gpqCursor == MessageQueue)
-   {
-      gpqCursor = NULL;
-   }
+    Queue = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Queue), USERTAG_Q);
+    if (Queue)
+    {
+        RtlZeroMemory(Queue, sizeof(*Queue));
+        IntReferenceMessageQueue(Queue);
+    }
+    return Queue;
 }
 
 PUSER_MESSAGE_QUEUE FASTCALL
-MsqCreateMessageQueue(PTHREADINFO pti)
+MsqCreateMessageQueue(_In_ PTHREADINFO Thread)
 {
-   PUSER_MESSAGE_QUEUE MessageQueue;
+    PUSER_MESSAGE_QUEUE Queue = MsqAllocateMessageQueue();
 
-   MessageQueue = ExAllocatePoolWithTag(NonPagedPool,
-                                        sizeof(*MessageQueue),
-                                        USERTAG_Q);
-
-   if (!MessageQueue)
-   {
-      return NULL;
-   }
-
-   RtlZeroMemory(MessageQueue, sizeof(*MessageQueue));
-   /* hold at least one reference until it'll be destroyed */
-   IntReferenceMessageQueue(MessageQueue);
-   /* initialize the queue */
-   if (!MsqInitializeMessageQueue(pti, MessageQueue))
-   {
-      IntDereferenceMessageQueue(MessageQueue);
-      return NULL;
-   }
-
-   return MessageQueue;
+    if (Queue)
+    {
+        MsqInitializeMessageQueue(Queue);
+        Queue->cThreads = 1;
+        Queue->ptiMouse = Thread;
+        Queue->ptiKeyboard = Thread;
+    }
+    return Queue;
 }
 
 VOID FASTCALL
-MsqDestroyMessageQueue(_In_ PTHREADINFO pti)
+MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread)
 {
-   PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+    PUSER_MESSAGE_QUEUE Queue = Thread->MessageQueue;
 
-   NT_ASSERT(MessageQueue != NULL);
-   /* Input attachment can move one thread out of a shared queue */
-   if (MessageQueue->cThreads == 1)
-   {
-      MessageQueue->QF_flags |= QF_INDESTROY;
-      UserFgClearQueue(MessageQueue);
-   }
+    ASSERT(Queue != NULL);
+    if (Thread->hPrevRawInput)
+    {
+        UserFreeRawInput(Queue, Thread->hPrevRawInput);
+        Thread->hPrevRawInput = NULL;
+    }
 
-   /* clean it up */
-   MsqCleanupMessageQueue(pti);
-
-   /* decrease the reference counter, if it hits zero, the queue will be freed */
-   _PRAGMA_WARNING_SUPPRESS(__WARNING_USING_UNINIT_VAR);
-   IntDereferenceMessageQueue(MessageQueue);
+    Queue->cThreads--;
+    if (Queue->cThreads == 0)
+    {
+        MsqDestroyEmptyQueue(Queue);
+    }
+    else if (Queue->ptiSysLock == Thread)
+    {
+        Queue->ptiSysLock = NULL;
+    }
+    IntDereferenceMessageQueue(Queue);
 }
 
 LPARAM FASTCALL

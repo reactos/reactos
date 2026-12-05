@@ -157,10 +157,9 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 	                      IN UINT MsgFilterHigh,
 	                      IN UINT QSflags,
 	                      OUT MSG* pMsg);
-BOOLEAN FASTCALL MsqInitializeMessageQueue(PTHREADINFO, PUSER_MESSAGE_QUEUE);
-PUSER_MESSAGE_QUEUE FASTCALL MsqCreateMessageQueue(PTHREADINFO);
+PUSER_MESSAGE_QUEUE FASTCALL MsqCreateMessageQueue(_In_ PTHREADINFO Thread);
 VOID FASTCALL MsqCleanupThreadMsgs(PTHREADINFO);
-VOID FASTCALL MsqDestroyMessageQueue(_In_ PTHREADINFO pti);
+VOID FASTCALL MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread);
 CODE_SEG("INIT") NTSTATUS NTAPI MsqInitializeImpl(VOID);
 BOOLEAN FASTCALL co_MsqDispatchOneSentMessage(_In_ PTHREADINFO pti);
 NTSTATUS FASTCALL
