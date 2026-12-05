@@ -909,6 +909,7 @@ IntAttachThreadInput(PTHREADINFO ptiFrom,
            PWND spwndFocus  = ptiTo->MessageQueue->spwndFocus;
 
            UserFgDetachInputQueue(ptiFrom, ptiTo);
+           ptiTo->MessageQueue->InputGeneration += 1;
            ptiTo->MessageQueue->cThreads--;
            ERR("ptiTo E Share count %u\n", ptiTo->MessageQueue->cThreads);
            ASSERT(ptiTo->MessageQueue->cThreads >= 1);

@@ -1973,6 +1973,7 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    MSG clk_msg;
    BOOL Ret = FALSE;
    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+   ULONG InputGeneration;
 
    if (!filter_contains_hw_range( MsgFilterLow, MsgFilterHigh )) return FALSE;
 
@@ -1992,6 +1993,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       return FALSE;
    }
 
+   IntReferenceMessageQueue(MessageQueue);
+   InputGeneration = MessageQueue->InputGeneration;
    while (ListHead != &MessageQueue->HardwareMessagesListHead)
    {
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
@@ -2026,6 +2029,13 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 
          UpdateKeyStateFromMsg(MessageQueue, &msg);
          AcceptMessage = co_IntProcessHardwareMessage(&msg, &Remove, &NotForUs, ExtraInfo, MsgFilterLow, MsgFilterHigh);
+
+         /* A hook may have moved the hw messages to another queue */
+         if (InputGeneration != MessageQueue->InputGeneration)
+         {
+             MessageQueue->idSysPeek = idSave;
+             break;
+         }
 
          if (!NotForUs && (MsgFilterLow != 0 || MsgFilterHigh != 0))
          {
@@ -2072,8 +2082,12 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       }
    }
 
-   MessageQueue->ptiSysLock = NULL;
+   if (MessageQueue->ptiSysLock == pti)
+   {
+      MessageQueue->ptiSysLock = NULL;
+   }
    pti->pcti->CTI_flags &= ~CTI_THREADSYSLOCK;
+   IntDereferenceMessageQueue(MessageQueue);
    return Ret;
 }
 
@@ -2434,6 +2448,7 @@ MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread)
         Thread->hPrevRawInput = NULL;
     }
 
+    Queue->InputGeneration += 1;
     Queue->cThreads--;
     if (Queue->cThreads == 0)
     {
