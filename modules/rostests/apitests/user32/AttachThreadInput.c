@@ -10,6 +10,7 @@
 #define WM_SYNC_QUEUE          (WM_APP + 1)
 #define WM_SYNC_REPLY          (WM_APP + 2)
 #define WM_UNUSED_TEST_MESSAGE (WM_APP + 3)
+#define WM_TEST_CAPTURE        (WM_APP + 4)
 
 typedef struct {
     DWORD tid;
@@ -53,6 +54,16 @@ static int get_iwnd(HWND hWnd)
 LRESULT CALLBACK TestProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     int iwnd = get_iwnd(hWnd);
+
+    if (message == WM_TEST_CAPTURE)
+    {
+        if (wParam)
+        {
+            SetCapture(hWnd);
+            return GetCapture() == hWnd;
+        }
+        return ReleaseCapture();
+    }
 
     if(iwnd >= 0 && message > 0 && message < WM_APP && message != WM_TIMER)
         record_message(&data[iwnd].cache, iwnd, message, SENT, wParam,0);
@@ -264,6 +275,40 @@ static void cleanup_attachments()
     }
 }
 
+static BOOL SetTestCapture(INT Thread, BOOL Capture)
+{
+    DWORD_PTR Result = FALSE;
+    LRESULT Sent;
+
+    Sent = SendMessageTimeoutW(data[Thread].hWnd,
+                               WM_TEST_CAPTURE,
+                               Capture,
+                               0,
+                               SMTO_ABORTIFHUNG,
+                               1000,
+                               &Result);
+    ok(Sent && Result, "Thread %d could not %s capture\n",
+       Thread, Capture ? "set" : "release");
+
+    return Sent && Result;
+}
+
+static void CheckQueueCapture(INT Thread, INT Owner, BOOL Todo)
+{
+    GUITHREADINFO Info = {sizeof(Info)};
+    HWND Expected = Owner >= 0 ? data[Owner].hWnd : NULL;
+    BOOL Ret;
+
+    Ret = GetGUIThreadInfo(data[Thread].tid, &Info);
+    ok(Ret, "GetGUIThreadInfo failed for thread %d: %lu\n", Thread, GetLastError());
+    if (Ret)
+    {
+        todo_if(Todo && is_reactos())
+        ok(Info.hwndCapture == Expected, "Thread %d capture was %p, expected %p\n",
+           Thread, Info.hwndCapture, Expected);
+    }
+}
+
 
 
 
@@ -332,11 +377,24 @@ void Test_SimpleParameters()
         ret = AttachThreadInput( data[1].tid,data[2].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
 
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(1, 2, FALSE);
+            CheckQueueCapture(2, 2, FALSE);
+            SetTestCapture(2, FALSE);
+        }
+
         ret = AttachThreadInput( data[2].tid,data[1].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
 
-        ret = AttachThreadInput( data[1].tid,data[2].tid, FALSE);
+        ret = AttachThreadInput( data[2].tid,data[1].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
+
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(1, -1, FALSE);
+            SetTestCapture(2, FALSE);
+        }
     }
 
     /* test triple attach */
@@ -345,6 +403,13 @@ void Test_SimpleParameters()
         ok(ret==1, "expected AttachThreadInput to succeed\n");
         ret = AttachThreadInput( data[1].tid, data[2].tid, TRUE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
+
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(0, 2, TRUE);
+            CheckQueueCapture(1, 2, FALSE);
+            SetTestCapture(2, FALSE);
+        }
 
         /* try to detach 2 and 0 */
         ret = AttachThreadInput( data[0].tid, data[2].tid, FALSE);

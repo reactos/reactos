@@ -34,6 +34,7 @@ typedef struct _ATTACHINFO
   struct _ATTACHINFO *paiNext;
   PTHREADINFO pti1;
   PTHREADINFO pti2;
+  ULONG Count;
 } ATTACHINFO, *PATTACHINFO;
 
 extern PATTACHINFO gpai;

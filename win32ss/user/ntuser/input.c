@@ -694,6 +694,12 @@ NtUserBlockInput(
     return ret;
 }
 
+static NTSTATUS
+IntAttachThreadInput(PTHREADINFO ptiFrom,
+                     PTHREADINFO ptiTo,
+                     BOOL fAttach,
+                     BOOL RemoveAll);
+
 BOOL
 FASTCALL
 IsRemoveAttachThread(PTHREADINFO pti)
@@ -729,7 +735,7 @@ IsRemoveAttachThread(PTHREADINFO pti)
 
        if (!pai && !ptiFrom && !ptiTo) break;
 
-       Status = UserAttachThreadInput(ptiFrom, ptiTo, FALSE);
+       Status = IntAttachThreadInput(ptiFrom, ptiTo, FALSE, TRUE);
        if (!NT_SUCCESS(Status)) Ret = FALSE;
 
     } while (Ret);
@@ -737,11 +743,15 @@ IsRemoveAttachThread(PTHREADINFO pti)
     return Ret;
 }
 
-NTSTATUS FASTCALL
-UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+static NTSTATUS
+IntAttachThreadInput(PTHREADINFO ptiFrom,
+                     PTHREADINFO ptiTo,
+                     BOOL fAttach,
+                     BOOL RemoveAll)
 {
     MSG msg;
     PATTACHINFO pai;
+    PATTACHINFO *ppai;
     PCURICON_OBJECT CurIcon;
     BOOLEAN Foreground;
 
@@ -758,15 +768,38 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
        Keyboard and mouse events received by both threads are processed by the thread specified by the idAttachTo.
      */
 
+    /* Either endpoint can add or remove a reference to the pair */
+    for (ppai = &gpai; *ppai; ppai = &(*ppai)->paiNext)
+    {
+        pai = *ppai;
+        if ((pai->pti1 == ptiFrom && pai->pti2 == ptiTo) ||
+            (pai->pti1 == ptiTo && pai->pti2 == ptiFrom))
+        {
+            break;
+        }
+    }
+    pai = *ppai;
+
     /* If Attach set, allocate and link. */
     if (fAttach)
     {
+        if (pai)
+        {
+            if (pai->Count == MAXULONG)
+            {
+                return STATUS_INTEGER_OVERFLOW;
+            }
+            pai->Count += 1;
+            goto UpdateInputState;
+        }
+
         pai = ExAllocatePoolWithTag(PagedPool, sizeof(ATTACHINFO), USERTAG_ATTACHINFO);
         if (!pai) return STATUS_NO_MEMORY;
 
         pai->paiNext = gpai;
         pai->pti1 = ptiFrom;
         pai->pti2 = ptiTo;
+        pai->Count = 1;
         gpai = pai;
         paiCount++;
         ERR("Attach Allocated! ptiFrom 0x%p  ptiTo 0x%p paiCount %d\n",ptiFrom,ptiTo,paiCount);
@@ -852,29 +885,21 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
     }
     else /* If clear, unlink and free it. */
     {
-        BOOL Hit = FALSE;
-        PATTACHINFO *ppai;
-
-        if (!gpai) return STATUS_INVALID_PARAMETER;
-
-        /* Search list and free if found or return false. */
-        ppai = &gpai;
-        while (*ppai != NULL)
+        if (!pai)
         {
-           if ( (*ppai)->pti2 == ptiTo && (*ppai)->pti1 == ptiFrom )
-           {
-              pai = *ppai;
-              /* Remove it from the list */
-              *ppai = (*ppai)->paiNext;
-              ExFreePoolWithTag(pai, USERTAG_ATTACHINFO);
-              paiCount--;
-              Hit = TRUE;
-              break;
-           }
-           ppai = &((*ppai)->paiNext);
+            return STATUS_INVALID_PARAMETER;
         }
 
-        if (!Hit) return STATUS_INVALID_PARAMETER;
+        /* Thread cleanup removes every reference to the pair */
+        if (!RemoveAll && pai->Count > 1)
+        {
+            pai->Count -= 1;
+            goto UpdateInputState;
+        }
+
+        *ppai = pai->paiNext;
+        ExFreePoolWithTag(pai, USERTAG_ATTACHINFO);
+        paiCount--;
 
         ERR("Attach Free! ptiFrom 0x%p  ptiTo 0x%p paiCount %d\n",ptiFrom,ptiTo,paiCount);
 
@@ -915,6 +940,8 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
            ERR("Detaching Threads are not associated!\n");
         }
     }
+
+UpdateInputState:
     /* Note that key state, which can be ascertained by calls to the GetKeyState
        or GetKeyboardState function, is reset after a call to AttachThreadInput.
        ATM which one?
@@ -931,6 +958,12 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
     co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
 
     return STATUS_SUCCESS;
+}
+
+NTSTATUS FASTCALL
+UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+{
+    return IntAttachThreadInput(ptiFrom, ptiTo, fAttach, FALSE);
 }
 
 BOOL
