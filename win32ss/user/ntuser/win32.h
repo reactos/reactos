@@ -124,6 +124,7 @@ typedef struct _THREADINFO
     HANDLE              hEventQueueClient;
     /* Handle for the above event (in the context of the process owning the queue). */
     PKEVENT             pEventQueueServer;
+    UINT                QueueWakeMask;
     LIST_ENTRY          PtiLink;
     INT                 iCursorLevel;
     /* Last message cursor position */

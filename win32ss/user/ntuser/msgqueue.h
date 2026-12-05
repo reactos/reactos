@@ -164,8 +164,7 @@ VOID FASTCALL MsqDestroyMessageQueue(_In_ PTHREADINFO pti);
 CODE_SEG("INIT") NTSTATUS NTAPI MsqInitializeImpl(VOID);
 BOOLEAN FASTCALL co_MsqDispatchOneSentMessage(_In_ PTHREADINFO pti);
 NTSTATUS FASTCALL
-co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
-                      UINT MsgFilterMin, UINT MsgFilterMax);
+co_MsqWaitForNewMessages(PTHREADINFO pti, UINT WakeMask);
 VOID FASTCALL MsqIncPaintCountQueue(PTHREADINFO);
 VOID FASTCALL MsqDecPaintCountQueue(PTHREADINFO);
 LRESULT FASTCALL co_IntSendMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);

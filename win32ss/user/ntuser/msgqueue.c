@@ -11,6 +11,8 @@
 #include <win32k.h>
 DBG_DEFAULT_CHANNEL(UserMsgQ);
 
+#define GUI_QUEUE_WAKE_INCREMENT 2
+
 /* GLOBALS *******************************************************************/
 
 static PPAGED_LOOKASIDE_LIST pgMessageLookasideList;
@@ -369,6 +371,8 @@ IntMsqSetWakeMask(DWORD WakeMask)
    if (Win32Thread == NULL || Win32Thread->MessageQueue == NULL)
       return 0;
 
+   Win32Thread->QueueWakeMask = LOWORD(WakeMask);
+
 // Win32Thread->pEventQueueServer; IntMsqSetWakeMask returns Win32Thread->hEventQueueClient
    MessageEventHandle = Win32Thread->hEventQueueClient;
 
@@ -396,6 +400,7 @@ IntMsqClearWakeMask(VOID)
    Win32Thread = PsGetCurrentThreadWin32Thread();
    if (Win32Thread == NULL || Win32Thread->MessageQueue == NULL)
       return FALSE;
+   Win32Thread->QueueWakeMask = 0;
    // Very hacky, but that is what they do.
    Win32Thread->pcti->fsWakeBits = 0;
 
@@ -438,7 +443,20 @@ MsqWakeQueue(PTHREADINFO pti, DWORD MessageBits, BOOL KeyEvent)
    if (MessageBits & QS_EVENT)       pti->nCntsQBits[QSRosEvent]++;
 
    if (KeyEvent)
-      KeSetEvent(pti->pEventQueueServer, IO_NO_INCREMENT, FALSE);
+   {
+      DWORD WakeBits = MessageBits;
+
+      /* GetMessage dispatches QS_EVENT with QS_SENDMESSAGE in its wait mask */
+      if (MessageBits & QS_EVENT)
+      {
+         WakeBits |= QS_SENDMESSAGE;
+      }
+
+      /* Boost a thread waiting for the new message bits */
+      KeSetEvent(pti->pEventQueueServer,
+                 (pti->QueueWakeMask & WakeBits) ? GUI_QUEUE_WAKE_INCREMENT : IO_NO_INCREMENT,
+                 FALSE);
+   }
 }
 
 VOID FASTCALL
@@ -2117,10 +2135,10 @@ MsqPeekMessage(IN PTHREADINFO pti,
 }
 
 NTSTATUS FASTCALL
-co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
-                         UINT MsgFilterMin, UINT MsgFilterMax)
+co_MsqWaitForNewMessages(PTHREADINFO pti, UINT WakeMask)
 {
    NTSTATUS ret = STATUS_SUCCESS;
+   UINT PreviousWakeMask;
 
    // Post mouse moves before waiting for messages.
    if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)
@@ -2128,6 +2146,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
       IntCoalesceMouseMove(pti);
    }
 
+   PreviousWakeMask = pti->QueueWakeMask;
+   pti->QueueWakeMask = WakeMask;
    UserLeaveCo();
 
    ZwYieldExecution(); // Let someone else run!
@@ -2138,6 +2158,7 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                                 FALSE,
                                 NULL );
    UserEnterCo();
+   pti->QueueWakeMask = PreviousWakeMask;
    if ( ret == STATUS_USER_APC )
    {
       TRACE("MWFNW User APC\n");

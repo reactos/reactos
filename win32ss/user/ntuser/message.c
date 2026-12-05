@@ -1204,10 +1204,7 @@ co_IntWaitMessage( PWND Window,
         }
 
         /* Nothing found. Wait for new messages. */
-        Status = co_MsqWaitForNewMessages( pti,
-                                           Window,
-                                           MsgFilterMin,
-                                           MsgFilterMax);
+        Status = co_MsqWaitForNewMessages(pti, GetWakeMask(MsgFilterMin, MsgFilterMax));
         if (!NT_SUCCESS(Status))
         {
             SetLastNtError(Status);
@@ -1317,10 +1314,7 @@ co_IntGetPeekMessage( PMSG pMsg,
 
         if ( bGMSG )
         {
-            Status = co_MsqWaitForNewMessages( pti,
-                                               Window,
-                                               MsgFilterMin,
-                                               MsgFilterMax);
+            Status = co_MsqWaitForNewMessages(pti, HIWORD(RemoveMsg));
            if ( !NT_SUCCESS(Status) ||
                 Status == STATUS_USER_APC ||
                 Status == STATUS_TIMEOUT )
