@@ -305,6 +305,36 @@ VGAStartIO(PVOID DeviceExtension,
                              RequestPacket->StatusBlock);
       break;
 
+    case  IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES:
+      {
+        PVIDEO_PUBLIC_ACCESS_RANGES PortAccess = RequestPacket->OutputBuffer;
+        ULONG PortLength = 0x3DF - 0x3B0 + 1;
+        VP_STATUS Status;
+
+        if (RequestPacket->OutputBufferLength < sizeof(VIDEO_PUBLIC_ACCESS_RANGES))
+        {
+          RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
+          return TRUE;
+        }
+
+        PortAccess->InIoSpace = VIDEO_MEMORY_SPACE_IO;
+        PortAccess->MappedInIoSpace = VIDEO_MEMORY_SPACE_IO;
+        PortAccess->VirtualAddress = NULL;
+
+        Status = VideoPortMapMemory(DeviceExtension,
+                                    VGAAccessRange[0].RangeStart,
+                                    &PortLength,
+                                    &PortAccess->MappedInIoSpace,
+                                    &PortAccess->VirtualAddress);
+        RequestPacket->StatusBlock->Status = Status;
+        if (Status == NO_ERROR)
+        {
+          PortAccess->VirtualAddress = (PVOID)((ULONG_PTR)PortAccess->VirtualAddress - 0x3B0);
+          RequestPacket->StatusBlock->Information = sizeof(VIDEO_PUBLIC_ACCESS_RANGES);
+        }
+        return TRUE;
+      }
+
 #if 0
     case  IOCTL_VIDEO_DISABLE_CURSOR:
     case  IOCTL_VIDEO_DISABLE_POINTER:
@@ -326,12 +356,6 @@ VGAStartIO(PVOID DeviceExtension,
     case  IOCTL_VIDEO_QUERY_POINTER_ATTR:
     case  IOCTL_VIDEO_QUERY_POINTER_CAPABILITIES:
     case  IOCTL_VIDEO_QUERY_POINTER_POSITION:
-
-    case  IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES:
-      VGAQueryPublicAccessRanges((PVIDEO_PUBLIC_ACCESS_RANGES)
-                                   RequestPacket->OutputBuffer,
-                                 RequestPacket->StatusBlock);
-      break;
 
     case  IOCTL_VIDEO_RESTORE_HARDWARE_STATE:
     case  IOCTL_VIDEO_SAVE_HARDWARE_STATE:
