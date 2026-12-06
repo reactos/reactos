@@ -712,10 +712,10 @@ BOOL WINAPI SetupQueryInfOriginalFileInformationW(
  * Optional buffer that receives the requested string data.
  *
  * @param[in] ReturnBufferSize
- * Size of ReturnBuffer in bytes, including the null terminator.
+ * Size of ReturnBuffer in characters, including the null terminator.
  *
  * @param[out] RequiredSize
- * Optional pointer that receives the required buffer size in bytes.
+ * Optional pointer that receives the required buffer size in characters.
  *
  * @return
  * TRUE on success, FALSE on failure.
@@ -827,6 +827,14 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
         } while (SetupFindNextMatchLineW(&ctx, Key, &ctx));
     }
 
+    /* Key not found fails even for a size query */
+    if (Key && !any)
+    {
+        SetupCloseInfFile(hInf);
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
+    }
+
     if (!Key)
         needed++; /* Final extra null of the multi-sz */
 
@@ -849,16 +857,10 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
                 ok = FALSE;
             }
         }
-        else if (!any)
-        {
-            /* Key not found */
-            SetLastError(ERROR_INVALID_DATA);
-            ok = FALSE;
-        }
     }
     else
     {
-        /* Pure size query always succeeds when the INF opened */
+        /* Pure size query always succeeds when the key exists */
         ok = TRUE;
     }
 
@@ -913,7 +915,10 @@ BOOL WINAPI SetupQueryInfVersionInformationA(
     {
         keyW = strdupAtoW(Key);
         if (!keyW)
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
             return FALSE;
+        }
     }
 
     ret = SetupQueryInfVersionInformationW(InfInformation, InfIndex, keyW,
@@ -927,6 +932,7 @@ BOOL WINAPI SetupQueryInfVersionInformationA(
     bufW = HeapAlloc(GetProcessHeap(), 0, sizeW * sizeof(WCHAR));
     if (!bufW)
     {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         HeapFree(GetProcessHeap(), 0, keyW);
         return FALSE;
     }
