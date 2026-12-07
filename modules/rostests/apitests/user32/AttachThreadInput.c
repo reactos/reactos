@@ -65,8 +65,12 @@ LRESULT CALLBACK TestProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         return ReleaseCapture();
     }
 
-    if(iwnd >= 0 && message > 0 && message < WM_APP && message != WM_TIMER)
+    /* The themes service can broadcast during LiveCD startup */
+    if (iwnd >= 0 && message > 0 && message < WM_APP &&
+        message != WM_TIMER && message != WM_THEMECHANGED)
+    {
         record_message(&data[iwnd].cache, iwnd, message, SENT, wParam,0);
+    }
 
     return DefWindowProc(hWnd, message, wParam, lParam);
 }
@@ -293,7 +297,7 @@ static BOOL SetTestCapture(INT Thread, BOOL Capture)
     return Sent && Result;
 }
 
-static void CheckQueueCapture(INT Thread, INT Owner, BOOL Todo)
+static void CheckQueueCapture(INT Thread, INT Owner)
 {
     GUITHREADINFO Info = {sizeof(Info)};
     HWND Expected = Owner >= 0 ? data[Owner].hWnd : NULL;
@@ -303,7 +307,6 @@ static void CheckQueueCapture(INT Thread, INT Owner, BOOL Todo)
     ok(Ret, "GetGUIThreadInfo failed for thread %d: %lu\n", Thread, GetLastError());
     if (Ret)
     {
-        todo_if(Todo && is_reactos())
         ok(Info.hwndCapture == Expected, "Thread %d capture was %p, expected %p\n",
            Thread, Info.hwndCapture, Expected);
     }
@@ -379,8 +382,8 @@ void Test_SimpleParameters()
 
         if (SetTestCapture(2, TRUE))
         {
-            CheckQueueCapture(1, 2, FALSE);
-            CheckQueueCapture(2, 2, FALSE);
+            CheckQueueCapture(1, 2);
+            CheckQueueCapture(2, 2);
             SetTestCapture(2, FALSE);
         }
 
@@ -392,7 +395,7 @@ void Test_SimpleParameters()
 
         if (SetTestCapture(2, TRUE))
         {
-            CheckQueueCapture(1, -1, FALSE);
+            CheckQueueCapture(1, -1);
             SetTestCapture(2, FALSE);
         }
     }
@@ -406,8 +409,8 @@ void Test_SimpleParameters()
 
         if (SetTestCapture(2, TRUE))
         {
-            CheckQueueCapture(0, 2, TRUE);
-            CheckQueueCapture(1, 2, FALSE);
+            CheckQueueCapture(0, 2);
+            CheckQueueCapture(1, 2);
             SetTestCapture(2, FALSE);
         }
 
@@ -424,10 +427,24 @@ void Test_SimpleParameters()
         ret = AttachThreadInput( data[0].tid, data[2].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
 
-        /* detach in inverse order */
-        ret = AttachThreadInput( data[0].tid, data[1].tid, FALSE);
-        ok(ret==1, "expected AttachThreadInput to succeed\n");
+        /* Removing the third link leaves the original chain attached */
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(0, 2);
+            CheckQueueCapture(1, 2);
+            SetTestCapture(2, FALSE);
+        }
+
         ret = AttachThreadInput( data[1].tid, data[2].tid, FALSE);
+        ok(ret==1, "expected AttachThreadInput to succeed\n");
+        if (SetTestCapture(1, TRUE))
+        {
+            CheckQueueCapture(0, 1);
+            CheckQueueCapture(2, -1);
+            SetTestCapture(1, FALSE);
+        }
+
+        ret = AttachThreadInput( data[0].tid, data[1].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
     }
 

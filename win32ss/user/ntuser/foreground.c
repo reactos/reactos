@@ -16,6 +16,9 @@ PTHREADINFO UserForegroundThread;
  * @return Active queue of the input desktop or NULL.
  *
  * @pre The USER lock is held.
+ *
+ * @remark Take a reference before releasing USER or entering a callback if
+ *         the queue must stay allocated. Query the selection again after a callback.
  */
 _Requires_lock_held_(UserLock)
 PUSER_MESSAGE_QUEUE
@@ -64,6 +67,8 @@ UserFgSetPreviousQueue(_In_opt_ PUSER_MESSAGE_QUEUE Queue)
 }
 
 /**
+ * @brief Link a desktop and its foreground queue in both directions.
+ *
  * @param Desktop Desktop whose active queue is being changed.
  * @param Queue New active queue or NULL to clear it.
  *
@@ -149,6 +154,8 @@ UserFgpSetQueue(
 }
 
 /**
+ * @brief Apply foreground scheduling for the selected input thread.
+ *
  * @param Thread Thread selected for foreground input or NULL.
  *
  * @pre The USER lock is held exclusively.
@@ -159,9 +166,10 @@ UserFgpSetQueue(
  *     The shared desktop thread represents an empty foreground selection.
  */
 _Requires_exclusive_lock_held_(UserLock)
+static
 VOID
 FASTCALL
-UserFgSetThread(_In_opt_ PTHREADINFO Thread)
+UserFgpSetInputThread(_In_opt_ PTHREADINFO Thread)
 {
     PDESKTOP Desktop;
     PEPROCESS PreviousProcess;
@@ -221,6 +229,8 @@ UserFgSetThread(_In_opt_ PTHREADINFO Thread)
 }
 
 /**
+ * @brief Select the foreground queue and its input thread together.
+ *
  * @param Thread New foreground thread or NULL to clear the foreground selection.
  *
  * @return TRUE if the queue and thread were selected. FALSE leaves both unchanged.
@@ -256,79 +266,80 @@ UserFgSetForegroundThread(_In_opt_ PTHREADINFO Thread)
         return FALSE;
     }
 
-    UserFgSetThread(Thread);
+    UserFgpSetInputThread(Thread);
     return TRUE;
 }
 
 /**
- * @param From Thread whose active queue is being merged.
- * @param To Thread receiving the queue's active and focused windows.
+ * @brief Select the foreground queue and thread after a merge or split.
  *
- * @return FALSE if the receiving queue cannot be selected.
+ * @param Desktop Desktop whose foreground queue was merged or split.
  *
- * @pre The USER lock is held exclusively. Both threads use the same desktop.
- */
-_Requires_exclusive_lock_held_(UserLock)
-BOOLEAN
-FASTCALL
-UserFgAttachInputQueue(_In_ PTHREADINFO From,
-                       _In_ PTHREADINFO To)
-{
-    PDESKTOP Desktop = From->rpdesk;
-
-    ASSERT(UserIsEnteredExclusive());
-    ASSERT(Desktop == To->rpdesk);
-    if (!Desktop || Desktop->ActiveMessageQueue != From->MessageQueue)
-    {
-        return TRUE;
-    }
-    if (!UserFgpSetQueue(Desktop, To->MessageQueue))
-    {
-        return FALSE;
-    }
-
-    if (Desktop == IntGetActiveDesktop())
-    {
-        UserFgSetThread(To);
-    }
-    else
-    {
-        Desktop->ForegroundThread = To;
-    }
-    return TRUE;
-}
-
-/**
- * @param From Thread leaving the shared input queue.
- * @param To Thread remaining in the queue.
+ * @param Queue Queue that received the foreground windows.
  *
- * @pre The USER lock is held exclusively. Both threads share an input queue.
+ * @pre The USER lock is held exclusively. Queue membership is complete.
  */
 _Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
-UserFgDetachInputQueue(_In_ PTHREADINFO From,
-                       _In_ PTHREADINFO To)
+UserFgSelectInputQueue(
+    _Inout_ PDESKTOP Desktop,
+    _Inout_ PUSER_MESSAGE_QUEUE Queue)
 {
-    PDESKTOP Desktop = From->rpdesk;
+    PLIST_ENTRY Entry;
+    PTHREADINFO Thread = Queue->spwndFocus ? Queue->spwndFocus->head.pti : NULL;
 
     ASSERT(UserIsEnteredExclusive());
-    ASSERT(From->MessageQueue == To->MessageQueue);
-    if (Desktop && Desktop->ForegroundThread == From)
+
+    if (!Thread || (Thread->TIF_flags & TIF_INCLEANUP))
     {
-        if (Desktop == IntGetActiveDesktop())
+        Thread = Queue->spwndActive ?
+            Queue->spwndActive->head.pti :
+            Desktop->ForegroundThread;
+    }
+
+    if (!Thread ||
+        Thread->MessageQueue != Queue ||
+        Thread->rpdesk != Desktop ||
+        (Thread->TIF_flags & TIF_INCLEANUP))
+    {
+        Thread = NULL;
+
+        for (Entry = Queue->Threads.Flink;
+             Entry != &Queue->Threads;
+             Entry = Entry->Flink)
         {
-            UserFgSetThread(To);
+            PTHREADINFO Member = CONTAINING_RECORD(Entry,
+                                                   THREADINFO,
+                                                   MessageQueueLink);
+
+            if (Member->rpdesk == Desktop && !(Member->TIF_flags & TIF_INCLEANUP))
+            {
+                Thread = Member;
+                break;
+            }
         }
-        else
-        {
-            Desktop->ForegroundThread = To;
-        }
+    }
+
+    if (!UserFgpSetQueue(Desktop, Thread ? Queue : NULL))
+    {
+        ASSERT(FALSE);
+        return;
+    }
+
+    if (Desktop == IntGetActiveDesktop())
+    {
+        ptiLastInput = NULL;
+        UserFgpSetInputThread(Thread);
+    }
+    else
+    {
+        Desktop->ForegroundThread = Thread;
     }
 }
 
 /**
- * @param Queue Queue being destroyed by MsqDestroyMessageQueue.
+ * @param Queue Queue whose foreground associations are being removed.
  *
  * @pre The USER lock is held exclusively.
  * @pre The caller holds a queue reference.
@@ -343,7 +354,7 @@ UserFgClearQueue(_In_ PUSER_MESSAGE_QUEUE Queue)
     ASSERT(UserIsEnteredExclusive());
     if (UserForegroundThread && UserForegroundThread->MessageQueue == Queue)
     {
-        UserFgSetThread(NULL);
+        UserFgpSetInputThread(NULL);
     }
 
     if (UserForegroundQueue == Queue)
@@ -386,11 +397,13 @@ UserFgClearThread(_In_ PTHREADINFO Thread)
 
     if (UserForegroundThread == Thread)
     {
-        UserFgSetThread(NULL);
+        UserFgpSetInputThread(NULL);
     }
 }
 
 /**
+ * @brief Restore the foreground selection when the input desktop changes.
+ *
  * @param Desktop New input desktop, already selected by NtUserSwitchDesktop.
  *
  * @pre The USER lock is held exclusively.
@@ -441,5 +454,5 @@ UserFgSwitchDesktop(_In_ PDESKTOP Desktop)
 
     UserFgSetPreviousQueue(NULL);
     UserForegroundQueue = Desktop->ActiveMessageQueue;
-    UserFgSetThread(Thread);
+    UserFgpSetInputThread(Thread);
 }

@@ -45,7 +45,12 @@ typedef struct _USER_MESSAGE_QUEUE
 {
   /* Reference counter, only access this variable with interlocked functions! */
   LONG References;
-  ULONG InputGeneration;
+  LIST_ENTRY Threads; /* Members linked through THREADINFO.MessageQueueLink */
+
+  /* Head of the spare list on an active queue, next link on a spare queue */
+  struct _USER_MESSAGE_QUEUE *SpareQueueList;
+  /* Incremented after a merge or split to invalidate hardware input scans */
+  ULONG InputQueueGeneration;
 
   /* Desktop that the message queue is attached to */
   struct _DESKTOP *Desktop;
@@ -158,7 +163,17 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 	                      IN UINT MsgFilterHigh,
 	                      IN UINT QSflags,
 	                      OUT MSG* pMsg);
-PUSER_MESSAGE_QUEUE FASTCALL MsqCreateMessageQueue(_In_ PTHREADINFO Thread);
+PUSER_MESSAGE_QUEUE FASTCALL MsqAllocateMessageQueue(VOID);
+VOID FASTCALL MsqInitializeMessageQueue(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL MsqMoveThreadToQueue(
+    _Inout_ PTHREADINFO Thread,
+    _Inout_ PUSER_MESSAGE_QUEUE Target);
+VOID FASTCALL MsqTransferInputState(
+    _Inout_ PUSER_MESSAGE_QUEUE Source,
+    _Inout_ PUSER_MESSAGE_QUEUE Target,
+    _In_ BOOLEAN PreferSource);
+VOID FASTCALL MsqDestroyEmptyQueue(_Inout_ PUSER_MESSAGE_QUEUE Queue);
+PUSER_MESSAGE_QUEUE FASTCALL MsqCreateMessageQueue(_Inout_ PTHREADINFO Thread);
 VOID FASTCALL MsqCleanupThreadMsgs(PTHREADINFO);
 VOID FASTCALL MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread);
 CODE_SEG("INIT") NTSTATUS NTAPI MsqInitializeImpl(VOID);

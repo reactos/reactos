@@ -28,13 +28,6 @@ UserFgSetForegroundThread(
 _Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
-UserFgSetThread(
-    _In_opt_ PTHREADINFO Thread
-);
-
-_Requires_exclusive_lock_held_(UserLock)
-VOID
-FASTCALL
 UserFgSetPreviousQueue(
     _In_opt_ PUSER_MESSAGE_QUEUE Queue
 );
@@ -61,17 +54,9 @@ UserFgSwitchDesktop(
 );
 
 _Requires_exclusive_lock_held_(UserLock)
-BOOLEAN
-FASTCALL
-UserFgAttachInputQueue(
-    _In_ PTHREADINFO From,
-    _In_ PTHREADINFO To
-);
-
-_Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
-UserFgDetachInputQueue(
-    _In_ PTHREADINFO From,
-    _In_ PTHREADINFO To
+UserFgSelectInputQueue(
+    _Inout_ PDESKTOP Desktop,
+    _Inout_ PUSER_MESSAGE_QUEUE Queue
 );

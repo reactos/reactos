@@ -126,6 +126,12 @@ typedef struct _THREADINFO
     PKEVENT             pEventQueueServer;
     UINT                QueueWakeMask;
     LIST_ENTRY          PtiLink;
+    /* Links to this thread's attachment pairs */
+    LIST_ENTRY          InputAttachments;
+    /* Empty outside group traversal (clear it before allowing callbacks) */
+    LIST_ENTRY          InputGroupLink;
+    /* Membership in MessageQueue->Threads */
+    LIST_ENTRY          MessageQueueLink;
     INT                 iCursorLevel;
     /* Last message cursor position */
     POINT               ptLast;

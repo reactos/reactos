@@ -509,6 +509,9 @@ InitThreadCallback(PETHREAD Thread)
     InitializeListHead(&ptiCurrent->PostedMessagesListHead);
     InitializeListHead(&ptiCurrent->SentMessagesListHead);
     InitializeListHead(&ptiCurrent->PtiLink);
+    InitializeListHead(&ptiCurrent->InputAttachments);
+    InitializeListHead(&ptiCurrent->InputGroupLink);
+    InitializeListHead(&ptiCurrent->MessageQueueLink);
     for (i = 0; i < NB_HOOKS; i++)
     {
         InitializeListHead(&ptiCurrent->aphkStart[i]);
@@ -763,7 +766,7 @@ ExitThreadCallback(PETHREAD Thread)
     ppiCurrent = ptiCurrent->ppi;
     ASSERT(ppiCurrent);
 
-    IsRemoveAttachThread(ptiCurrent);
+    UserDetachAllThreadInput(ptiCurrent);
 
     if (gpwlList)
     {

@@ -1973,7 +1973,7 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    MSG clk_msg;
    BOOL Ret = FALSE;
    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
-   ULONG InputGeneration;
+   ULONG InputQueueGeneration;
 
    if (!filter_contains_hw_range( MsgFilterLow, MsgFilterHigh )) return FALSE;
 
@@ -1994,7 +1994,7 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    }
 
    IntReferenceMessageQueue(MessageQueue);
-   InputGeneration = MessageQueue->InputGeneration;
+   InputQueueGeneration = MessageQueue->InputQueueGeneration;
    while (ListHead != &MessageQueue->HardwareMessagesListHead)
    {
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
@@ -2031,7 +2031,7 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
          AcceptMessage = co_IntProcessHardwareMessage(&msg, &Remove, &NotForUs, ExtraInfo, MsgFilterLow, MsgFilterHigh);
 
          /* A hook may have moved the hw messages to another queue */
-         if (InputGeneration != MessageQueue->InputGeneration)
+         if (InputQueueGeneration != MessageQueue->InputQueueGeneration)
          {
              MessageQueue->idSysPeek = idSave;
              break;
@@ -2233,9 +2233,18 @@ HungAppSysTimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
    // Process list of windows that are hung and waiting.
 }
 
-static VOID FASTCALL
+/**
+ * @brief Initialize an allocated queue before adding its first thread.
+ *
+ * @pre USER is held exclusively.
+ */
+VOID FASTCALL
 MsqInitializeMessageQueue(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue)
 {
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(!MessageQueue->cThreads);
+
+   InitializeListHead(&MessageQueue->Threads);
    InitializeListHead(&MessageQueue->HardwareMessagesListHead); // Keep here!
    InitializeListHead(&MessageQueue->RawInputListHead);
    MessageQueue->cRawInput = 0;
@@ -2362,17 +2371,265 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
    }
 }
 
+static
+BOOLEAN
+MsqIsInputRecipient(
+    _In_opt_ PTHREADINFO Thread,
+    _In_ PUSER_MESSAGE_QUEUE Queue)
+{
+    return Thread &&
+        Thread->MessageQueue == Queue &&
+        !(Thread->TIF_flags & TIF_INCLEANUP);
+}
+
+/**
+ * Route keyboard input to the focus thread and mouse input to the capture
+ * thread. In the absence of focus or capture, replace a recipient if it
+ * changed queues or is exiting.
+ */
+static
+VOID
+MsqUpdateInputRecipients(_Inout_ PUSER_MESSAGE_QUEUE Queue)
+{
+    PLIST_ENTRY Entry;
+    PTHREADINFO DefaultThread = NULL;
+    PTHREADINFO FocusThread = Queue->spwndFocus ? Queue->spwndFocus->head.pti : NULL;
+    PTHREADINFO CaptureThread = Queue->spwndCapture ? Queue->spwndCapture->head.pti : NULL;
+
+    for (Entry = Queue->Threads.Flink;
+         Entry != &Queue->Threads;
+         Entry = Entry->Flink)
+    {
+        PTHREADINFO Thread = CONTAINING_RECORD(Entry,
+                                               THREADINFO,
+                                               MessageQueueLink);
+
+        if (!(Thread->TIF_flags & TIF_INCLEANUP))
+        {
+            DefaultThread = Thread;
+            break;
+        }
+    }
+
+    if (MsqIsInputRecipient(FocusThread, Queue))
+    {
+        Queue->ptiKeyboard = FocusThread;
+    }
+    else if (!MsqIsInputRecipient(Queue->ptiKeyboard, Queue))
+    {
+        Queue->ptiKeyboard = DefaultThread;
+    }
+
+    if (MsqIsInputRecipient(CaptureThread, Queue))
+    {
+        Queue->ptiMouse = CaptureThread;
+    }
+    else if (!MsqIsInputRecipient(Queue->ptiMouse, Queue))
+    {
+        Queue->ptiMouse = DefaultThread;
+    }
+
+    if (Queue->ptiSysLock && !MsqIsInputRecipient(Queue->ptiSysLock, Queue))
+    {
+        Queue->ptiSysLock->pcti->CTI_flags &= ~CTI_THREADSYSLOCK;
+        Queue->ptiSysLock = NULL;
+    }
+}
+
+/**
+ * @brief Transfer one thread's queue membership and reference to Target.
+ *
+ * @pre USER is held exclusively.
+ * @pre The caller keeps both queues referenced until MsqTransferInputState
+ *      has redistributed the queue wide state.
+ */
+VOID FASTCALL
+MsqMoveThreadToQueue(
+    _Inout_ PTHREADINFO Thread,
+    _Inout_ PUSER_MESSAGE_QUEUE Target)
+{
+    PUSER_MESSAGE_QUEUE Source = Thread->MessageQueue;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Source && Source != Target);
+    ASSERT(Source->cThreads > 0);
+
+    RemoveEntryList(&Thread->MessageQueueLink);
+    InsertTailList(&Target->Threads, &Thread->MessageQueueLink);
+
+    Source->cThreads -= 1;
+    Target->cThreads += 1;
+    Source->iCursorLevel -= Thread->iCursorLevel;
+    Target->iCursorLevel += Thread->iCursorLevel;
+
+    IntReferenceMessageQueue(Target);
+    Thread->MessageQueue = Target;
+    IntDereferenceMessageQueue(Source);
+}
+
+static
+BOOLEAN
+MsqTransferInputWindow(
+    _Inout_ PWND *Source,
+    _Inout_ PWND *Target,
+    _In_ PUSER_MESSAGE_QUEUE TargetQueue,
+    _In_ BOOLEAN PreferSource)
+{
+    if (!*Source || (*Source)->head.pti->MessageQueue != TargetQueue)
+    {
+        return FALSE;
+    }
+
+    if (PreferSource || !*Target)
+    {
+        *Target = *Source;
+    }
+
+    *Source = NULL;
+
+    return TRUE;
+}
+
+/**
+ * @brief Redistribute window state and pending input after merge or split.
+ *
+ * @param Source Queue the threads moved from.
+ * @param Target Queue the threads moved to.
+ * @param PreferSource TRUE when a merge moves the foreground queue into Target.
+ *
+ * @pre USER is held exclusively.
+ * @pre All thread assignments are complete and both queues are referenced.
+ */
+VOID FASTCALL
+MsqTransferInputState(
+    _Inout_ PUSER_MESSAGE_QUEUE Source,
+    _Inout_ PUSER_MESSAGE_QUEUE Target,
+    _In_ BOOLEAN PreferSource)
+{
+    PLIST_ENTRY Entry;
+    PUSER_MESSAGE Message;
+    PWND Window;
+    BOOLEAN Merge = Source->cThreads == 0;
+    BOOLEAN MoveMouse = Merge ||
+                        (Source->ptiMouse && Source->ptiMouse->MessageQueue == Target);
+    BOOLEAN TransferCapture;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!PreferSource || Merge);
+
+    Source->InputQueueGeneration += 1;
+    Target->InputQueueGeneration += 1;
+
+    if (PreferSource)
+    {
+        /* Don't inherit focus or capture from the background queue */
+        Target->spwndActive = NULL;
+        Target->spwndFocus = NULL;
+        Target->spwndActivePrev = NULL;
+        Target->spwndCapture = NULL;
+        Target->QF_flags &= ~QF_CAPTURELOCKED;
+        RtlZeroMemory(&Target->CaretInfo, sizeof(Target->CaretInfo));
+    }
+
+    MsqTransferInputWindow(&Source->spwndActive, &Target->spwndActive, Target, PreferSource);
+    MsqTransferInputWindow(&Source->spwndActivePrev, &Target->spwndActivePrev, Target, PreferSource);
+    MsqTransferInputWindow(&Source->spwndFocus, &Target->spwndFocus, Target, PreferSource);
+
+    /* Copy the capture lock if the target takes the source capture window */
+    TransferCapture = Target->spwndCapture == NULL || PreferSource;
+    if (MsqTransferInputWindow(&Source->spwndCapture, &Target->spwndCapture, Target, PreferSource))
+    {
+        if (TransferCapture)
+        {
+            Target->QF_flags &= ~QF_CAPTURELOCKED;
+            Target->QF_flags |= Source->QF_flags & QF_CAPTURELOCKED;
+        }
+        Source->QF_flags &= ~QF_CAPTURELOCKED;
+    }
+
+    /* Transfer caret, menu and move/size state for windows now on Target */
+    Window = ValidateHwndNoErr(Source->CaretInfo.hWnd);
+    if (Window && Window->head.pti->MessageQueue == Target)
+    {
+        if (PreferSource || !Target->CaretInfo.hWnd)
+        {
+            Target->CaretInfo = Source->CaretInfo;
+        }
+        RtlZeroMemory(&Source->CaretInfo, sizeof(Source->CaretInfo));
+    }
+
+    Window = ValidateHwndNoErr(Source->MenuOwner);
+    if (Window && Window->head.pti->MessageQueue == Target)
+    {
+        if (PreferSource || !Target->MenuOwner)
+        {
+            Target->MenuOwner = Source->MenuOwner;
+            Target->MenuState = Source->MenuState;
+        }
+        Source->MenuOwner = NULL;
+        Source->MenuState = 0;
+    }
+
+    Window = ValidateHwndNoErr(Source->MoveSize);
+    if (Window && Window->head.pti->MessageQueue == Target)
+    {
+        if (PreferSource || !Target->MoveSize)
+        {
+            Target->MoveSize = Source->MoveSize;
+        }
+        Source->MoveSize = NULL;
+    }
+
+    /* Pass the cursor reference if the receiving queue has no cursor */
+    if (Merge && !Target->CursorObject && Source->CursorObject &&
+        !UserObjectInDestroy(UserHMGetHandle(Source->CursorObject)))
+    {
+        Target->CursorObject = Source->CursorObject;
+        Source->CursorObject = NULL;
+    }
+
+    /* Move pending hardware messages for the threads now attached to Target */
+    Entry = Source->HardwareMessagesListHead.Flink;
+    while (Entry != &Source->HardwareMessagesListHead)
+    {
+        Message = CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry);
+        Entry = Entry->Flink;
+        if (Message->pti->MessageQueue == Target)
+        {
+            RemoveEntryList(&Message->ListEntry);
+            InsertTailList(&Target->HardwareMessagesListHead, &Message->ListEntry);
+        }
+    }
+
+    /* Pending mouse movement is recorded in QF_MOUSEMOVED */
+    if (MoveMouse && (Source->QF_flags & QF_MOUSEMOVED))
+    {
+        Source->QF_flags &= ~QF_MOUSEMOVED;
+        Target->QF_flags |= QF_MOUSEMOVED;
+    }
+    MsqUpdateInputRecipients(Source);
+    MsqUpdateInputRecipients(Target);
+
+    if ((Target->QF_flags & QF_MOUSEMOVED) && Target->ptiMouse)
+    {
+        KeSetEvent(Target->ptiMouse->pEventQueueServer, IO_NO_INCREMENT, FALSE);
+    }
+}
+
 /**
  * @brief Mark an empty queue for destruction and release its input state.
  * The caller releases its own queue reference after this call.
+ *
+ * @pre USER is held exclusively.
  */
-static VOID FASTCALL
+VOID FASTCALL
 MsqDestroyEmptyQueue(_Inout_ PUSER_MESSAGE_QUEUE Queue)
 {
     PUSER_MESSAGE Message;
     PCURICON_OBJECT Cursor;
 
-    ASSERT(Queue->cThreads == 0);
+    ASSERT(IsListEmpty(&Queue->Threads));
+    ASSERT(!Queue->SpareQueueList);
     Queue->QF_flags |= QF_INDESTROY;
     UserFgClearQueue(Queue);
 
@@ -2407,7 +2664,12 @@ MsqDestroyEmptyQueue(_Inout_ PUSER_MESSAGE_QUEUE Queue)
     }
 }
 
-static PUSER_MESSAGE_QUEUE FASTCALL
+/**
+ * @return Uninitialized queue storage with one reference, or NULL.
+ *
+ * @remark The caller must initialize the queue before adding a thread.
+ */
+PUSER_MESSAGE_QUEUE FASTCALL
 MsqAllocateMessageQueue(VOID)
 {
     PUSER_MESSAGE_QUEUE Queue;
@@ -2422,13 +2684,14 @@ MsqAllocateMessageQueue(VOID)
 }
 
 PUSER_MESSAGE_QUEUE FASTCALL
-MsqCreateMessageQueue(_In_ PTHREADINFO Thread)
+MsqCreateMessageQueue(_Inout_ PTHREADINFO Thread)
 {
     PUSER_MESSAGE_QUEUE Queue = MsqAllocateMessageQueue();
 
     if (Queue)
     {
         MsqInitializeMessageQueue(Queue);
+        InsertTailList(&Queue->Threads, &Thread->MessageQueueLink);
         Queue->cThreads = 1;
         Queue->ptiMouse = Thread;
         Queue->ptiKeyboard = Thread;
@@ -2441,23 +2704,13 @@ MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread)
 {
     PUSER_MESSAGE_QUEUE Queue = Thread->MessageQueue;
 
-    ASSERT(Queue != NULL);
-    if (Thread->hPrevRawInput)
-    {
-        UserFreeRawInput(Queue, Thread->hPrevRawInput);
-        Thread->hPrevRawInput = NULL;
-    }
-
-    Queue->InputGeneration += 1;
-    Queue->cThreads--;
-    if (Queue->cThreads == 0)
-    {
-        MsqDestroyEmptyQueue(Queue);
-    }
-    else if (Queue->ptiSysLock == Thread)
-    {
-        Queue->ptiSysLock = NULL;
-    }
+    ASSERT(IsListEmpty(&Thread->InputAttachments));
+    ASSERT(Queue->cThreads == 1);
+    RemoveEntryList(&Thread->MessageQueueLink);
+    Queue->cThreads -= 1;
+    Thread->hPrevRawInput = NULL;
+    MsqDestroyEmptyQueue(Queue);
+    Thread->MessageQueue = NULL;
     IntDereferenceMessageQueue(Queue);
 }
 
