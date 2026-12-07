@@ -495,13 +495,14 @@ EeHandleRx(
     _In_ UCHAR InterruptStatus)
 {
     ULONG i;
-    BOOLEAN OutOfBuffers = FALSE;
+    BOOLEAN CallAgain, OutOfBuffers = FALSE;
 
     NdisDprAcquireSpinLock(&Adapter->ReceiveLock);
 
     for (i = 0; i < E100_RECEIVE_PROCESSING_LIMIT; ++i)
     {
-        if (!EeHandleRxReceivedFrames(Adapter, &OutOfBuffers))
+        CallAgain = EeHandleRxReceivedFrames(Adapter, &OutOfBuffers);
+        if (!CallAgain)
             break;
     }
 
@@ -510,6 +511,15 @@ EeHandleRx(
         NdisDprAcquireSpinLock(&Adapter->SendLock);
         EeStartReceive(Adapter);
         NdisDprReleaseSpinLock(&Adapter->SendLock);
+    }
+    else if (CallAgain)
+    {
+        /*
+         * We still have more packets to handle,
+         * so we request a software generated interrupt to process them later.
+         */
+        CSR_WRITE_8(Adapter, FXP_CSR_SCB_INTRCNTL,
+                    CSR_READ_8(Adapter, FXP_CSR_SCB_INTRCNTL) | FXP_SCB_INTR_SWI);
     }
 
     NdisDprReleaseSpinLock(&Adapter->ReceiveLock);
@@ -598,7 +608,7 @@ MiniportHandleInterrupt(
         }
 
         /* Handling receive interrupts */
-        if (InterruptStatus & (FXP_SCB_STATACK_FR | FXP_SCB_STATACK_RNR))
+        if (InterruptStatus & (FXP_SCB_STATACK_FR | FXP_SCB_STATACK_RNR | FXP_SCB_STATACK_SWI))
         {
             EeHandleRx(Adapter, InterruptStatus);
         }
