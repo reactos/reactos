@@ -119,6 +119,7 @@ BOOL FASTCALL UserGetRawInputTarget(DWORD dwType,
 BOOL FASTCALL UserFreeRawInput(PUSER_MESSAGE_QUEUE MessageQueue, HRAWINPUT hRawInput);
 VOID FASTCALL UserUpdatePrevRawInput(PTHREADINFO pti, CONST MSG *pMsg);
 VOID FASTCALL UserCleanupRawInput(PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL UserReassignRawInput(_Inout_ PUSER_MESSAGE_QUEUE Source);
 
 /* IMM */
 UINT FASTCALL IntImmProcessKey(
