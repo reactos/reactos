@@ -2005,6 +2005,12 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
          TRACE("Skip this message due to it is in play!\n");
          continue;
       }
+
+      /* Leave key messages for the thread that received the QS_KEY wakeup */
+      if ((CurrentMessage->QS_Flags & QS_KEY) && CurrentMessage->pti != pti)
+      {
+         continue;
+      }
 /*
  MSDN:
  1: any window that belongs to the current thread, and any messages on the current thread's message queue whose hwnd value is NULL.
