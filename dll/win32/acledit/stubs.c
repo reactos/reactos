@@ -105,7 +105,7 @@ SedTakeOwnership(HWND hWndOwner,
                  PVOID pChangeCallbackContext,
                  PSECURITY_DESCRIPTOR pObjectSecurity,
                  BOOLEAN bNoReadPermission,
-                 BOOL bNoOwnerChange,
+                 BOOLEAN bNoOwnerChange,
                  LPDWORD lpdwChangeContextStatus,
                  PACL_HELP_CONTROL pHelpInfo,
                  DWORD Reserved)
