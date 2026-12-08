@@ -20,9 +20,9 @@ typedef struct _ACL_HELP_CONTROL
 typedef struct _ACL_DLG_CONTROL
 {
   UCHAR ucVersion;
-  BOOL bIsContainer;
-  BOOL bAllowNewObject;
-  BOOL bMapSpecificToGeneric;
+  BOOLEAN bIsContainer;
+  BOOLEAN bAllowNewObject;
+  BOOLEAN bMapSpecificToGeneric;
   LPDWORD lpdwGenericAccessMap;
   LPDWORD lpdwGenericMappingNewObjects;
   LPWSTR lpDialogTitle;
