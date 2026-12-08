@@ -757,6 +757,82 @@ UserInputpCollectGroup(
     }
 }
 
+#if DBG
+/**
+ * @brief Validate the queue after its membership and foreground selection are settled.
+ */
+static
+VOID
+UserInputpValidateQueue(
+    _In_ PDESKTOP Desktop,
+    _In_ PUSER_MESSAGE_QUEUE Queue)
+{
+    ULONG ThreadCount = 0;
+    ULONG SpareCount = 0;
+    PUSER_MESSAGE_QUEUE Spare;
+    PLIST_ENTRY MemberEntry;
+    PLIST_ENTRY LinkEntry;
+    PTHREADINFO Thread;
+    PATTACHLINK Link;
+    PATTACHLINK OtherLink;
+    PATTACHINFO Pair;
+
+    ASSERT(Queue->Desktop == (Desktop->ActiveMessageQueue == Queue ? Desktop : NULL));
+
+    if (Queue->Desktop && Desktop->ForegroundThread)
+    {
+        ASSERT(Desktop->ForegroundThread->MessageQueue == Queue);
+        ASSERT(Desktop->ForegroundThread->rpdesk == Desktop);
+    }
+
+    for (MemberEntry = Queue->Threads.Flink;
+         MemberEntry != &Queue->Threads;
+         MemberEntry = MemberEntry->Flink)
+    {
+        ThreadCount += 1;
+        Thread = CONTAINING_RECORD(MemberEntry,
+                                   THREADINFO,
+                                   MessageQueueLink);
+
+        ASSERT(Thread->MessageQueue == Queue);
+        ASSERT(Thread->rpdesk == Desktop);
+        ASSERT(IsListEmpty(&Thread->InputGroupLink));
+
+        for (LinkEntry = Thread->InputAttachments.Flink;
+             LinkEntry != &Thread->InputAttachments;
+             LinkEntry = LinkEntry->Flink)
+        {
+            Link = CONTAINING_RECORD(LinkEntry, ATTACHLINK, Entry);
+            Pair = Link->Pair;
+
+            ASSERT(Pair->Count > 0);
+            ASSERT(Link == &Pair->Links[0] || Link == &Pair->Links[1]);
+            ASSERT(Link->OtherThread->MessageQueue == Queue);
+
+            OtherLink = (Link == &Pair->Links[0]) ?
+                &Pair->Links[1] :
+                &Pair->Links[0];
+
+            ASSERT(OtherLink->Pair == Pair && OtherLink->OtherThread == Thread);
+            ASSERT(OtherLink->Entry.Flink->Blink == &OtherLink->Entry);
+            ASSERT(OtherLink->Entry.Blink->Flink == &OtherLink->Entry);
+        }
+    }
+    ASSERT(ThreadCount > 0 && ThreadCount == Queue->cThreads);
+
+    for (Spare = Queue->SpareQueueList;
+         Spare;
+         Spare = Spare->SpareQueueList)
+    {
+        SpareCount += 1;
+        ASSERT(SpareCount < ThreadCount);
+    }
+    ASSERT(SpareCount == ThreadCount - 1);
+}
+#else
+#define UserInputpValidateQueue(Desktop, Queue) ((void)0)
+#endif
+
 static
 VOID
 UserInputpTransferQueueSpares(
@@ -809,6 +885,7 @@ UserInputpMergeQueues(
         UserFgSelectInputQueue(Desktop, Target);
     }
     MsqDestroyEmptyQueue(Source);
+    UserInputpValidateQueue(Desktop, Target);
     IntDereferenceMessageQueue(Source);
 }
 
@@ -873,6 +950,7 @@ UserInputpRemoveAttachment(
 
     if (!Target)
     {
+        UserInputpValidateQueue(Desktop, Source);
         return;
     }
 
@@ -889,6 +967,9 @@ UserInputpRemoveAttachment(
         }
         UserFgSelectInputQueue(Desktop, ForegroundQueue);
     }
+
+    UserInputpValidateQueue(Desktop, Source);
+    UserInputpValidateQueue(Desktop, Target);
 
     /* MsqMoveThreadToQueue gave each member its own reference */
     IntDereferenceMessageQueue(Target);
@@ -993,6 +1074,10 @@ UserAttachThreadInput(
             if (Spare)
             {
                 UserInputpMergeQueues(From->rpdesk, From->MessageQueue, To->MessageQueue, Spare);
+            }
+            else
+            {
+                UserInputpValidateQueue(From->rpdesk, From->MessageQueue);
             }
         }
     }
