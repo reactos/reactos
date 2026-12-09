@@ -229,26 +229,44 @@ UserFgpSetInputThread(_In_opt_ PTHREADINFO Thread)
 }
 
 /**
- * @brief Select the focused thread of the foreground queue.
+ * @brief Record the focused thread of the desktop's active queue.
  *
  * @param Thread Thread that received keyboard focus.
  *
  * @pre USER is held exclusively.
  * @pre The queue's focus window is set.
+ *
+ * @remark Update process scheduling only for the input desktop.
  */
 _Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
 UserFgSetFocusThread(_In_ PTHREADINFO Thread)
 {
+    PDESKTOP Desktop;
+    PUSER_MESSAGE_QUEUE Queue;
+
     ASSERT(UserIsEnteredExclusive());
 
-    if (Thread != UserForegroundThread &&
-        Thread->MessageQueue == UserForegroundQueue &&
-        Thread->rpdesk == IntGetActiveDesktop() &&
-        !(Thread->TIF_flags & TIF_INCLEANUP))
+    Desktop = Thread->rpdesk;
+    Queue = Thread->MessageQueue;
+    if (!Desktop || !Queue ||
+        Queue != Desktop->ActiveMessageQueue ||
+        (Thread->TIF_flags & TIF_INCLEANUP))
     {
-        UserFgpSetInputThread(Thread);
+        return;
+    }
+
+    if (Desktop == IntGetActiveDesktop())
+    {
+        if (Thread != UserForegroundThread)
+        {
+            UserFgpSetInputThread(Thread);
+        }
+    }
+    else if (Thread != gptiDesktopThread)
+    {
+        Desktop->ForegroundThread = Thread;
     }
 }
 
