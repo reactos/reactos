@@ -506,6 +506,21 @@ PciInitializeArbiterRanges(IN PPCI_FDO_EXTENSION DeviceExtension,
                 goto Exit;
             }
 
+            /* A root bus can be given windows the kernel cannot map, children never go there */
+            if (PCI_IS_ROOT_FDO(DeviceExtension) && (ArbiterType == PciArb_Memory))
+            {
+                Status = ArbiterLibAddInaccessibleAllocationRange(&Instance->CommonInstance,
+                                                                  L"PhysicalAddress",
+                                                                  Instance->CommonInstance.Allocation);
+                if (!NT_SUCCESS(Status))
+                {
+                    DPRINT1("PCIX - FDO ext 0x%p failed to reserve the inaccessible range: %X\n",
+                            DeviceExtension,
+                            Status);
+                    goto Exit;
+                }
+            }
+
             /* An empty seed leaves everything open, but a bridge without the range forwards none */
             if (!PCI_IS_ROOT_FDO(DeviceExtension) &&
                 !PciHasRangeOfType(Ranges, (UCHAR)Instance->CommonInstance.ResourceType))
