@@ -763,6 +763,24 @@ CanForceFG(PPROCESSINFO ppi)
    return FALSE;
 }
 
+static
+BOOL
+IntPostForegroundActivation(
+    _Inout_ PTHREADINFO Thread,
+    _Inout_ PMSG Message,
+    _In_ LONG_PTR Flags,
+    _In_ ULONG Sequence)
+{
+    /* Internal activation events use MSG.time as the request sequence */
+    Message->time = Sequence;
+    return MsqPostMessage(Thread,
+                          Message,
+                          FALSE,
+                          QS_EVENT,
+                          POSTEVENT_SAW,
+                          Flags | SAW_REQUIRE_FOREGROUND);
+}
+
 //
 //  Switching out foreground message queues.
 //
@@ -881,11 +899,11 @@ co_IntSetForegroundMessageQueue(
 
               Msg.message = WM_ASYNC_SETACTIVEWINDOW;
               Msg.hwnd = hWnd;
-              Msg.wParam = (WPARAM)Wnd;
+              Msg.wParam = 0;
               Msg.lParam = (LPARAM)tid; //// Fixme! Type flags?
-              Msg.time = 0;
               //ERR("SFWAMQ : SAW P pti 0x%p tid 0x%p hWnd 0x%p\n",ptiChg,tid,hWnd);
-              MsqPostMessage(ptiChg, &Msg, FALSE, QS_EVENT, POSTEVENT_SAW, (LONG_PTR)Type|MouseActivate);
+              IntPostForegroundActivation(ptiChg, &Msg, Type | MouseActivate,
+                                          UserForegroundActivationSequence);
           }
           else // Current message queue same as changed message queue.
           {
@@ -980,12 +998,19 @@ co_IntSetForegroundAndFocusWindow(
          //ERR("Same Window Q as foreground just do active.\n");
          if (pti->MessageQueue == PrevForegroundQueue)
          { // Same WQ and TQ go active.
+            ULONG Sequence = UserForegroundActivationSequence;
+
             //ERR("Same WQ and TQ go active.\n");
             Ret = IntUserSetActiveWindow(Wnd, MouseActivate, TRUE, FALSE);
+            if (Ret && Sequence == UserForegroundActivationSequence && UserGetForegroundWindow() == hWnd)
+            {
+               UserForegroundActivationSequence += 1;
+            }
          }
          else if (Wnd->head.pti->MessageQueue->spwndActive == Wnd)
          { // Same WQ and it is active.
             //ERR("Same WQ and it is active.\n");
+            UserForegroundActivationSequence += 1;
             Ret = TRUE;
          }
          else
@@ -993,16 +1018,18 @@ co_IntSetForegroundAndFocusWindow(
             //ERR("Same WQ as FG but not the same TQ send active.\n");
             MSG Msg;
             PTHREADINFO ptiNew = Wnd->head.pti;
+            ULONG Sequence = UserForegroundActivationSequence + 1;
 
             Msg.message = WM_ASYNC_SETACTIVEWINDOW;
             Msg.hwnd = hWnd;
-            Msg.wParam = (WPARAM)Wnd;
+            Msg.wParam = 0;
             Msg.lParam = 0;
-            Msg.time = 0;
             //ERR("SFAFW 1 : SAW P pti 0x%p hWnd 0x%p\n",ptiNew,hWnd);
-            MsqPostMessage(ptiNew, &Msg, FALSE, QS_EVENT, POSTEVENT_SAW, (LONG_PTR)MouseActivate);
-
-            Ret = TRUE;
+            Ret = IntPostForegroundActivation(ptiNew, &Msg, MouseActivate, Sequence);
+            if (Ret)
+            {
+               UserForegroundActivationSequence = Sequence;
+            }
          }
          return Ret;
       }
@@ -1042,7 +1069,7 @@ co_IntSetForegroundAndFocusWindow(
 
        Msg.message = WM_ASYNC_SETACTIVEWINDOW;
        Msg.hwnd = hWnd;
-       Msg.wParam = (WPARAM)Wnd;
+       Msg.wParam = 0;
        Msg.lParam = 0;
        Msg.time = 0;
        //ERR("SFAFW 2 : SAW P pti 0x%p hWnd 0x%p\n",ptiNew,hWnd);

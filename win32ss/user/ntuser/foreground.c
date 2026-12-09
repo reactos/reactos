@@ -11,6 +11,7 @@ DBG_DEFAULT_CHANNEL(UserFocus);
 PUSER_MESSAGE_QUEUE UserForegroundQueue;
 PUSER_MESSAGE_QUEUE UserPreviousForegroundQueue;
 PTHREADINFO UserForegroundThread;
+ULONG UserForegroundActivationSequence;
 
 /**
  * @return Active queue of the input desktop or NULL.
@@ -308,6 +309,8 @@ UserFgSetForegroundThread(_In_opt_ PTHREADINFO Thread)
         return FALSE;
     }
 
+    /* A new foreground selection supersedes queued activation requests */
+    UserForegroundActivationSequence += 1;
     UserFgpSetInputThread(Thread);
     return TRUE;
 }
@@ -401,6 +404,7 @@ UserFgClearQueue(_In_ PUSER_MESSAGE_QUEUE Queue)
 
     if (UserForegroundQueue == Queue)
     {
+        UserForegroundActivationSequence += 1;
         UserForegroundQueue = NULL;
         ptiLastInput = NULL;
     }
@@ -495,6 +499,7 @@ UserFgSwitchDesktop(_In_ PDESKTOP Desktop)
     }
 
     UserFgSetPreviousQueue(NULL);
+    UserForegroundActivationSequence += 1;
     UserForegroundQueue = Desktop->ActiveMessageQueue;
     UserFgpSetInputThread(Thread);
 }

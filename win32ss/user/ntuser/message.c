@@ -872,8 +872,26 @@ static LRESULT handle_internal_events( PTHREADINFO pti, PWND pWnd, DWORD dwQEven
        break;
        case POSTEVENT_SAW:
        {
-          //ERR("HIE : SAW : pti 0x%p hWnd 0x%p\n",pti,pMsg->hwnd);
-          IntActivateWindow((PWND)pMsg->wParam, pti, (HANDLE)pMsg->lParam, (DWORD)ExtraInfo);
+          PWND Target;
+
+          Target = ValidateHwndNoErr(pMsg->hwnd);
+
+          /* The sequence distinguishes successive selections of the same queue */
+          if ((ExtraInfo & SAW_REQUIRE_FOREGROUND) &&
+              (pMsg->time != UserForegroundActivationSequence ||
+               pti->MessageQueue != UserFgGetInputQueue() ||
+               (Target && Target->head.pti->MessageQueue != pti->MessageQueue)))
+          {
+              break;
+          }
+
+          if (Target || !pMsg->hwnd)
+          {
+              IntActivateWindow(Target,
+                                pti,
+                                (HANDLE)pMsg->lParam,
+                                (DWORD)ExtraInfo & ~SAW_REQUIRE_FOREGROUND);
+          }
        }
        break;
        case POSTEVENT_DAW:

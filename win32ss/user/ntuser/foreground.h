@@ -10,6 +10,7 @@
 extern PUSER_MESSAGE_QUEUE UserForegroundQueue;
 extern PUSER_MESSAGE_QUEUE UserPreviousForegroundQueue;
 extern PTHREADINFO UserForegroundThread;
+extern ULONG UserForegroundActivationSequence;
 
 _Requires_lock_held_(UserLock)
 PUSER_MESSAGE_QUEUE

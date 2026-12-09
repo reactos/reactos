@@ -134,6 +134,8 @@ enum internal_event_message
 #define POSTEVENT_NWE 14
 #define POSTEVENT_NONE 0xFFFF
 
+#define SAW_REQUIRE_FOREGROUND 0x0002
+
 extern LIST_ENTRY usmList;
 
 BOOL FASTCALL MsqIsHung(PTHREADINFO pti, DWORD TimeOut);

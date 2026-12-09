@@ -9,6 +9,11 @@
 
 #define WM_SELECT_FOREGROUND    (WM_APP + 1)
 #define WM_QUERY_ACTIVE         (WM_APP + 2)
+#define WM_PAUSE_TEST_PUMP      (WM_APP + 3)
+#define WM_FLUSH_TEST_EVENTS    (WM_APP + 4)
+#define WM_UNUSED_TEST_MESSAGE  (WM_APP + 5)
+#define WM_CREATE_SECOND_WINDOW   (WM_APP + 7)
+#define WM_RESTORE_TEST_FOREGROUND (WM_APP + 8)
 
 typedef struct FOREGROUND_THREAD
 {
@@ -17,6 +22,7 @@ typedef struct FOREGROUND_THREAD
     DWORD ThreadId;
     HDESK Desktop;
     HWND Window;
+    BOOL RestoredForeground;
 } FOREGROUND_THREAD;
 
 static const WCHAR ClassName[] = L"ForegroundWindowTest";
@@ -24,6 +30,9 @@ static HWND VetoWindow;
 static HWND DestroyOnActivate;
 static HWND ReenterOnActivate;
 static HWND ReenterTarget;
+static HWND QueuedTarget;
+static LONG QueuedTargetActivations;
+static HWND CreateTestWindow(VOID);
 
 static LRESULT CALLBACK
 ForegroundProc(
@@ -43,6 +52,11 @@ ForegroundProc(
         return (LRESULT)GetActiveWindow();
     }
 
+    if (Message == WM_CREATE_SECOND_WINDOW)
+    {
+        return (LRESULT)CreateTestWindow();
+    }
+
     if (Message == WM_NCACTIVATE && WParam && Window == DestroyOnActivate)
     {
         DestroyOnActivate = NULL;
@@ -55,6 +69,11 @@ ForegroundProc(
     {
         ReenterOnActivate = NULL;
         SetForegroundWindow(ReenterTarget);
+    }
+
+    if (Message == WM_ACTIVATE && LOWORD(WParam) != WA_INACTIVE && Window == QueuedTarget)
+    {
+        InterlockedIncrement(&QueuedTargetActivations);
     }
 
     return DefWindowProcW(Window, Message, WParam, LParam);
@@ -184,11 +203,46 @@ ForegroundThread(
 
     while (GetMessageW(&Message, NULL, 0, 0) > 0)
     {
+        if (Message.message == WM_PAUSE_TEST_PUMP)
+        {
+            SetEvent((HANDLE)Message.wParam);
+            WaitForSingleObject((HANDLE)Message.lParam, 5000);
+            continue;
+        }
+
+        if (Message.message == WM_RESTORE_TEST_FOREGROUND)
+        {
+            HWND Target = (HWND)Message.wParam;
+
+            SetEvent(Thread->Ready);
+            if (WaitForSingleObject((HANDLE)Message.lParam, 5000) == WAIT_OBJECT_0)
+            {
+                Thread->RestoredForeground = SetForegroundWindow(Target) &&
+                                             GetForegroundWindow() == Target;
+            }
+            continue;
+        }
+
+        if (Message.message == WM_FLUSH_TEST_EVENTS)
+        {
+            MSG EventMessage;
+
+            /* Skip posted messages to reach the QS_EVENT check in PeekMessage */
+            PeekMessageW(&EventMessage,
+                         NULL,
+                         WM_UNUSED_TEST_MESSAGE,
+                         WM_UNUSED_TEST_MESSAGE,
+                         PM_NOREMOVE);
+            SetEvent((HANDLE)Message.wParam);
+            continue;
+        }
+
         if (Message.message == WM_CLOSE)
         {
             DestroyWindow(Thread->Window);
             return 0;
         }
+
         TranslateMessage(&Message);
         DispatchMessageW(&Message);
     }
@@ -350,6 +404,199 @@ TestInputAttachment(
     ok(GetForegroundWindow() != Thread.Window, "An exited thread's window is foreground\n");
 }
 
+static BOOL
+FlushForegroundEvents(_In_ const FOREGROUND_THREAD *Thread)
+{
+    return PostThreadMessageW(Thread->ThreadId,
+                              WM_FLUSH_TEST_EVENTS,
+                              (WPARAM)Thread->Ready,
+                              0) &&
+           WaitWithMessages(Thread->Ready) == WAIT_OBJECT_0;
+}
+
+static VOID
+CheckQueuedBackgroundActivation(
+    _In_ HWND Window,
+    _In_ FOREGROUND_THREAD *Thread
+)
+{
+    GUITHREADINFO Info = {0};
+    BOOL Ret;
+
+    SetForegroundWindow(Window);
+    if (!WaitForForeground(Window))
+    {
+        ok(FALSE, "Could not make the main window foreground\n");
+        return;
+    }
+
+    if (!FlushForegroundEvents(Thread))
+    {
+        ok(FALSE, "The target thread did not process deactivation\n");
+        return;
+    }
+
+    Ret = LockSetForegroundWindow(LSFW_LOCK);
+    ok(Ret, "Could not lock foreground changes: %lu\n", GetLastError());
+    if (!Ret)
+    {
+        return;
+    }
+
+    ok(!SetForegroundWindow(Thread->Window), "The background request reported success\n");
+    if (FlushForegroundEvents(Thread))
+    {
+        Info.cbSize = sizeof(Info);
+        Ret = GetGUIThreadInfo(Thread->ThreadId, &Info);
+        ok(Ret && Info.hwndActive == Thread->Window,
+           "Expected the target to activate in the background, got %p\n", Info.hwndActive);
+        ok(GetForegroundWindow() == Window, "The background request changed the foreground window\n");
+    }
+    else
+    {
+        ok(FALSE, "The target thread did not process background activation\n");
+    }
+    ok(LockSetForegroundWindow(LSFW_UNLOCK), "Could not unlock foreground changes\n");
+}
+
+static VOID
+TestQueuedForeground(
+    _In_ HWND Window
+)
+{
+    FOREGROUND_THREAD Thread;
+    HANDLE Resume;
+    BOOL Posted;
+    LONG Activations;
+    HWND Foreground;
+    HWND SecondWindow;
+
+    Resume = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ZeroMemory(&Thread, sizeof(Thread));
+    if (!Resume || !StartForegroundThread(&Thread, NULL))
+    {
+        ok(FALSE, "Could not start the queued foreground test\n");
+        goto Cleanup;
+    }
+
+    SetForegroundWindow(Window);
+    if (!WaitForForeground(Window))
+    {
+        ok(FALSE, "The main window did not become foreground\n");
+        goto Cleanup;
+    }
+
+    Posted = PostThreadMessageW(Thread.ThreadId,
+                                WM_PAUSE_TEST_PUMP,
+                                (WPARAM)Thread.Ready,
+                                (LPARAM)Resume);
+    ok(Posted, "Could not pause the target thread: %lu\n", GetLastError());
+    if (!Posted || WaitWithMessages(Thread.Ready) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "The target thread did not pause\n");
+        goto Cleanup;
+    }
+
+    QueuedTarget = Thread.Window;
+    InterlockedExchange(&QueuedTargetActivations, 0);
+    ok(SetForegroundWindow(Thread.Window), "Could not queue foreground activation\n");
+    SetForegroundWindow(GetDesktopWindow());
+    ok(GetForegroundWindow() == NULL, "The desktop should have no foreground window\n");
+
+    SetEvent(Resume);
+    if (!FlushForegroundEvents(&Thread))
+    {
+        ok(FALSE, "Could not flush the target queue\n");
+        goto Cleanup;
+    }
+
+    Foreground = GetForegroundWindow();
+    ok(Foreground == NULL, "The queued request selected foreground window %p\n", Foreground);
+    Activations = InterlockedCompareExchange(&QueuedTargetActivations, 0, 0);
+    ok(Activations == 0, "The queued request activated the target %ld times\n", Activations);
+
+    SecondWindow = (HWND)SendMessageW(Thread.Window, WM_CREATE_SECOND_WINDOW, 0, 0);
+    if (!SecondWindow)
+    {
+        ok(FALSE, "Could not create a second window on the target thread\n");
+        goto Cleanup;
+    }
+
+    SetForegroundWindow(Window);
+    ResetEvent(Resume);
+    Posted = PostThreadMessageW(Thread.ThreadId,
+                                WM_PAUSE_TEST_PUMP,
+                                (WPARAM)Thread.Ready,
+                                (LPARAM)Resume);
+    if (!Posted || WaitWithMessages(Thread.Ready) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "Could not pause the target thread for repeated selection\n");
+        goto Cleanup;
+    }
+
+    /* Check for an unexpected WM_ACTIVATE on the first window */
+    InterlockedExchange(&QueuedTargetActivations, 0);
+    ok(SetForegroundWindow(Thread.Window), "Could not queue activation of the first window\n");
+    ok(SetForegroundWindow(Window), "Could not select the main window again\n");
+    ok(SetForegroundWindow(SecondWindow), "Could not queue activation of the second window\n");
+    SetEvent(Resume);
+    if (!FlushForegroundEvents(&Thread))
+    {
+        ok(FALSE, "Could not flush the target queue after repeated selection\n");
+        goto Cleanup;
+    }
+
+    ok(QueuedTargetActivations == 0, "The first window received %ld stale activation messages\n",
+       QueuedTargetActivations);
+    ok(GetForegroundWindow() == SecondWindow, "The second foreground request did not select its window\n");
+
+    ResetEvent(Resume);
+    Posted = PostThreadMessageW(Thread.ThreadId,
+                                WM_RESTORE_TEST_FOREGROUND,
+                                (WPARAM)SecondWindow,
+                                (LPARAM)Resume);
+    if (!Posted || WaitWithMessages(Thread.Ready) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "Could not pause the target thread before restoring foreground\n");
+        goto Cleanup;
+    }
+
+    /* This time the target thread activates the second window directly */
+    InterlockedExchange(&QueuedTargetActivations, 0);
+    ok(SetForegroundWindow(Thread.Window), "Could not queue activation of the first window\n");
+    ok(SetForegroundWindow(Window) && GetForegroundWindow() == Window,
+       "Could not select the main window before restoring foreground\n");
+    SetEvent(Resume);
+    if (!FlushForegroundEvents(&Thread))
+    {
+        ok(FALSE, "Could not flush the queue after restoring foreground\n");
+        goto Cleanup;
+    }
+
+    ok(Thread.RestoredForeground, "Could not synchronously restore the second window\n");
+    ok(QueuedTargetActivations == 0, "The first window received %ld stale activation messages after restore\n",
+       QueuedTargetActivations);
+    ok(GetForegroundWindow() == SecondWindow, "A queued request replaced the restored second window\n");
+
+    ok(SetForegroundWindow(Thread.Window), "Could not request foreground again\n");
+    ok(WaitForForeground(Thread.Window), "The new foreground request did not activate its window\n");
+    CheckQueuedBackgroundActivation(Window, &Thread);
+
+Cleanup:
+    if (Resume)
+    {
+        SetEvent(Resume);
+    }
+    StopForegroundThread(&Thread);
+    QueuedTarget = NULL;
+    if (Resume)
+    {
+        CloseHandle(Resume);
+    }
+    SetForegroundWindow(Window);
+    ok(WaitForForeground(Window), "Could not restore the main foreground window\n");
+}
+
 static VOID
 TestDesktopSwitch(
     _In_ HWND Window
@@ -462,6 +709,7 @@ START_TEST(ForegroundWindow)
 
     TestActivation(Window[0], Window[1], Window[2]);
     TestInputAttachment(Window[0]);
+    TestQueuedForeground(Window[0]);
     TestDesktopSwitch(Window[0]);
 
 Cleanup:
