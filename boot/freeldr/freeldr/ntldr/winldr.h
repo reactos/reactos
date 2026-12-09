@@ -147,6 +147,20 @@ VOID
 WinLdrSetProcessorContext(
     _In_ USHORT OperatingSystemVersion);
 
+#ifdef _M_IX86
+// arch/i386/detecthal.c
+BOOLEAN
+WinLdrDetectHal(
+    _In_ PCONFIGURATION_COMPONENT_DATA ConfigTree,
+    _In_ BOOLEAN CheckApic,
+    _Inout_updates_bytes_(HalFileNameSize) _Always_(_Post_z_)
+         PSTR HalFileName,
+    _In_ SIZE_T HalFileNameSize,
+    _Inout_updates_bytes_(KernelFileNameSize) _Always_(_Post_z_)
+         PSTR KernelFileName,
+    _In_ SIZE_T KernelFileNameSize);
+#endif
+
 // arch/xxx/winldr.c
 BOOLEAN
 MempSetupPaging(IN PFN_NUMBER StartPage,

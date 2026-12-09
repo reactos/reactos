@@ -574,6 +574,27 @@ LoadModule(
 #ifdef _M_IX86
 static
 BOOLEAN
+NtLdrFileExists(
+    _In_ PCSTR DirPath,
+    _In_ PCSTR FileName)
+{
+    CHAR FullFileName[MAX_PATH];
+    ARC_STATUS Status;
+    ULONG FileId;
+
+    RtlStringCbCopyA(FullFileName, sizeof(FullFileName), DirPath);
+    RtlStringCbCatA(FullFileName, sizeof(FullFileName), FileName);
+
+    Status = ArcOpen(FullFileName, OpenReadOnly, &FileId);
+    if (Status != ESUCCESS)
+        return FALSE;
+
+    ArcClose(FileId);
+    return TRUE;
+}
+
+static
+BOOLEAN
 WinLdrIsPaeSupported(
     _In_ USHORT OperatingSystemVersion,
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
@@ -741,6 +762,7 @@ LoadWindowsCore(IN USHORT OperatingSystemVersion,
                 IN OUT PLDR_DATA_TABLE_ENTRY* KernelDTE)
 {
     BOOLEAN Success;
+    BOOLEAN DetectHal = FALSE;
     PCSTR Option;
     ULONG OptionLength;
     PVOID KernelBase, HalBase, KdDllBase = NULL, BootVidBase = NULL;
@@ -837,17 +859,39 @@ LoadWindowsCore(IN USHORT OperatingSystemVersion,
     RtlStringCbCopyA(HalFileName   , sizeof(HalFileName)   , "hal.dll");
     RtlStringCbCopyA(KernelFileName, sizeof(KernelFileName), "ntoskrnl.exe");
 
+#ifdef _M_IX86
+    /* DETECTHAL takes precedence over HAL= and KERNEL= */
+    DetectHal = (NtLdrGetOption(BootOptions, "DETECTHAL") != NULL);
+#endif
+
     Option = NtLdrGetOptionEx(BootOptions, "HAL=", &OptionLength);
-    if (Option && (OptionLength > 4))
+    if (!DetectHal && Option && (OptionLength > 4))
     {
         /* Retrieve the HAL file name */
         Option += 4; OptionLength -= 4;
         RtlStringCbCopyNA(HalFileName, sizeof(HalFileName), Option, OptionLength);
         _strlwr(HalFileName);
     }
+#ifdef _M_IX86
+    else if (WinLdrDetectHal(LoaderBlock->ConfigurationRoot,
+                             DetectHal,
+                             HalFileName, sizeof(HalFileName),
+                             KernelFileName, sizeof(KernelFileName)))
+    {
+        /* Installed systems only carry the HAL that setup picked, as hal.dll */
+        if (!NtLdrFileExists(DirPath, HalFileName) ||
+            !NtLdrFileExists(DirPath, KernelFileName))
+        {
+            WARN("Detected '%s' / '%s' not present, using the defaults\n",
+                 HalFileName, KernelFileName);
+            RtlStringCbCopyA(HalFileName   , sizeof(HalFileName)   , "hal.dll");
+            RtlStringCbCopyA(KernelFileName, sizeof(KernelFileName), "ntoskrnl.exe");
+        }
+    }
+#endif
 
     Option = NtLdrGetOptionEx(BootOptions, "KERNEL=", &OptionLength);
-    if (Option && (OptionLength > 7))
+    if (!DetectHal && Option && (OptionLength > 7))
     {
         /* Retrieve the KERNEL file name */
         Option += 7; OptionLength -= 7;
