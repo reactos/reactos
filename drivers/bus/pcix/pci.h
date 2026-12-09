@@ -861,6 +861,13 @@ PciFdoIrpQueryCapabilities(
 
 NTSTATUS
 NTAPI
+PciFdoIrpFilterResourceRequirements(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IoStackLocation,
+    _In_ PPCI_FDO_EXTENSION DeviceExtension);
+
+NTSTATUS
+NTAPI
 PciFdoIrpDeviceUsageNotification(
     IN PIRP Irp,
     IN PIO_STACK_LOCATION IoStackLocation,

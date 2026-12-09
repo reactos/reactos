@@ -42,7 +42,7 @@ PCI_MN_DISPATCH_TABLE PciFdoDispatchPnpTable[] =
     {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
     {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
     {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
-    {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
+    {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciFdoIrpFilterResourceRequirements},
     {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
     {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
     {IRP_DOWNWARD, (PCI_DISPATCH_FUNCTION)PciIrpNotSupported},
@@ -69,7 +69,47 @@ PCI_MJ_DISPATCH_TABLE PciFdoDispatchTable =
     (PCI_DISPATCH_FUNCTION)PciIrpNotSupported
 };
 
+/* Both memory descriptor forms, a window of 4GB or more comes in the large one */
+#define PCI_IS_MEMORY_DESCRIPTOR_TYPE(Type) \
+    (((Type) == CmResourceTypeMemory) || ((Type) == CmResourceTypeMemoryLarge))
+
 /* FUNCTIONS ******************************************************************/
+
+/**
+ * @brief Drops the inaccessible range marking from the memory ranges a root bus was started with.
+ */
+static
+VOID
+NTAPI
+PciClearInaccessibleMarking(
+    _Inout_opt_ PCM_RESOURCE_LIST Resources)
+{
+    PCM_FULL_RESOURCE_DESCRIPTOR FullDescriptor;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Partial;
+    ULONG FullIndex, PartialIndex;
+    PAGED_CODE();
+
+    if (!Resources)
+        return;
+
+    FullDescriptor = Resources->List;
+    for (FullIndex = 0; FullIndex < Resources->Count; FullIndex++)
+    {
+        Partial = FullDescriptor->PartialResourceList.PartialDescriptors;
+        for (PartialIndex = 0;
+             PartialIndex < FullDescriptor->PartialResourceList.Count;
+             PartialIndex++)
+        {
+            if (PCI_IS_MEMORY_DESCRIPTOR_TYPE(Partial->Type))
+                Partial->Flags &= ~CM_RESOURCE_MEMORY_COMPAT_FOR_INACCESSIBLE_RANGE;
+
+            Partial = CmiGetNextPartialDescriptor(Partial);
+        }
+
+        /* The next full descriptor follows the last partial one */
+        FullDescriptor = (PCM_FULL_RESOURCE_DESCRIPTOR)Partial;
+    }
+}
 
 /**
  * @brief Finds the bus number range a root bus decodes in its boot configuration.
@@ -217,6 +257,13 @@ PciFdoIrpStartDevice(IN PIRP Irp,
     /* Only a root bus seeds its arbiters from these, a bus behind a bridge uses its windows */
     Resources = IoStackLocation->Parameters.StartDevice.AllocatedResources;
 
+    /* The marking was only there to get the windows past the root arbiter */
+    if (PCI_IS_ROOT_FDO(DeviceExtension))
+    {
+        PciClearInaccessibleMarking(Resources);
+        PciClearInaccessibleMarking(IoStackLocation->Parameters.StartDevice.AllocatedResourcesTranslated);
+    }
+
     /* Initialize the arbiter for this FDO */
     Status = PciInitializeArbiterRanges(DeviceExtension, Resources);
     if (!NT_SUCCESS(Status))
@@ -228,6 +275,53 @@ PciFdoIrpStartDevice(IN PIRP Irp,
 
     /* Commit the transition to the started state */
     PciCommitStateTransition(DeviceExtension, PciStarted);
+    return STATUS_SUCCESS;
+}
+
+/**
+ * @brief Lets the root memory arbiter give a root bus windows the kernel cannot map.
+ *
+ * The windows only bound what the bus decodes. The bus memory arbiter keeps
+ * every child out of the inaccessible range, so nothing is ever placed there.
+ */
+NTSTATUS
+NTAPI
+PciFdoIrpFilterResourceRequirements(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IoStackLocation,
+    _In_ PPCI_FDO_EXTENSION DeviceExtension)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+    PIO_RESOURCE_DESCRIPTOR Descriptor;
+    PIO_RESOURCE_LIST List;
+    ULONG ListIndex, Index;
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(IoStackLocation);
+
+    /* A bus behind a bridge is placed by the arbiters of the bus above it */
+    if (!PCI_IS_ROOT_FDO(DeviceExtension))
+        return STATUS_NOT_SUPPORTED;
+
+    /* The PnP manager hands the list in the status block, PCI does not replace it */
+    Requirements = (PIO_RESOURCE_REQUIREMENTS_LIST)Irp->IoStatus.Information;
+    if (!Requirements)
+        return STATUS_NOT_SUPPORTED;
+
+    List = Requirements->List;
+    for (ListIndex = 0; ListIndex < Requirements->AlternativeLists; ListIndex++)
+    {
+        for (Index = 0; Index < List->Count; Index++)
+        {
+            Descriptor = &List->Descriptors[Index];
+            if (PCI_IS_MEMORY_DESCRIPTOR_TYPE(Descriptor->Type))
+                Descriptor->Flags |= CM_RESOURCE_MEMORY_COMPAT_FOR_INACCESSIBLE_RANGE;
+        }
+
+        /* The next alternative list follows the last descriptor */
+        List = (PIO_RESOURCE_LIST)&List->Descriptors[List->Count];
+    }
+
     return STATUS_SUCCESS;
 }
 
