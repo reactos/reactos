@@ -537,7 +537,7 @@ HRESULT WINAPI CFSDropTarget::Drop(IDataObject *pDataObject,
                 return S_OK;
             if (data->pStream)
                 data->pStream->Release();
-            FreeDropThreadData(data);
+            _FreeDropThreadData(data);
             return E_FAIL;
         }
     }
@@ -790,7 +790,7 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
     return hr;
 }
 
-void CFSDropTarget::FreeDropThreadData(struct _DoDropData *data)
+void CFSDropTarget::_FreeDropThreadData(struct _DoDropData *data)
 {
     // Release the CFSFolder and data object holds in the copying thread.
     data->This->Release();
@@ -813,7 +813,7 @@ DWORD WINAPI CFSDropTarget::_DoDropThreadProc(LPVOID lpParameter)
             pAsyncOperation->EndOperation(hr, NULL, data->pdwEffect);
         }
     }
-    FreeDropThreadData(data);
+    _FreeDropThreadData(data);
     return 0;
 }
 
