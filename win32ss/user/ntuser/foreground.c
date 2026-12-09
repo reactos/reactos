@@ -229,6 +229,30 @@ UserFgpSetInputThread(_In_opt_ PTHREADINFO Thread)
 }
 
 /**
+ * @brief Select the focused thread of the foreground queue.
+ *
+ * @param Thread Thread that received keyboard focus.
+ *
+ * @pre USER is held exclusively.
+ * @pre The queue's focus window is set.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSetFocusThread(_In_ PTHREADINFO Thread)
+{
+    ASSERT(UserIsEnteredExclusive());
+
+    if (Thread != UserForegroundThread &&
+        Thread->MessageQueue == UserForegroundQueue &&
+        Thread->rpdesk == IntGetActiveDesktop() &&
+        !(Thread->TIF_flags & TIF_INCLEANUP))
+    {
+        UserFgpSetInputThread(Thread);
+    }
+}
+
+/**
  * @brief Select the foreground queue and its input thread together.
  *
  * @param Thread New foreground thread or NULL to clear the foreground selection.

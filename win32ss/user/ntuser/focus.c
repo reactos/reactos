@@ -627,8 +627,15 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
 
    /* check if the specified window can be set in the input data of a given queue */
    if (!pWnd || ThreadQueue == pWnd->head.pti->MessageQueue)
+   {
       /* set the current thread focus window */
       ThreadQueue->spwndFocus = pWnd;
+      if (pWnd)
+      {
+         /* WM_KILLFOCUS can set focus again */
+         UserFgSetFocusThread(pWnd->head.pti);
+      }
+   }
 
    if (pWnd)
    {
@@ -640,7 +647,7 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
             IntFocusSetInputContext(pWndPrev, FALSE, FALSE);
          }
       }
-      if (ThreadQueue->spwndFocus == pWnd)
+      if (pti->MessageQueue->spwndFocus == pWnd)
       {
          if (IS_IMM_MODE())
          {
