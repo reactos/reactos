@@ -358,8 +358,8 @@ UacpiNtSetProcessorInformation(VOID)
         return;
     }
 
-    if (UacpiNtRegQueryAnsiString(Key, L"Identifier", Identifier, sizeof(Identifier)) &&
-        UacpiNtRegQueryAnsiString(Key, L"VendorIdentifier", Vendor, sizeof(Vendor)))
+    if (UacpiNtRegQueryAnsiStringForPnpId(Key, L"Identifier", Identifier, sizeof(Identifier)) &&
+        UacpiNtRegQueryAnsiStringForPnpId(Key, L"VendorIdentifier", Vendor, sizeof(Vendor)))
     {
         /* The stepping is not part of the ID */
         Stepping = strstr(Identifier, " Stepping");

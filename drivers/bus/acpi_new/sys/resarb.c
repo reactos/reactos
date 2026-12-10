@@ -274,7 +274,7 @@ UacpiNtSeedArbiter(
     _Inout_ PARBITER_INSTANCE Arbiter,
     _In_ uacpi_namespace_node *Node,
     _In_ UCHAR WindowType,
-    _In_z_ PCSTR Label)
+    _In_ PCSTR Label)
 {
     uacpi_resources *Resources = NULL;
     uacpi_resource *Resource;
@@ -482,7 +482,7 @@ VOID
 NTAPI
 UacpiNtDumpPool(
     _In_opt_ PRTL_RANGE_LIST List,
-    _In_z_ PCSTR Label)
+    _In_ PCSTR Label)
 {
     RTL_RANGE_LIST_ITERATOR Iterator;
     PRTL_RANGE Range;
@@ -938,8 +938,8 @@ UacpiNtInitRootArbiter(
     _In_ PUACPINT_PDO Pdo,
     _In_ CM_RESOURCE_TYPE ResourceType,
     _In_ UCHAR WindowType,
-    _In_z_ PCWSTR Name,
-    _In_z_ PCSTR Label)
+    _In_ PCWSTR Name,
+    _In_ PCSTR Label)
 {
     NTSTATUS Status;
 

@@ -799,7 +799,7 @@ static
 VOID
 NTAPI
 UacpiNtHostCheckWaitIrql(
-    _In_z_ PCSTR Operation,
+    _In_ PCSTR Operation,
     _In_ uacpi_u16 Timeout)
 {
     KIRQL Irql = KeGetCurrentIrql();
