@@ -207,6 +207,7 @@ UacpiNtUnregisterFirmwareTables(
     if (!UacpiNtFirmwareTablesRegistered)
         return;
 
+    /* The power manager only reads platform settings once a provider appears, nothing to undo */
     UacpiNtSetFirmwareTableHandler(DriverObject, FALSE);
     UacpiNtFirmwareTablesRegistered = FALSE;
 }

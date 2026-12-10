@@ -327,7 +327,7 @@ VOID
 NTAPI
 UacpiNtPdoEvalWithInteger(
     _In_ PUACPINT_PDO Pdo,
-    _In_z_ PCSTR Method,
+    _In_ PCSTR Method,
     _In_ uacpi_u64 Value)
 {
     uacpi_object_array Arguments;

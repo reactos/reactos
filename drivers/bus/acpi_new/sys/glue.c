@@ -187,7 +187,10 @@ UacpiNtBringUpInterpreter(
     /* Handlers go in first, a GPE firing during install can deadlock */
     UacpiNtInstallEventHandlers(Fdo);
 
-    /* Wake GPEs are marked per device on WAIT_WAKE, not here */
+    /*
+     * Wake GPEs are marked per device on WAIT_WAKE, not here. A failure only costs the
+     * runtime GPE methods, the namespace still serves every device.
+     */
     UacpiStatus = uacpi_finalize_gpe_initialization();
     if (uacpi_unlikely_error(UacpiStatus))
     {
@@ -202,13 +205,21 @@ UacpiNtBringUpInterpreter(
     return STATUS_SUCCESS;
 }
 
-/* uACPI cannot undo uacpi_initialize, only mark it down */
+/* Everything that can still reach uACPI goes first, then its whole state is reset */
 VOID
 NTAPI
 UacpiNtTearDownInterpreter(
     _In_ PUACPINT_FDO Fdo)
 {
+    PAGED_CODE();
+
     UacpiNtMsiDiagDisarm();
     UacpiNtUnregisterFirmwareTables(Fdo->Shared.Self->DriverObject);
     Fdo->InterpreterReady = FALSE;
+
+    if (GlobalAcpiFdo == Fdo)
+        GlobalAcpiFdo = NULL;
+
+    /* Disconnects the SCI and drains pending work before the namespace is freed */
+    uacpi_state_reset();
 }

@@ -36,7 +36,7 @@ static
 PWSTR
 NTAPI
 UacpiNtAsciiToWide(
-    _In_z_ PCSTR String)
+    _In_ PCSTR String)
 {
     SIZE_T Length = strlen(String);
     PWSTR Wide;
@@ -141,7 +141,7 @@ static
 BOOLEAN
 NTAPI
 UacpiNtHidIsExcluded(
-    _In_z_ PCSTR Hid)
+    _In_ PCSTR Hid)
 {
     return _stricmp(Hid, "PNP0C0F") == 0;
 }
@@ -151,7 +151,7 @@ static
 BOOLEAN
 NTAPI
 UacpiNtHidIsContainer(
-    _In_z_ PCSTR Hid)
+    _In_ PCSTR Hid)
 {
     return _stricmp(Hid, "ACPI0010") == 0;
 }
@@ -559,7 +559,7 @@ UacpiNtEnumDiagVerdict(
     _In_ uacpi_object_type Type,
     _In_ uacpi_u32 Sta,
     _In_ BOOLEAN HasHid,
-    _In_z_ PCSTR Hid,
+    _In_ PCSTR Hid,
     _In_ BOOLEAN HasAdr)
 {
     if (Type == UACPI_OBJECT_THERMAL_ZONE)
@@ -936,7 +936,7 @@ static
 BOOLEAN
 NTAPI
 UacpiNtIsVendorDeviceId(
-    _In_z_ PCSTR Hid,
+    _In_ PCSTR Hid,
     _In_ SIZE_T Length,
     _In_ SIZE_T VendorLength)
 {

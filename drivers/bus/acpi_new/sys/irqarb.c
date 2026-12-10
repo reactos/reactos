@@ -2324,7 +2324,7 @@ VOID
 NTAPI
 UacpiNtDumpMsiXTable(
     _In_ PDEVICE_OBJECT Pdo,
-    _In_z_ PCSTR Name,
+    _In_ PCSTR Name,
     _In_ ULONG Bir,
     _In_ ULONG TableOffset,
     _In_ ULONG Entries)
@@ -2428,7 +2428,7 @@ VOID
 NTAPI
 UacpiNtDumpMsiCapability(
     _In_ PDEVICE_OBJECT Pdo,
-    _In_z_ PCSTR Name,
+    _In_ PCSTR Name,
     _In_ UCHAR Capability,
     _In_ USHORT Control)
 {
@@ -2467,7 +2467,7 @@ VOID
 NTAPI
 UacpiNtDumpMsiXCapability(
     _In_ PDEVICE_OBJECT Pdo,
-    _In_z_ PCSTR Name,
+    _In_ PCSTR Name,
     _In_ UCHAR Capability,
     _In_ USHORT Control)
 {
@@ -2499,7 +2499,7 @@ VOID
 NTAPI
 UacpiNtDumpMsiState(
     _In_ PDEVICE_OBJECT Pdo,
-    _In_z_ PCSTR Name)
+    _In_ PCSTR Name)
 {
     ULONG Ids = 0;
     ULONG CommandStatus = 0;
@@ -2589,7 +2589,7 @@ VOID
 NTAPI
 UacpiNtDumpDmaAdapter(
     _In_ PDEVICE_OBJECT Pdo,
-    _In_z_ PCSTR Name)
+    _In_ PCSTR Name)
 {
     static const ULONG Sizes[] = { 0x1000, 0x10000, 0x40000, 0x100000 };
     DEVICE_DESCRIPTION Description;
