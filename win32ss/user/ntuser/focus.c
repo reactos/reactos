@@ -442,6 +442,7 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
 {
    USER_REFERENCE_ENTRY Ref, RefPrev, RefCall;
    HANDLE OldTID, NewTID;
+   HWND hWndPrev = NULL;
    PTHREADINFO pti, ptiOld, ptiNew;
    BOOL InAAPM = FALSE;
 
@@ -453,7 +454,11 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
    {
       UserRefObjectCo(Window, &Ref);
 
-      if (WindowPrev) UserRefObjectCo(WindowPrev, &RefPrev);
+      if (WindowPrev)
+      {
+         UserRefObjectCo(WindowPrev, &RefPrev);
+         hWndPrev = UserHMGetHandle(WindowPrev);
+      }
 
       pti->MessageQueue->QF_flags &= ~QF_EVENTDEACTIVATEREMOVED;
 
@@ -595,7 +600,7 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
       co_IntSendMessage( UserHMGetHandle(Window),
                          WM_ACTIVATE,
                          MAKEWPARAM(MouseActivate ? WA_CLICKACTIVE : WA_ACTIVE, (Window->style & WS_MINIMIZE) != 0),
-                        (LPARAM)(WindowPrev ? UserHMGetHandle(WindowPrev) : 0));
+                         (LPARAM)hWndPrev);
 
       if (Window->style & WS_VISIBLE)
          UpdateShellHook(Window);
