@@ -7,7 +7,67 @@
 
 #include <uacpint.h>
 #include <wdmguid.h>
+#include <devpkey.h>
+#define NDEBUG
 #include <debug.h>
+
+/**
+ * @brief Stores the namespace path as the BIOS device name, as \_SB.GPU0 without segment padding.
+ *
+ * @remarks Power engine plug-ins match devices on this name.
+ */
+static
+VOID
+NTAPI
+UacpiNtPdoSetBiosDeviceName(
+    _In_ PUACPINT_PDO Pdo)
+{
+    const uacpi_char *AbsolutePath;
+    PWCHAR Name;
+    SIZE_T Index;
+    ULONG Length = 0, Padding = 0;
+
+    if (!Pdo->Node)
+        return;
+
+    AbsolutePath = uacpi_namespace_node_generate_absolute_path(Pdo->Node);
+    if (!AbsolutePath)
+        return;
+
+    Name = ExAllocatePoolWithTag(PagedPool, (strlen(AbsolutePath) + 1) * sizeof(WCHAR), UACPINT_POOL_TAG);
+    if (Name)
+    {
+        for (Index = 0; ; Index++)
+        {
+            CHAR Character = AbsolutePath[Index];
+
+            /* Padding only counts when a separator or the end follows it */
+            if (Character == '_' && Length > 0 && Name[Length - 1] != L'\\' && Name[Length - 1] != L'.')
+            {
+                Padding++;
+                continue;
+            }
+            if (Character == '.' || Character == ANSI_NULL)
+                Padding = 0;
+            for (; Padding; Padding--)
+                Name[Length++] = L'_';
+            Name[Length++] = (WCHAR)Character;
+            if (Character == ANSI_NULL)
+                break;
+        }
+
+        IoSetDevicePropertyData(Pdo->Shared.Self,
+                                &DEVPKEY_Device_BiosDeviceName,
+                                LOCALE_NEUTRAL,
+                                0,
+                                DEVPROP_TYPE_STRING,
+                                Length * sizeof(WCHAR),
+                                Name);
+        ExFreePoolWithTag(Name, UACPINT_POOL_TAG);
+    }
+
+    uacpi_free_absolute_path(AbsolutePath);
+}
 
 /* _STA bit 2, the device should be shown in the UI */
 #define UACPINT_STA_SHOW_IN_UI  0x00000004u
@@ -22,9 +82,10 @@ NTAPI
 UacpiNtPdoIsRawDevice(
     _In_ PUACPINT_PDO Pdo)
 {
-    static PCSTR RawHids[] =
+    static const uacpi_char *const RawIds[] =
     {
         "ACPI0004",                    /* module container */
+        "ACPI0010",                    /* processor container */
         "PNP0A05", "PNP0A06",          /* generic containers */
         "PNP0B00",                     /* RTC */
         "PNP0C09",                     /* embedded controller */
@@ -32,17 +93,22 @@ UacpiNtPdoIsRawDevice(
         "PNP0C0C", "PNP0C0D", "PNP0C0E",
         "PNP0C32",                     /* application launch button */
         "PNP0D80", "TOS6200",
+        UACPI_NULL
     };
     ULONG Index;
 
     if (Pdo->ButtonCaps || Pdo->IsThermalZone)
         return TRUE;
 
-    for (Index = 0; Index < RTL_NUMBER_OF(RawHids); Index++)
+    for (Index = 0; RawIds[Index]; Index++)
     {
-        if (!_stricmp(Pdo->Hid, RawHids[Index]))
+        if (!_stricmp(Pdo->Hid, RawIds[Index]))
             return TRUE;
     }
+
+    /* A _CID match counts too, so a vendor PEP like INT33A1 (CID PNP0D80) starts and its dependents follow */
+    if (Pdo->Node && (uacpi_device_matches_pnp_id(Pdo->Node, RawIds) == UACPI_TRUE))
+        return TRUE;
 
     return FALSE;
 }
@@ -84,8 +150,8 @@ UacpiNtPdoQueryCapabilities(
     if (!(Sta & UACPINT_STA_SHOW_IN_UI))
         Capabilities->NoDisplayInUI = TRUE;
 
-    /* The instance ID is the namespace path, so _UID makes it unique */
-    Capabilities->UniqueID = UacpiNtNodeHasChild(Pdo->Node, "_UID");
+    /* The _UID or the thermal zone name is the instance, either is unique on its own */
+    Capabilities->UniqueID = Pdo->IsThermalZone || UacpiNtNodeHasChild(Pdo->Node, "_UID");
     return STATUS_SUCCESS;
 }
 
@@ -308,18 +374,26 @@ UacpiNtPdoPnp(
             break;
 
         case IRP_MN_STOP_DEVICE:
+            Pdo->StackStarted = FALSE;
+            Status = STATUS_SUCCESS;
+            break;
+
         case IRP_MN_CANCEL_STOP_DEVICE:
         case IRP_MN_CANCEL_REMOVE_DEVICE:
             Status = STATUS_SUCCESS;
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:
+            UacpiNtGpioRegionDeviceState(Pdo->Node, FALSE);
+            Pdo->StackStarted = FALSE;
             UacpiNtWakeTeardown(&Pdo->Wake);
             UacpiNtDriversRemoveDevice(Pdo);
             Status = STATUS_SUCCESS;
             break;
 
         case IRP_MN_REMOVE_DEVICE:
+            UacpiNtGpioRegionDeviceState(Pdo->Node, FALSE);
+            Pdo->StackStarted = FALSE;
             UacpiNtWakeTeardown(&Pdo->Wake);
             UacpiNtDriversRemoveDevice(Pdo);
             UacpiNtResArbiterTeardown(Pdo);
@@ -352,6 +426,14 @@ UacpiNtPdoPnp(
         case IRP_MN_QUERY_PNP_DEVICE_STATE:
             Irp->IoStatus.Information = UacpiNtPdoDeviceState(Pdo);
             Status = STATUS_SUCCESS;
+
+            /* PnP asks this once the whole stack started, the point where dependents may start */
+            if (Pdo->Started && !Pdo->StackStarted)
+            {
+                Pdo->StackStarted = TRUE;
+                UacpiNtGpioRegionDeviceState(Pdo->Node, TRUE);
+                UacpiNtReleaseDependents(Pdo->Parent);
+            }
             break;
 
         case IRP_MN_QUERY_DEVICE_TEXT:
@@ -376,6 +458,8 @@ UacpiNtPdoPnp(
             break;
 
         case IRP_MN_QUERY_BUS_INFORMATION:
+            /* The first IRP after the instance key exists, so the property can be stored */
+            UacpiNtPdoSetBiosDeviceName(Pdo);
             BusInformation = UacpiNtPdoBusInformation();
             if (BusInformation)
             {

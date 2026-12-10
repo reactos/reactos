@@ -10,6 +10,7 @@
 #include <uacpi/tables.h>
 #include <uacpi/registers.h>
 #include <uacpi/acpi.h>
+#define NDEBUG
 #include <debug.h>
 
 /* Runs at DISPATCH_LEVEL from the SCI DPC or at PASSIVE_LEVEL from a work item */
@@ -20,11 +21,9 @@ UacpiNtGlobalNotify(
     _In_ uacpi_namespace_node *Node,
     _In_ uacpi_u64 Value)
 {
-    uacpi_object_name Name = uacpi_namespace_node_name(Node);
-
     UNREFERENCED_PARAMETER(Context);
 
-    DPRINT("uACPI-NT: Notify(%.4s, 0x%I64X)\n", Name.text, Value);
+    DPRINT("uACPI-NT: Notify(%.4s, 0x%I64X)\n", uacpi_namespace_node_name(Node).text, Value);
     UacpiNtRouteNotify(Node, (ULONG)Value);
     return UACPI_STATUS_OK;
 }
@@ -47,6 +46,7 @@ UacpiNtInstallEventHandlers(
 
     /* The resource hub must be bound before enumeration, failure is not fatal */
     UacpiNtConnectResourceHub();
+    UacpiNtSerialBusInit();
 
     UacpiNtFixedButtonInit(Fdo);
 }
@@ -143,6 +143,9 @@ UacpiNtBringUpInterpreter(
         DPRINT1("uACPI-NT: uacpi_initialize failed: %s\n", uacpi_status_to_string(UacpiStatus));
         return STATUS_UNSUCCESSFUL;
     }
+
+    /* GPIO regions must have their handler before they exist, so no _REG runs early */
+    UacpiNtGpioRegionInit();
 
     /* Loads the DSDT and SSDTs, the SCI is recorded here */
     UacpiStatus = uacpi_namespace_load();

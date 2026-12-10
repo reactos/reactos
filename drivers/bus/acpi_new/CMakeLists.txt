@@ -43,6 +43,7 @@ list(APPEND SOURCE
      drivers/processor.c
      drivers/thermal.c
      sys/driver.c
+     sys/depend.c
      sys/enum.c
      sys/fdo.c
      sys/filter.c
@@ -54,6 +55,7 @@ list(APPEND SOURCE
      sys/ioctl.c
      sys/irqarb.c
      sys/irqlib.c
+     sys/opregion.c
      sys/pdo.c
      sys/power.c
      sys/powerres.c
@@ -61,13 +63,18 @@ list(APPEND SOURCE
      sys/resarb.c
      sys/reshub.c
      sys/resource.c
+     sys/serialbus.c
+     sys/gpioregion.c
      sys/sleep.c
      uacpi-host/uacpi_host.c
      uacpi-host/uacpi_isr.c)
 
+spec2def(acpi.sys acpi.spec ADD_IMPORTLIB)
+
 add_library(acpi MODULE
             ${SOURCE}
-            sys/acpi.rc)
+            sys/acpi.rc
+            ${CMAKE_CURRENT_BINARY_DIR}/acpi.def)
 
 set_module_type(acpi kernelmodedriver)
 target_link_libraries(acpi uacpi arbiter ntoskrnl_vista wdmguid memcmp ${PSEH_LIB})

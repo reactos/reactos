@@ -11,6 +11,7 @@
 #include "arbiter.h"
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
+#define NDEBUG
 #include <debug.h>
 
 #ifndef CM_RESOURCE_INTERRUPT_MESSAGE
@@ -83,6 +84,7 @@ typedef struct _UACPINT_IRQ_LINK
     uacpi_namespace_node *Node;
     ULONG                 HardwareGsiv;  ///< line in the hardware, NONE when unprogrammed
     ULONG                 PickedGsiv;    ///< line this transaction picked
+    BOOLEAN               Committed;     ///< a committed device routes through it
     BOOLEAN               Dumped;        ///< its _PRS choices were traced once
 } UACPINT_IRQ_LINK, *PUACPINT_IRQ_LINK;
 
@@ -107,8 +109,8 @@ typedef struct _UACPINT_MSI_DIAG_TARGET
 } UACPINT_MSI_DIAG_TARGET, *PUACPINT_MSI_DIAG_TARGET;
 
 ULONG UacpiNtIrqArbEnabled = 1;
-ULONG UacpiNtIrqArbVerbose = 1;
-ULONG UacpiNtMsiDiagEnabled = 1;
+ULONG UacpiNtIrqArbVerbose = 0;
+ULONG UacpiNtMsiDiagEnabled = 0;
 ULONG UacpiNtMsiDiagDelaySeconds = 30;
 
 static ARBITER_INSTANCE UacpiNtIrqArbiter;
@@ -122,6 +124,9 @@ static UACPINT_IRQ_LINK UacpiNtIrqLinks[UACPINT_IRQ_LINK_MAX];
 
 /* Bumped per placed range so links spread over their _PRS choices */
 static ULONG UacpiNtIrqLinkRotation;
+
+/* Boot line of the device whose route is being resolved, under the arbiter lock */
+static ULONG UacpiNtIrqLinkDeviceBootGsiv = (ULONG)-1;
 
 /* PCIDeviceExclusionMask, ISA lines PCI links may not use */
 static USHORT UacpiNtIrqPciExclusionMask;
@@ -671,15 +676,38 @@ UacpiNtLinkSlot(
             UacpiNtIrqLinks[Index].Node = Node;
             UacpiNtIrqLinks[Index].PickedGsiv = UACPINT_IRQ_LINK_NONE;
 
-            /* The firmware left the link on a line already, _CRS tells which */
-            if (!UacpiNtLinkCurrentGsiv(Node, 0, &UacpiNtIrqLinks[Index].HardwareGsiv))
+            /* _CRS tells the firmware line, a disabled link reads back as IRQ 0 */
+            if (!UacpiNtLinkCurrentGsiv(Node, 0, &UacpiNtIrqLinks[Index].HardwareGsiv) ||
+                UacpiNtIrqLinks[Index].HardwareGsiv == 0)
+            {
                 UacpiNtIrqLinks[Index].HardwareGsiv = UACPINT_IRQ_LINK_NONE;
+            }
 
             return &UacpiNtIrqLinks[Index];
         }
     }
 
     return NULL;
+}
+
+/* Lets a link that moves see the lines of links no device has routed through yet */
+static
+uacpi_iteration_decision
+UacpiNtLinkRegister(
+    _In_opt_ void *User,
+    _In_ uacpi_namespace_node *Node,
+    _In_ uacpi_u32 Depth)
+{
+    UNREFERENCED_PARAMETER(User);
+    UNREFERENCED_PARAMETER(Depth);
+
+    if (!UacpiNtLinkSlot(Node, TRUE))
+    {
+        DPRINT1("uACPI-NT: no room to track link %p\n", Node);
+        return UACPI_ITERATION_DECISION_BREAK;
+    }
+
+    return UACPI_ITERATION_DECISION_CONTINUE;
 }
 
 /* The IRQs of the first interrupt descriptor in the link's _PRS */
@@ -964,6 +992,27 @@ UacpiNtLinkDumpCandidates(
     }
 }
 
+static
+BOOLEAN
+NTAPI
+UacpiNtLinkOffers(
+    _In_ uacpi_namespace_node *Link,
+    _In_ ULONG Gsiv)
+{
+    ULONG Candidates[UACPINT_LINK_CANDIDATE_MAX];
+    ULONG Count;
+    ULONG Index;
+
+    Count = UacpiNtLinkCandidates(Link, Candidates, RTL_NUMBER_OF(Candidates));
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Candidates[Index] == Gsiv)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 /*
  * Pick the line this transaction wants the link on. Nothing reaches the
  * hardware here: the commit writes the pick with _SRS, a rollback drops it.
@@ -976,6 +1025,7 @@ UacpiNtIrqLinkDecide(
 {
     PUACPINT_IRQ_LINK Slot;
     ULONG Current;
+    ULONG Boot;
     ULONG Chosen = 0;
 
     Slot = UacpiNtLinkSlot(Node, TRUE);
@@ -992,11 +1042,37 @@ UacpiNtIrqLinkDecide(
 
     Current = Slot->HardwareGsiv;
 
+    /* Devices already started on the link keep it where it is */
+    if (Slot->Committed && Current != UACPINT_IRQ_LINK_NONE)
+    {
+        Slot->PickedGsiv = Current;
+        *Gsiv = Current;
+        return TRUE;
+    }
+
     /*
-     * Firmware routed the links before boot and wrote the result into the
-     * interrupt line registers, so keep the current line. Links sharing it are
-     * fine, a link only moves when its line cannot carry it.
+     * The line firmware wrote into the device's interrupt line register comes
+     * before the link's own _CRS, which can disagree with where the device fires.
      */
+    Boot = UacpiNtIrqLinkDeviceBootGsiv;
+    if (Boot != UACPINT_IRQ_LINK_NONE &&
+        UacpiNtLinkOffers(Node, Boot) &&
+        UacpiNtLinkLineUsable(Boot, FALSE, Node))
+    {
+        if (Boot != Current)
+        {
+            DPRINT("uACPI-NT: link %p follows the device boot line, GSIV %d to %u\n",
+                   Node,
+                   (LONG)Current,
+                   Boot);
+        }
+
+        Slot->PickedGsiv = Boot;
+        *Gsiv = Boot;
+        return TRUE;
+    }
+
+    /* Then the line the firmware left the link on, if it can carry it */
     if (Current != UACPINT_IRQ_LINK_NONE && UacpiNtLinkLineUsable(Current, FALSE, Node))
     {
         Slot->PickedGsiv = Current;
@@ -1050,12 +1126,12 @@ UacpiNtIrqLinksWriteState(VOID)
     for (Index = 0; Index < UACPINT_IRQ_LINK_MAX; Index++)
     {
         Slot = &UacpiNtIrqLinks[Index];
-        if (!Slot->Node ||
-            Slot->PickedGsiv == UACPINT_IRQ_LINK_NONE ||
-            Slot->PickedGsiv == Slot->HardwareGsiv)
-        {
+        if (!Slot->Node || Slot->PickedGsiv == UACPINT_IRQ_LINK_NONE)
             continue;
-        }
+
+        Slot->Committed = TRUE;
+        if (Slot->PickedGsiv == Slot->HardwareGsiv)
+            continue;
 
         if (NT_SUCCESS(UacpiNtLinkProgram(Slot->Node, Slot->PickedGsiv)))
         {
@@ -1296,6 +1372,218 @@ UacpiNtPrtClimbBridge(
     return STATUS_SUCCESS;
 }
 
+/**
+ * @brief Gets the interrupt routing interface of the PCI bus driver.
+ *
+ * Only PCI bus FDOs answer it, so it is asked of the stack of a PCI root this driver enumerated.
+ * The interface describes any PCI function, whichever root it is under.
+ */
+static
+NTSTATUS
+NTAPI
+UacpiNtQueryRouteInterface(
+    _Out_ PINT_ROUTE_INTERFACE_STANDARD Route)
+{
+    PDEVICE_OBJECT RootPdo = NULL;
+    PDEVICE_OBJECT TopDevice;
+    PIO_STACK_LOCATION IoStack;
+    IO_STATUS_BLOCK IoStatus;
+    PUACPINT_PDO Child;
+    PLIST_ENTRY Entry;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    RtlZeroMemory(Route, sizeof(*Route));
+
+    if (!GlobalAcpiFdo)
+        return STATUS_NOT_SUPPORTED;
+
+    ExAcquireFastMutex(&GlobalAcpiFdo->ChildLock);
+    for (Entry = GlobalAcpiFdo->ChildList.Flink; Entry != &GlobalAcpiFdo->ChildList; Entry = Entry->Flink)
+    {
+        Child = CONTAINING_RECORD(Entry, UACPINT_PDO, Link);
+        if (UacpiNtHidIsPciRoot(Child->Hid) && Child->Started)
+        {
+            RootPdo = Child->Shared.Self;
+            ObReferenceObject(RootPdo);
+            break;
+        }
+    }
+    ExReleaseFastMutex(&GlobalAcpiFdo->ChildLock);
+
+    if (!RootPdo)
+        return STATUS_NOT_SUPPORTED;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    TopDevice = IoGetAttachedDeviceReference(RootPdo);
+    ObDereferenceObject(RootPdo);
+
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, TopDevice, NULL, 0, NULL, &Event, &IoStatus);
+    if (!Irp)
+    {
+        ObDereferenceObject(TopDevice);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+
+    IoStack = IoGetNextIrpStackLocation(Irp);
+    IoStack->MajorFunction = IRP_MJ_PNP;
+    IoStack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    IoStack->Parameters.QueryInterface.InterfaceType = &GUID_INT_ROUTE_INTERFACE_STANDARD;
+    IoStack->Parameters.QueryInterface.Size = sizeof(*Route);
+    IoStack->Parameters.QueryInterface.Version = PCI_INT_ROUTE_INTRF_STANDARD_VER;
+    IoStack->Parameters.QueryInterface.Interface = (PINTERFACE)Route;
+    IoStack->Parameters.QueryInterface.InterfaceSpecificData = NULL;
+
+    Status = IoCallDriver(TopDevice, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+
+    ObDereferenceObject(TopDevice);
+
+    if (NT_SUCCESS(Status) && !Route->GetInterruptRouting)
+        Status = STATUS_NOT_SUPPORTED;
+
+    return Status;
+}
+
+/**
+ * @brief Namespace node of a PCI bus PDO: ours for a root, the filter's for a bridge ACPI describes.
+ */
+static
+uacpi_namespace_node *
+NTAPI
+UacpiNtNodeOfBusPdo(
+    _In_ PDEVICE_OBJECT Pdo,
+    _Out_ PBOOLEAN IsRoot)
+{
+    uacpi_namespace_node *Node = NULL;
+    PUACPINT_SHARED Shared;
+    PUACPINT_FLT Filter;
+    PLIST_ENTRY Entry;
+
+    *IsRoot = FALSE;
+
+    if (Pdo->DriverObject == GlobalAcpiDriverObj)
+    {
+        Shared = Pdo->DeviceExtension;
+        if (Shared->Type != UacpiNtDevObjPdo)
+            return NULL;
+
+        *IsRoot = UacpiNtHidIsPciRoot(((PUACPINT_PDO)Shared)->Hid);
+        return ((PUACPINT_PDO)Shared)->Node;
+    }
+
+    if (!GlobalAcpiFdo)
+        return NULL;
+
+    ExAcquireFastMutex(&GlobalAcpiFdo->ChildLock);
+    for (Entry = GlobalAcpiFdo->FilterList.Flink; Entry != &GlobalAcpiFdo->FilterList; Entry = Entry->Flink)
+    {
+        Filter = CONTAINING_RECORD(Entry, UACPINT_FLT, Link);
+        if (Filter->ForeignPdo == Pdo)
+        {
+            Node = Filter->Node;
+            break;
+        }
+    }
+    ExReleaseFastMutex(&GlobalAcpiFdo->ChildLock);
+
+    return Node;
+}
+
+/**
+ * @brief Routed GSIV of a PCI function, found by asking the PCI driver where its pin is wired.
+ *
+ * The PCI driver names the bus a function sits on by the PDO of that bus, so the walk reaches the
+ * right root and _PRT on every segment without reading configuration space itself.
+ *
+ * @return STATUS_NOT_SUPPORTED when the PCI driver cannot be asked, so the caller may route another way.
+ */
+static
+NTSTATUS
+NTAPI
+UacpiNtPrtResolveGsivByRoute(
+    _In_ PDEVICE_OBJECT DevicePdo,
+    _Out_ PULONG Gsiv)
+{
+    INT_ROUTE_INTERFACE_STANDARD Route;
+    PCI_SLOT_NUMBER SlotNumber;
+    uacpi_namespace_node *Node;
+    PDEVICE_OBJECT BusPdo;
+    PDEVICE_OBJECT NextBusPdo;
+    ROUTING_TOKEN Token;
+    NTSTATUS Status;
+    BOOLEAN IsRoot;
+    ULONG Bus;
+    ULONG Slot;
+    ULONG Device;
+    ULONG Depth;
+    UCHAR Line;
+    UCHAR Pin;
+    UCHAR BridgePin;
+    UCHAR Class;
+    UCHAR SubClass;
+    UCHAR Flags;
+
+    Status = UacpiNtQueryRouteInterface(&Route);
+    if (!NT_SUCCESS(Status))
+        return STATUS_NOT_SUPPORTED;
+
+    Status = Route.GetInterruptRouting(DevicePdo, &Bus, &Slot, &Line, &Pin, &Class, &SubClass,
+                                       &BusPdo, &Token, &Flags);
+    if (!NT_SUCCESS(Status))
+    {
+        Status = STATUS_NOT_SUPPORTED;
+        goto Done;
+    }
+
+    if (Pin == 0 || Pin > 4)
+    {
+        Status = STATUS_NOT_FOUND;
+        goto Done;
+    }
+
+    SlotNumber.u.AsULONG = Slot;
+    Device = SlotNumber.u.bits.DeviceNumber;
+    Status = STATUS_NOT_FOUND;
+
+    for (Depth = 0; Depth < UACPINT_PRT_MAX_DEPTH && BusPdo; Depth++)
+    {
+        Node = UacpiNtNodeOfBusPdo(BusPdo, &IsRoot);
+        if (Node)
+        {
+            Status = UacpiNtCrackPrt(Node, Device, Pin, Gsiv);
+            if (NT_SUCCESS(Status) || IsRoot)
+                break;
+        }
+
+        /* A bridge without its own _PRT swizzles the pin onto the bus above it */
+        if (!NT_SUCCESS(Route.GetInterruptRouting(BusPdo, &Bus, &Slot, &Line, &BridgePin, &Class,
+                                                  &SubClass, &NextBusPdo, &Token, &Flags)))
+        {
+            Status = STATUS_NOT_FOUND;
+            break;
+        }
+
+        Pin = (UCHAR)(((Device + (Pin - 1)) & 3) + 1);
+        SlotNumber.u.AsULONG = Slot;
+        Device = SlotNumber.u.bits.DeviceNumber;
+        BusPdo = NextBusPdo;
+        Status = STATUS_NOT_FOUND;
+    }
+
+Done:
+    if (Route.InterfaceDereference)
+        Route.InterfaceDereference(Route.Context);
+    return Status;
+}
+
 /* Routed GSIV of a PCI function, climbing bridges until a _PRT answers */
 static
 NTSTATUS
@@ -1314,6 +1602,13 @@ UacpiNtPrtResolveGsiv(
     ULONG Device;
     ULONG Depth;
     UCHAR Pin;
+
+    /* The bus number alone names a bus on segment 0 only */
+    Status = UacpiNtPrtResolveGsivByRoute(DevicePdo, Gsiv);
+    if (Status != STATUS_NOT_SUPPORTED)
+        return Status;
+
+    DPRINT1("uACPI-NT: PCI driver cannot route PDO %p, reading segment 0 directly\n", DevicePdo);
 
     Status = IoGetDeviceProperty(DevicePdo, DevicePropertyBusNumber, sizeof(Bus), &Bus, &Length);
     if (!NT_SUCCESS(Status))
@@ -1433,6 +1728,14 @@ UacpiNtIrqShareableRange(
     return (Range->Attributes & UACPINT_RANGE_LEVEL) && (Range->Flags & RTL_RANGE_SHARED);
 }
 
+static
+BOOLEAN
+NTAPI
+UacpiNtFindBootConfig(
+    _In_ PARBITER_INSTANCE Arbiter,
+    _In_ PARBITER_ALLOCATION_STATE State,
+    _Out_ PULONG Irq);
+
 /* Resolve the _PRT line once per entry. Boot reservations keep the firmware IRQ. */
 static
 NTSTATUS
@@ -1442,9 +1745,8 @@ UacpiNtIrqPreprocessEntry(
     _Inout_ PARBITER_ALLOCATION_STATE State)
 {
     ULONG_PTR WorkSpace;
+    NTSTATUS Status;
     ULONG Gsiv;
-
-    UNREFERENCED_PARAMETER(Arbiter);
 
     if (!State->Entry || !State->Entry->PhysicalDeviceObject)
         return STATUS_SUCCESS;
@@ -1467,8 +1769,15 @@ UacpiNtIrqPreprocessEntry(
     if (UACPINT_WS_PRT(State->WorkSpace) != 0)
         return STATUS_SUCCESS;
 
+    /* A link no committed device holds yet goes where the device's boot line is */
+    if (!UacpiNtFindBootConfig(Arbiter, State, &UacpiNtIrqLinkDeviceBootGsiv))
+        UacpiNtIrqLinkDeviceBootGsiv = UACPINT_IRQ_LINK_NONE;
+
     WorkSpace = State->WorkSpace;
-    if (NT_SUCCESS(UacpiNtPrtResolveGsiv(State->Entry->PhysicalDeviceObject, &Gsiv)))
+    Status = UacpiNtPrtResolveGsiv(State->Entry->PhysicalDeviceObject, &Gsiv);
+    UacpiNtIrqLinkDeviceBootGsiv = UACPINT_IRQ_LINK_NONE;
+
+    if (NT_SUCCESS(Status))
     {
         UACPINT_WS_SET_PRT(WorkSpace, (ULONG_PTR)Gsiv + UACPINT_WS_PRT_BIAS);
         DPRINT("uACPI-NT: PDO %p routed to GSIV %u\n",
@@ -1771,6 +2080,30 @@ UacpiNtConnectionDataRecord(
     Written->Length = Length;
 }
 
+static
+BOOLEAN
+NTAPI
+UacpiNtIrqMessagePlaced(
+    _In_ PVOID Context,
+    _In_ PVOID Owner,
+    _In_ ULONG MessageGsiv)
+{
+    PARBITER_INSTANCE Arbiter = Context;
+    RTL_RANGE_LIST_ITERATOR Iterator;
+    PRTL_RANGE Range;
+
+    if (!NT_SUCCESS(RtlGetFirstRange(Arbiter->Allocation, &Iterator, &Range)))
+        return FALSE;
+
+    do
+    {
+        if (Range->Owner == Owner && Range->Start == MessageGsiv)
+            return TRUE;
+    } while (NT_SUCCESS(RtlGetNextRange(&Iterator, &Range, TRUE)));
+
+    return FALSE;
+}
+
 /* After the library commit, write connection data for every new or moved placement */
 static
 NTSTATUS
@@ -1793,6 +2126,9 @@ UacpiNtIrqCommitAllocation(
     Status = ArbiterLibCommitAllocation(Arbiter);
     if (!NT_SUCCESS(Status))
         return Status;
+
+    /* Messages of a released or moved placement must leave the connection data */
+    UacpiNtIrqLibPruneMessageRuns(UacpiNtIrqMessagePlaced, Arbiter);
 
     if (NT_SUCCESS(RtlGetFirstRange(Arbiter->Allocation, &Iterator, &Range)))
     {
@@ -1913,6 +2249,8 @@ UacpiNtIrqArbiterInitialize(
                     NULL,
                     Fdo->Shared.Self);
     }
+
+    uacpi_find_devices("PNP0C0F", UacpiNtLinkRegister, NULL);
 
     UacpiNtIrqArbReady = TRUE;
     UacpiNtMsiDiagArm();

@@ -10,6 +10,7 @@
 #include <rtlrangelist.h>
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
+#define NDEBUG
 #include <debug.h>
 
 #ifndef ACPI_DRIVER_INTERNAL
@@ -137,8 +138,8 @@ C_ASSERT(sizeof(INTERRUPT_VECTOR_DATA) == 0x48);
 
 ULONG UacpiNtIrqLibHalOverrides = 1;
 
-/* The property ID moved to 2 with the GROUP_AFFINITY vector layout */
-#if (NTDDI_VERSION >= NTDDI_WIN7)
+/* The property ID moved to 2 with the GROUP_AFFINITY vector layout, ReactOS keys on 2 */
+#if (NTDDI_VERSION >= NTDDI_WIN7) || defined(__REACTOS__)
 #define UACPINT_CONNECTION_DATA_PID     2
 #else
 #define UACPINT_CONNECTION_DATA_PID     1
@@ -176,6 +177,7 @@ static ULONG UacpiNtGsivLevel[UACPINT_MAX_GSIV / 32];
 static ULONG UacpiNtGsivForcedEdge[UACPINT_MAX_GSIV / 32];
 static ULONG UacpiNtGsivForcedHigh[UACPINT_MAX_GSIV / 32];
 static ULONG UacpiNtGsivForcedLow[UACPINT_MAX_GSIV / 32];
+static ULONG UacpiNtGsivBothEdges[UACPINT_MAX_GSIV / 32];
 
 /* IDT vectors the HAL granted the ACPI root at start */
 static ULONG UacpiNtHalGrantedVectors[(UACPINT_MAX_IDT_VECTOR + 1) / 32];
@@ -185,6 +187,18 @@ static UACPINT_MESSAGE_RUN UacpiNtMessageRuns[UACPINT_MAX_MESSAGE_RUNS];
 
 static ULONG UacpiNtSecondaryVectorGsiv[UACPINT_SECONDARY_VECTOR_COUNT];
 static ULONG UacpiNtSecondaryVectorCount;
+
+/* Secondary GSIVs sit above the primary tables, their GpioInt trigger is kept here */
+typedef struct _UACPINT_SECONDARY_TRIGGER
+{
+    ULONG Gsiv;
+    KINTERRUPT_MODE Mode;
+    KINTERRUPT_POLARITY Polarity;
+} UACPINT_SECONDARY_TRIGGER, *PUACPINT_SECONDARY_TRIGGER;
+
+static UACPINT_SECONDARY_TRIGGER UacpiNtSecondaryTrigger[UACPINT_SECONDARY_VECTOR_COUNT];
+static ULONG UacpiNtSecondaryTriggerCount;
+static KSPIN_LOCK UacpiNtSecondaryTriggerLock;
 
 /* MADT interrupt source overrides, ISA IRQ to GSIV */
 static UACPINT_ISA_OVERRIDE UacpiNtIsaOverride[UACPINT_ISA_IRQ_COUNT];
@@ -207,6 +221,16 @@ UacpiNtSetBit(
     _In_ ULONG Bit)
 {
     Map[Bit / 32] |= 1UL << (Bit % 32);
+}
+
+static
+VOID
+NTAPI
+UacpiNtClearBit(
+    _Inout_updates_(UACPINT_MAX_GSIV / 32) PULONG Map,
+    _In_ ULONG Bit)
+{
+    Map[Bit / 32] &= ~(1UL << (Bit % 32));
 }
 
 static
@@ -243,19 +267,6 @@ UacpiNtSetVectorTarget(
     VectorData->TargetProcessors.Mask = Affinity;
 #else
     VectorData->TargetProcessors = Affinity;
-#endif
-}
-
-static
-KAFFINITY
-NTAPI
-UacpiNtGetVectorTarget(
-    _In_ const INTERRUPT_VECTOR_DATA *VectorData)
-{
-#if (NTDDI_VERSION >= NTDDI_WIN7)
-    return VectorData->TargetProcessors.Mask;
-#else
-    return VectorData->TargetProcessors;
 #endif
 }
 
@@ -348,6 +359,87 @@ UacpiNtIrqLibNoteEdgeGsiv(
         UacpiNtSetBit(UacpiNtGsivForcedEdge, Gsiv);
 }
 
+static
+BOOLEAN
+NTAPI
+UacpiNtFindSecondaryTrigger(
+    _In_ ULONG Gsiv,
+    _Out_opt_ KINTERRUPT_MODE *Mode,
+    _Out_opt_ KINTERRUPT_POLARITY *Polarity)
+{
+    BOOLEAN Found = FALSE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    KeAcquireSpinLock(&UacpiNtSecondaryTriggerLock, &OldIrql);
+    for (Index = 0; Index < UacpiNtSecondaryTriggerCount; Index++)
+    {
+        if (UacpiNtSecondaryTrigger[Index].Gsiv != Gsiv)
+            continue;
+
+        if (Mode)
+            *Mode = UacpiNtSecondaryTrigger[Index].Mode;
+        if (Polarity)
+            *Polarity = UacpiNtSecondaryTrigger[Index].Polarity;
+        Found = TRUE;
+        break;
+    }
+    KeReleaseSpinLock(&UacpiNtSecondaryTriggerLock, OldIrql);
+
+    return Found;
+}
+
+/* GpioInt descriptors carry their own trigger and polarity, which have to survive to the HAL */
+VOID
+NTAPI
+UacpiNtIrqLibNoteGsivTrigger(
+    _In_ ULONG Gsiv,
+    _In_ KINTERRUPT_MODE Mode,
+    _In_ KINTERRUPT_POLARITY Polarity)
+{
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (Gsiv >= UACPINT_MAX_GSIV)
+    {
+        KeAcquireSpinLock(&UacpiNtSecondaryTriggerLock, &OldIrql);
+        for (Index = 0; Index < UacpiNtSecondaryTriggerCount; Index++)
+        {
+            if (UacpiNtSecondaryTrigger[Index].Gsiv == Gsiv)
+                break;
+        }
+
+        if (Index < RTL_NUMBER_OF(UacpiNtSecondaryTrigger))
+        {
+            UacpiNtSecondaryTrigger[Index].Gsiv = Gsiv;
+            UacpiNtSecondaryTrigger[Index].Mode = Mode;
+            UacpiNtSecondaryTrigger[Index].Polarity = Polarity;
+            if (Index == UacpiNtSecondaryTriggerCount)
+                UacpiNtSecondaryTriggerCount++;
+        }
+        KeReleaseSpinLock(&UacpiNtSecondaryTriggerLock, OldIrql);
+        return;
+    }
+
+    if (Mode == Latched)
+        UacpiNtIrqLibNoteEdgeGsiv(Gsiv);
+    else
+        UacpiNtIrqLibNoteLevelGsiv(Gsiv);
+
+    UacpiNtClearBit(UacpiNtGsivForcedHigh, Gsiv);
+    UacpiNtClearBit(UacpiNtGsivForcedLow, Gsiv);
+    UacpiNtClearBit(UacpiNtGsivBothEdges, Gsiv);
+
+    if (Polarity == InterruptActiveLow)
+        UacpiNtSetBit(UacpiNtGsivForcedLow, Gsiv);
+    else if (Polarity == InterruptActiveHigh)
+        UacpiNtSetBit(UacpiNtGsivForcedHigh, Gsiv);
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+    else if (Polarity == InterruptActiveBoth)
+        UacpiNtSetBit(UacpiNtGsivBothEdges, Gsiv);
+#endif
+}
+
 BOOLEAN
 NTAPI
 UacpiNtIrqLibGsivForcedEdge(
@@ -390,6 +482,16 @@ NTAPI
 UacpiNtGsivPolarity(
     _In_ ULONG Gsiv)
 {
+    KINTERRUPT_POLARITY Polarity;
+
+    if (UacpiNtFindSecondaryTrigger(Gsiv, NULL, &Polarity))
+        return Polarity;
+
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+    if (Gsiv < UACPINT_MAX_GSIV && UacpiNtTestBit(UacpiNtGsivBothEdges, Gsiv))
+        return InterruptActiveBoth;
+#endif
+
     return UacpiNtGsivIsActiveLow(Gsiv) ? InterruptActiveLow : InterruptActiveHigh;
 }
 
@@ -399,6 +501,11 @@ NTAPI
 UacpiNtGsivMode(
     _In_ ULONG Gsiv)
 {
+    KINTERRUPT_MODE Mode;
+
+    if (UacpiNtFindSecondaryTrigger(Gsiv, &Mode, NULL))
+        return Mode;
+
     return UacpiNtGsivIsLevel(Gsiv) ? LevelSensitive : Latched;
 }
 
@@ -637,8 +744,8 @@ UacpiNtApicAllocateVector(
 }
 
 /*
- * Consecutive entries free on every processor, aligned to Count when it is
- * a power of two. Caller holds UacpiNtIrqLibLock.
+ * Consecutive entries free on every processor, aligned to the power of two at or
+ * above Count. Caller holds UacpiNtIrqLibLock.
  */
 static
 NTSTATUS
@@ -657,7 +764,8 @@ UacpiNtApicAllocateVectorRange(
     if (!UacpiNtProcessorIdtCount)
         return STATUS_UNSUCCESSFUL;
 
-    Alignment = (Count & (Count - 1)) ? 1 : Count;
+    /* MSI ORs the message number into the data, so the base has to be aligned to the run */
+    for (Alignment = 1; Alignment < Count; Alignment <<= 1);
     Candidate = (UACPINT_DEVICE_VECTOR_FIRST + Alignment - 1) & ~(Alignment - 1);
 
     for (; Candidate + Count - 1 <= UACPINT_DEVICE_VECTOR_LAST; Candidate += Alignment)
@@ -704,7 +812,7 @@ UacpiNtApicFreeVectorRange(
     }
 }
 
-/* Find or allocate the message run keyed by owner, placement and count */
+/* Find or allocate the message run keyed by owner and placement */
 NTSTATUS
 NTAPI
 UacpiNtIrqLibResolveMessageVector(
@@ -734,8 +842,18 @@ UacpiNtIrqLibResolveMessageVector(
     for (Index = 0; Index < UACPINT_MAX_MESSAGE_RUNS; Index++)
     {
         Run = &UacpiNtMessageRuns[Index];
-        if (Run->Owner == Owner && Run->MessageGsiv == MessageGsiv && Run->Count == Count)
+
+        /* One placement is one run, a second run would count its messages twice */
+        if (Run->Owner == Owner && Run->MessageGsiv == MessageGsiv)
         {
+            if (Run->Count != Count)
+            {
+                DPRINT1("uACPI-NT: message GSIV 0x%lx asks for %lu vectors, keeping its run of %lu\n",
+                        MessageGsiv,
+                        Count,
+                        Run->Count);
+            }
+
             Base = Run->Base;
             break;
         }
@@ -806,7 +924,7 @@ NTAPI
 UacpiNtIsSecondaryGsiv(
     _In_ ULONG Gsiv)
 {
-#if (NTDDI_VERSION >= NTDDI_WIN8)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
     if (!HALPRIVATEDISPATCH->HalIsInterruptTypeSecondary)
         return FALSE;
 
@@ -865,7 +983,7 @@ UacpiNtResolveSecondaryVector(
     _Out_ PULONG Vector,
     _Out_ PKIRQL Irql)
 {
-#if (NTDDI_VERSION >= NTDDI_WIN8)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
     INTERRUPT_CONNECTION_DATA Query;
     ULONG PrimaryGsiv = 0;
     ULONG PrimaryVector = 0;
@@ -878,7 +996,7 @@ UacpiNtResolveSecondaryVector(
 
     *Irql = HIGH_LEVEL;
 
-#if (NTDDI_VERSION >= NTDDI_WIN8)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
     if (!HALPRIVATEDISPATCH->HalSecondaryInterruptQueryPrimaryInformation)
         return STATUS_SUCCESS;
 
@@ -888,7 +1006,7 @@ UacpiNtResolveSecondaryVector(
     Query.Vectors[0].ControllerInput.Gsiv = Gsiv;
 
     /* Windows 10 takes the vector data, Windows 8 the whole connection data */
-#if (NTDDI_VERSION >= NTDDI_WIN10)
+#if (NTDDI_VERSION >= NTDDI_WIN10) || defined(__REACTOS__)
     Status = HALPRIVATEDISPATCH->HalSecondaryInterruptQueryPrimaryInformation(&Query.Vectors[0],
                                                                               &PrimaryGsiv);
 #else
@@ -1184,6 +1302,10 @@ UacpiNtWriteMessageConnectionData(
     return Status;
 }
 
+/* Byte size of an interrupt connection data blob holding Count vectors */
+#define UACPINT_CONNECTION_DATA_SIZE(Count) \
+    (FIELD_OFFSET(INTERRUPT_CONNECTION_DATA, Vectors) + (Count) * sizeof(INTERRUPT_VECTOR_DATA))
+
 /* Publish the assignment as the device's interrupt connection data property */
 NTSTATUS
 NTAPI
@@ -1192,17 +1314,21 @@ UacpiNtIrqLibWriteConnectionData(
     _In_ ULONG Gsiv,
     _In_ ULONG Count)
 {
-    INTERRUPT_CONNECTION_DATA Data;
-    INTERRUPT_CONNECTION_DATA Readback;
-    DEVPROPTYPE ReadbackType = 0;
-    ULONG ReadbackSize = 0;
+    PINTERRUPT_CONNECTION_DATA Existing = NULL;
+    PINTERRUPT_CONNECTION_DATA NewData;
+    DEVPROPTYPE ExistingType = 0;
+    ULONG ExistingSize = 0;
+    ULONG NewSize;
+    ULONG KeepCount = 0;
+    ULONG NewCount;
+    ULONG i;
+    ULONG j;
     KAFFINITY Affinity = 0;
     KIRQL Irql = 0;
     ULONG Vector = 0;
     ULONG Polarity = 0;
     ULONG Mode = 0;
     BOOLEAN HasMessages;
-    NTSTATUS ReadbackStatus;
     NTSTATUS Status;
 
     if (Gsiv >= UACPINT_MESSAGE_GSIV_BASE)
@@ -1224,42 +1350,163 @@ UacpiNtIrqLibWriteConnectionData(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    RtlZeroMemory(&Data, sizeof(Data));
-    Data.Count = 1;
-    Data.Vectors[0].Type = InterruptTypeControllerInput;
-    Data.Vectors[0].Vector = Vector;
-    Data.Vectors[0].Irql = Irql;
-    Data.Vectors[0].Polarity = (KINTERRUPT_POLARITY)Polarity;
-    Data.Vectors[0].Mode = (KINTERRUPT_MODE)Mode;
-    Data.Vectors[0].ControllerInput.Gsiv = Gsiv;
-    UacpiNtSetVectorTarget(&Data.Vectors[0], Affinity);
+    /*
+     * A device may own several interrupt lines. Each arrives here as its own
+     * GSIV, so accumulate them: read the device's current vectors and keep the
+     * ones for other GSIVs, then append (or replace) this one. Writing a single
+     * vector each time would leave the device with only its last interrupt.
+     */
+    if (UacpiNtGetConnectionData(Pdo, NULL, 0, &ExistingSize, &ExistingType) == STATUS_BUFFER_TOO_SMALL &&
+        ExistingSize >= UACPINT_CONNECTION_DATA_SIZE(1))
+    {
+        Existing = ExAllocatePoolZero(NonPagedPool, ExistingSize, UACPINT_POOL_TAG);
+        if (Existing != NULL &&
+            !NT_SUCCESS(UacpiNtGetConnectionData(Pdo, Existing, ExistingSize, &ExistingSize, &ExistingType)))
+        {
+            ExFreePoolWithTag(Existing, UACPINT_POOL_TAG);
+            Existing = NULL;
+        }
+    }
 
-    Status = UacpiNtSetConnectionData(Pdo, &Data, sizeof(Data));
-    DPRINT("uACPI-NT: PDO %p connection data for GSIV %lu vector 0x%lx IRQL %u: 0x%lx\n",
+    if (Existing != NULL)
+    {
+        for (i = 0; i < Existing->Count; i++)
+        {
+            if (Existing->Vectors[i].Type == InterruptTypeControllerInput &&
+                Existing->Vectors[i].ControllerInput.Gsiv != Gsiv)
+            {
+                KeepCount++;
+            }
+        }
+    }
+
+    NewCount = KeepCount + 1;
+    NewSize = UACPINT_CONNECTION_DATA_SIZE(NewCount);
+    NewData = ExAllocatePoolZero(NonPagedPool, NewSize, UACPINT_POOL_TAG);
+    if (NewData == NULL)
+    {
+        if (Existing != NULL)
+            ExFreePoolWithTag(Existing, UACPINT_POOL_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    NewData->Count = NewCount;
+    j = 0;
+    if (Existing != NULL)
+    {
+        for (i = 0; i < Existing->Count; i++)
+        {
+            if (Existing->Vectors[i].Type == InterruptTypeControllerInput &&
+                Existing->Vectors[i].ControllerInput.Gsiv != Gsiv)
+            {
+                NewData->Vectors[j++] = Existing->Vectors[i];
+            }
+        }
+    }
+
+    NewData->Vectors[j].Type = InterruptTypeControllerInput;
+    NewData->Vectors[j].Vector = Vector;
+    NewData->Vectors[j].Irql = Irql;
+    NewData->Vectors[j].Polarity = (KINTERRUPT_POLARITY)Polarity;
+    NewData->Vectors[j].Mode = (KINTERRUPT_MODE)Mode;
+    NewData->Vectors[j].ControllerInput.Gsiv = Gsiv;
+    UacpiNtSetVectorTarget(&NewData->Vectors[j], Affinity);
+
+    Status = UacpiNtSetConnectionData(Pdo, NewData, NewSize);
+    DPRINT("uACPI-NT: PDO %p connection data +GSIV %lu vector 0x%lx IRQL %u, %lu vectors total: 0x%lx\n",
            Pdo,
            Gsiv,
            Vector,
            Irql,
+           NewCount,
            Status);
 
-    if (NT_SUCCESS(Status))
-    {
-        RtlZeroMemory(&Readback, sizeof(Readback));
-        ReadbackStatus = UacpiNtGetConnectionData(Pdo, &Readback, sizeof(Readback), &ReadbackSize,
-                                                  &ReadbackType);
-        DPRINT("uACPI-NT: GSIV %lu readback 0x%lx type 0x%lx size %lu of %lu, vector 0x%lx IRQL %u target %p GSIV %lu\n",
-               Gsiv,
-               ReadbackStatus,
-               ReadbackType,
-               ReadbackSize,
-               (ULONG)sizeof(Data),
-               Readback.Vectors[0].Vector,
-               Readback.Vectors[0].Irql,
-               (PVOID)UacpiNtGetVectorTarget(&Readback.Vectors[0]),
-               Readback.Vectors[0].ControllerInput.Gsiv);
-    }
+    if (Existing != NULL)
+        ExFreePoolWithTag(Existing, UACPINT_POOL_TAG);
+    ExFreePoolWithTag(NewData, UACPINT_POOL_TAG);
 
     return Status;
+}
+
+/**
+ * @brief
+ * Frees the arbiter placed message runs the arbiter no longer holds, so the
+ * connection data of an owner only lists its current messages.
+ *
+ * @param[in] IsPlaced
+ * Tells whether the arbiter still holds a message placement for an owner.
+ *
+ * @param[in] Context
+ * Passed to IsPlaced.
+ */
+VOID
+NTAPI
+UacpiNtIrqLibPruneMessageRuns(
+    _In_ PUACPINT_MESSAGE_PLACED_ROUTINE IsPlaced,
+    _In_opt_ PVOID Context)
+{
+    PVOID Owners[UACPINT_MAX_MESSAGE_RUNS];
+    PUACPINT_MESSAGE_RUN Run;
+    ULONG OwnerCount = 0;
+    ULONG MessageGsiv;
+    ULONG Count;
+    ULONG Index;
+    ULONG Slot;
+
+    ExAcquireFastMutex(&UacpiNtIrqLibLock);
+    for (Index = 0; Index < UACPINT_MAX_MESSAGE_RUNS; Index++)
+    {
+        Run = &UacpiNtMessageRuns[Index];
+
+        /* HAL placed and connected runs are freed through the HAL */
+        if (!Run->Owner || !Run->MessageGsiv || Run->Claimed)
+            continue;
+
+        if (IsPlaced(Context, Run->Owner, Run->MessageGsiv))
+            continue;
+
+        DPRINT("uACPI-NT: PDO %p released message GSIV 0x%lx, vectors 0x%lx x%lu freed\n",
+               Run->Owner,
+               Run->MessageGsiv,
+               Run->Base,
+               Run->Count);
+
+        for (Slot = 0; Slot < OwnerCount; Slot++)
+        {
+            if (Owners[Slot] == Run->Owner)
+                break;
+        }
+
+        if (Slot == OwnerCount)
+            Owners[OwnerCount++] = Run->Owner;
+
+        UacpiNtApicFreeVectorRange(Run->Base, Run->Count);
+        RtlZeroMemory(Run, sizeof(*Run));
+    }
+    ExReleaseFastMutex(&UacpiNtIrqLibLock);
+
+    /* An owner that keeps other runs still holds resources, so its PDO is alive */
+    for (Slot = 0; Slot < OwnerCount; Slot++)
+    {
+        MessageGsiv = 0;
+        Count = 0;
+
+        ExAcquireFastMutex(&UacpiNtIrqLibLock);
+        for (Index = 0; Index < UACPINT_MAX_MESSAGE_RUNS; Index++)
+        {
+            Run = &UacpiNtMessageRuns[Index];
+            if (Run->Owner == Owners[Slot] && Run->MessageGsiv && Run->Count)
+            {
+                MessageGsiv = Run->MessageGsiv;
+                Count = Run->Count;
+                break;
+            }
+        }
+        ExReleaseFastMutex(&UacpiNtIrqLibLock);
+
+        if (MessageGsiv)
+            UacpiNtWriteMessageConnectionData(Owners[Slot], MessageGsiv, Count);
+    }
 }
 
 static

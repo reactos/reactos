@@ -16,7 +16,7 @@ typedef enum _ACPI_NT_INTERRUPT_MODEL {
 /* Reads "IPCA" in memory */
 #define ACPI_DRV_HAL_DISP_SIG 'ACPI'
 
-#if (NTDDI_VERSION >= NTDDI_WIN8)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
 #define ACPI_DRIVER_HAL_VERSION 2
 #else
 #define ACPI_DRIVER_HAL_VERSION 1
@@ -27,6 +27,9 @@ VOID
 (NTAPI *PACPI_HAL_INIT_SLEEP_STATES)(
     _In_ PVOID StateData,
     _Out_ PULONG OutInterruptModel);
+
+/* The HAL takes the PCI segment in bits 8 to 23 of the bus number */
+#define UACPINT_HAL_PCI_BUS(Segment, Bus)   (((ULONG)(Segment) << 8) | (Bus))
 
 typedef
 ULONG
@@ -45,7 +48,7 @@ typedef struct _ACPI_DRIVER_HAL_DISPATCH
     PVOID EnableDisableGpeEvents;
     PVOID InitEnableAcpi;
     PVOID GpeEnableWakeEvents;
-#if (NTDDI_VERSION >= NTDDI_WIN8)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
     PVOID MarkHiberPhase;
 #endif
 } ACPI_DRIVER_HAL_DISPATCH;

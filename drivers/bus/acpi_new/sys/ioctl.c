@@ -9,6 +9,7 @@
 #include <acpiioct.h>
 #include <uacpi/tables.h>
 #include <uacpi/acpi.h>
+#define NDEBUG
 #include <debug.h>
 
 /* Codes and signatures the WDK hides below their NTDDI floor */
@@ -72,10 +73,6 @@
 
 /* A namespace name is four characters and the NUL */
 #define UACPINT_NODE_NAME_LENGTH                5
-
-/* ENUM_CHILDREN records are packed, the caller does not round the stride */
-#define UACPINT_ENUM_CHILD_RECORD_LENGTH \
-    ((ULONG)(FIELD_OFFSET(ACPI_ENUM_CHILD, Name) + UACPINT_NODE_NAME_LENGTH))
 
 /*
  * Pended evaluation, used when an eval IOCTL arrives above PASSIVE_LEVEL
@@ -178,8 +175,9 @@ UacpiNtCountArguments(
     PACPI_METHOD_ARGUMENT Argument = First;
     ULONG ArgumentLength;
 
+    /* Fewer bytes than one argument end the package, hidi2c passes an empty one a ULONG long */
     *Count = 0;
-    while (Length >= (ULONG)FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data))
+    while (Length >= sizeof(ACPI_METHOD_ARGUMENT))
     {
         ArgumentLength = ACPI_METHOD_ARGUMENT_LENGTH(Argument->DataLength);
         if (ArgumentLength > Length)
@@ -225,7 +223,17 @@ UacpiNtArgumentToObject(
     switch (Argument->Type)
     {
         case ACPI_METHOD_ARGUMENT_INTEGER:
-            *Object = uacpi_object_create_integer(Argument->Argument);
+            if (Argument->DataLength >= sizeof(ULONG64))
+            {
+                ULONG64 Wide;
+
+                RtlCopyMemory(&Wide, Argument->Data, sizeof(Wide));
+                *Object = uacpi_object_create_integer(Wide);
+            }
+            else
+            {
+                *Object = uacpi_object_create_integer(Argument->Argument);
+            }
             break;
 
         /* DataLength counts the NUL */
@@ -317,6 +325,32 @@ UacpiNtArgumentsToObjects(
     return STATUS_SUCCESS;
 }
 
+/* Plain eval requests get 32 bit integers, the extended ones get 64 bit */
+static
+ULONG
+NTAPI
+UacpiNtIntegerWireLength(
+    _In_ ULONG IoControlCode)
+{
+    if (IoControlCode == IOCTL_ACPI_EVAL_METHOD || IoControlCode == IOCTL_ACPI_ASYNC_EVAL_METHOD)
+        return sizeof(ULONG);
+
+    return sizeof(ULONG64);
+}
+
+/* uACPI strings normally carry their NUL in the length, the wire string always ends in exactly one */
+static
+ULONG
+NTAPI
+UacpiNtStringWireLength(
+    _In_ const uacpi_data_view *View)
+{
+    if (View->length && View->const_text[View->length - 1] == ANSI_NULL)
+        return (ULONG)View->length;
+
+    return (ULONG)View->length + 1;
+}
+
 /* Wire size of an object once serialized */
 static
 NTSTATUS
@@ -324,6 +358,7 @@ NTAPI
 UacpiNtObjectWireSize(
     _In_ uacpi_object *Object,
     _In_ ULONG Depth,
+    _In_ ULONG IntegerLength,
     _Out_ PULONG Size)
 {
     uacpi_object_array Package;
@@ -339,16 +374,15 @@ UacpiNtObjectWireSize(
     switch (uacpi_object_get_type(Object))
     {
         case UACPI_OBJECT_INTEGER:
-            *Size = ACPI_METHOD_ARGUMENT_LENGTH(sizeof(ULONG));
+            *Size = ACPI_METHOD_ARGUMENT_LENGTH(IntegerLength);
             return STATUS_SUCCESS;
 
-        /* The view excludes the NUL, the wire string carries it */
         case UACPI_OBJECT_STRING:
             if (uacpi_unlikely_error(uacpi_object_get_string(Object, &View)))
                 return STATUS_UNSUCCESSFUL;
-            if (View.length + 1 > MAXUSHORT)
+            if (UacpiNtStringWireLength(&View) > MAXUSHORT)
                 return STATUS_ACPI_INVALID_DATA;
-            *Size = ACPI_METHOD_ARGUMENT_LENGTH((ULONG)View.length + 1);
+            *Size = ACPI_METHOD_ARGUMENT_LENGTH(UacpiNtStringWireLength(&View));
             return STATUS_SUCCESS;
 
         case UACPI_OBJECT_BUFFER:
@@ -368,7 +402,7 @@ UacpiNtObjectWireSize(
             Total = 0;
             for (i = 0; i < Package.count; i++)
             {
-                Status = UacpiNtObjectWireSize(Package.objects[i], Depth + 1, &ElementSize);
+                Status = UacpiNtObjectWireSize(Package.objects[i], Depth + 1, IntegerLength, &ElementSize);
                 if (!NT_SUCCESS(Status))
                     return Status;
                 Total += ElementSize;
@@ -391,6 +425,7 @@ NTSTATUS
 NTAPI
 UacpiNtObjectToArgument(
     _In_ uacpi_object *Object,
+    _In_ ULONG IntegerLength,
     _Out_ PACPI_METHOD_ARGUMENT Argument,
     _Out_ PULONG Written)
 {
@@ -407,21 +442,23 @@ UacpiNtObjectToArgument(
 
     switch (uacpi_object_get_type(Object))
     {
-        /* Version 1 wire integers are 32 bits wide */
         case UACPI_OBJECT_INTEGER:
             (VOID)uacpi_object_get_integer(Object, &Value);
             Argument->Type = ACPI_METHOD_ARGUMENT_INTEGER;
-            Argument->DataLength = sizeof(ULONG);
-            Argument->Argument = (ULONG)Value;
+            Argument->DataLength = (USHORT)IntegerLength;
+            if (Argument->DataLength == sizeof(ULONG64))
+                RtlCopyMemory(Argument->Data, &Value, sizeof(ULONG64));
+            else
+                Argument->Argument = (ULONG)Value;
             break;
 
         case UACPI_OBJECT_STRING:
             if (uacpi_unlikely_error(uacpi_object_get_string(Object, &View)))
                 return STATUS_UNSUCCESSFUL;
             Argument->Type = ACPI_METHOD_ARGUMENT_STRING;
-            Argument->DataLength = (USHORT)(View.length + 1);
+            Argument->DataLength = (USHORT)UacpiNtStringWireLength(&View);
             RtlCopyMemory(Argument->Data, View.const_bytes, View.length);
-            Argument->Data[View.length] = '\0';
+            Argument->Data[Argument->DataLength - 1] = '\0';
             break;
 
         case UACPI_OBJECT_BUFFER:
@@ -440,7 +477,7 @@ UacpiNtObjectToArgument(
             Nested = (PACPI_METHOD_ARGUMENT)Argument->Data;
             for (i = 0; i < Package.count; i++)
             {
-                Status = UacpiNtObjectToArgument(Package.objects[i], Nested, &ElementSize);
+                Status = UacpiNtObjectToArgument(Package.objects[i], IntegerLength, Nested, &ElementSize);
                 if (!NT_SUCCESS(Status))
                     return Status;
 
@@ -621,6 +658,7 @@ NTSTATUS
 NTAPI
 UacpiNtWriteEvalOutput(
     _In_ uacpi_object *Result,
+    _In_ ULONG IntegerLength,
     _Out_writes_bytes_opt_(OutputLength) PVOID Output,
     _In_ ULONG OutputLength,
     _Out_ PULONG_PTR Information)
@@ -655,7 +693,7 @@ UacpiNtWriteEvalOutput(
     Required = FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument);
     for (i = 0; i < Count; i++)
     {
-        Status = UacpiNtObjectWireSize(Objects[i], Depth, &Size);
+        Status = UacpiNtObjectWireSize(Objects[i], Depth, IntegerLength, &Size);
         if (!NT_SUCCESS(Status))
             return Status;
         Required += Size;
@@ -679,7 +717,7 @@ UacpiNtWriteEvalOutput(
     Argument = (PACPI_METHOD_ARGUMENT)OutputBuffer->Argument;
     for (i = 0; i < Count; i++)
     {
-        Status = UacpiNtObjectToArgument(Objects[i], Argument, &Size);
+        Status = UacpiNtObjectToArgument(Objects[i], IntegerLength, Argument, &Size);
         if (!NT_SUCCESS(Status))
             return Status;
         Argument = (PACPI_METHOD_ARGUMENT)((PUCHAR)Argument + Size);
@@ -727,7 +765,20 @@ UacpiNtEvaluate(
         while (Length > 0 && Path[Length - 1] == ' ')
             Path[--Length] = ANSI_NULL;
 
-        DPRINT("EVAL %s on %s\n", Path, TraceName);
+        /* qcpep loads its device data through PEP0, show what it reads */
+        if (strstr(TraceName, "PEP"))
+        {
+            DPRINT("EVAL %s on %s, ioctl 0x%lx, %lu bytes, thread %p\n",
+                    Path,
+                    TraceName,
+                    IoStack->Parameters.DeviceIoControl.IoControlCode,
+                    IoStack->Parameters.DeviceIoControl.OutputBufferLength,
+                    PsGetCurrentThreadId());
+        }
+        else
+        {
+            DPRINT("EVAL %s on %s\n", Path, TraceName);
+        }
         UacpiStatus = uacpi_eval(Node, Path, Args.count ? &Args : NULL, &Result);
         if (uacpi_unlikely_error(UacpiStatus))
         {
@@ -746,6 +797,7 @@ UacpiNtEvaluate(
         else if (Result)
         {
             Status = UacpiNtWriteEvalOutput(Result,
+                                            UacpiNtIntegerWireLength(IoStack->Parameters.DeviceIoControl.IoControlCode),
                                             Buffer,
                                             IoStack->Parameters.DeviceIoControl.OutputBufferLength,
                                             &Information);
@@ -952,7 +1004,78 @@ UacpiNtNodeHasChildren(
     return uacpi_likely_success(uacpi_namespace_node_next(Node, &Child)) && Child != UACPI_NULL;
 }
 
-/* Immediate children only, by their four character names */
+/* What one IOCTL_ACPI_ENUM_CHILDREN walk collects, sized first and written on the second pass */
+typedef struct _UACPINT_ENUM_WALK
+{
+    BOOLEAN ImmediateOnly;
+    BOOLEAN Filtered;
+    CHAR Filter[4];
+    ULONG Count;
+    ULONG Bytes;
+    PUCHAR Cursor;
+} UACPINT_ENUM_WALK, *PUACPINT_ENUM_WALK;
+
+static
+VOID
+NTAPI
+UacpiNtEnumAddNode(
+    _Inout_ PUACPINT_ENUM_WALK Walk,
+    _In_ uacpi_namespace_node *Node)
+{
+    PACPI_ENUM_CHILD Entry;
+    const uacpi_char *Path;
+    uacpi_object_name Name;
+    ULONG Length;
+
+    Name = uacpi_namespace_node_name(Node);
+    if (Walk->Filtered && RtlCompareMemory(Name.text, Walk->Filter, sizeof(Walk->Filter)) != sizeof(Walk->Filter))
+        return;
+
+    /* Full path, \_SB_.DEV0 style */
+    Path = uacpi_namespace_node_generate_absolute_path(Node);
+    if (!Path)
+        return;
+
+    Length = (ULONG)strlen(Path) + 1;
+    Walk->Count++;
+    Walk->Bytes += FIELD_OFFSET(ACPI_ENUM_CHILD, Name) + Length;
+
+    if (Walk->Cursor)
+    {
+        Entry = (PACPI_ENUM_CHILD)Walk->Cursor;
+        Entry->Flags = UacpiNtNodeHasChildren(Node) ? ACPI_OBJECT_HAS_CHILDREN : 0;
+        Entry->NameLength = Length;
+        RtlCopyMemory(Entry->Name, Path, Length);
+        Walk->Cursor = (PUCHAR)ACPI_ENUM_CHILD_NEXT(Entry);
+    }
+
+    uacpi_free_absolute_path(Path);
+}
+
+/* Preorder below Node, one level deep for IMMEDIATE_ONLY */
+static
+VOID
+NTAPI
+UacpiNtEnumWalk(
+    _Inout_ PUACPINT_ENUM_WALK Walk,
+    _In_ uacpi_namespace_node *Node)
+{
+    uacpi_namespace_node *Child = UACPI_NULL;
+
+    while (uacpi_likely_success(uacpi_namespace_node_next(Node, &Child)) && Child)
+    {
+        UacpiNtEnumAddNode(Walk, Child);
+        if (!Walk->ImmediateOnly)
+            UacpiNtEnumWalk(Walk, Child);
+    }
+}
+
+/**
+ * @brief IOCTL_ACPI_ENUM_CHILDREN: the device itself, then its children or its whole subtree.
+ *
+ * @remarks Every object counts, not just devices, each one by its full path. A name
+ * filter keeps the objects with that four character name, padded with underscores.
+ */
 static
 NTSTATUS
 NTAPI
@@ -963,72 +1086,89 @@ UacpiNtEnumChildren(
     _Out_ PULONG_PTR Information)
 {
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG InputLength = IoStack->Parameters.DeviceIoControl.InputBufferLength;
     ULONG OutputLength = IoStack->Parameters.DeviceIoControl.OutputBufferLength;
     PACPI_ENUM_CHILDREN_INPUT_BUFFER Request = Irp->AssociatedIrp.SystemBuffer;
     PACPI_ENUM_CHILDREN_OUTPUT_BUFFER Output = Irp->AssociatedIrp.SystemBuffer;
-    CHAR Name[UACPINT_NODE_NAME_LENGTH];
-    uacpi_namespace_node *Child;
-    PACPI_ENUM_CHILD Entry;
-    ULONG Needed;
-    ULONG Count;
+    UACPINT_ENUM_WALK Walk;
+    ULONG Flags, NameLength, Needed, Index;
 
     *Information = 0;
+
+    if (InputLength < FIELD_OFFSET(ACPI_ENUM_CHILDREN_INPUT_BUFFER, Name) + sizeof(ULONG))
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    if (OutputLength < sizeof(*Output))
+        return STATUS_BUFFER_TOO_SMALL;
 
     if (!Node)
         return STATUS_INVALID_DEVICE_REQUEST;
 
-    if (IoStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG) * 2)
-        return STATUS_INVALID_PARAMETER;
+    if (Request->Signature != ACPI_ENUM_CHILDREN_INPUT_BUFFER_SIGNATURE)
+        return STATUS_INVALID_PARAMETER_1;
 
-    if (!Request || Request->Signature != ACPI_ENUM_CHILDREN_INPUT_BUFFER_SIGNATURE)
-        return STATUS_INVALID_PARAMETER;
+    Flags = Request->Flags;
+    NameLength = Request->NameLength;
+    if (((Flags & (ENUM_CHILDREN_IMMEDIATE_ONLY | ENUM_CHILDREN_MULTILEVEL)) ==
+         (ENUM_CHILDREN_IMMEDIATE_ONLY | ENUM_CHILDREN_MULTILEVEL)) ||
+        !(Flags & (ENUM_CHILDREN_IMMEDIATE_ONLY | ENUM_CHILDREN_MULTILEVEL | ENUM_CHILDREN_NAME_IS_FILTER)) ||
+        ((Flags & ENUM_CHILDREN_NAME_IS_FILTER) && !NameLength))
+    {
+        return STATUS_ACPI_INVALID_DATA;
+    }
 
-    Count = 0;
-    Child = NULL;
-    while (uacpi_likely_success(uacpi_namespace_node_next(Node, &Child)) && Child)
-        Count++;
+    RtlZeroMemory(&Walk, sizeof(Walk));
+    Walk.ImmediateOnly = !!(Flags & ENUM_CHILDREN_IMMEDIATE_ONLY);
 
-    Needed = FIELD_OFFSET(ACPI_ENUM_CHILDREN_OUTPUT_BUFFER, Children) +
-             Count * UACPINT_ENUM_CHILD_RECORD_LENGTH;
+    /* The output overwrites the request, so the filter is taken first */
+    if (NameLength)
+    {
+        if (NameLength > InputLength - FIELD_OFFSET(ACPI_ENUM_CHILDREN_INPUT_BUFFER, Name))
+            return STATUS_INFO_LENGTH_MISMATCH;
 
+        RtlFillMemory(Walk.Filter, sizeof(Walk.Filter), '_');
+        for (Index = 0; Index < NameLength && Request->Name[Index]; Index++)
+        {
+            if (Index >= sizeof(Walk.Filter))
+                return STATUS_OBJECT_NAME_INVALID;
+            Walk.Filter[Index] = RtlUpperChar(Request->Name[Index]);
+        }
+        Walk.Filtered = TRUE;
+    }
+
+    UacpiNtEnumAddNode(&Walk, Node);
+    UacpiNtEnumWalk(&Walk, Node);
+
+    if (!Walk.Count)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    Needed = FIELD_OFFSET(ACPI_ENUM_CHILDREN_OUTPUT_BUFFER, Children) + Walk.Bytes;
     if (OutputLength < Needed)
     {
-        /* The required size goes in NumberOfChildren when the header fits */
-        if (OutputLength < sizeof(*Output))
-        {
-            DPRINT("%s: enum children buffer of %lu bytes is too small\n", TraceName, OutputLength);
-            return STATUS_BUFFER_TOO_SMALL;
-        }
-
-        RtlZeroMemory(Output, OutputLength);
+        /* The size it takes goes back in NumberOfChildren */
+        RtlZeroMemory(Output, sizeof(*Output));
         Output->Signature = ACPI_ENUM_CHILDREN_OUTPUT_BUFFER_SIGNATURE;
         Output->NumberOfChildren = Needed;
         *Information = sizeof(*Output);
-
-        DPRINT("%s: %lu children need %lu bytes, got %lu\n", TraceName, Count, Needed,
-               OutputLength);
+        DPRINT("%s: %lu objects need %lu bytes, got %lu\n", TraceName, Walk.Count, Needed, OutputLength);
         return STATUS_BUFFER_OVERFLOW;
     }
 
     RtlZeroMemory(Output, Needed);
     Output->Signature = ACPI_ENUM_CHILDREN_OUTPUT_BUFFER_SIGNATURE;
-    Output->NumberOfChildren = Count;
+    Output->NumberOfChildren = Walk.Count;
 
-    Entry = Output->Children;
-    Child = NULL;
-    while (uacpi_likely_success(uacpi_namespace_node_next(Node, &Child)) && Child)
-    {
-        UacpiNtCopyNodeName(Child, Name);
-        Entry->Flags = UacpiNtNodeHasChildren(Child) ? ACPI_OBJECT_HAS_CHILDREN : 0;
-        Entry->NameLength = sizeof(Name);
-        RtlCopyMemory(Entry->Name, Name, sizeof(Name));
+    Walk.Count = 0;
+    Walk.Bytes = 0;
+    Walk.Cursor = (PUCHAR)Output->Children;
+    UacpiNtEnumAddNode(&Walk, Node);
+    UacpiNtEnumWalk(&Walk, Node);
 
-        /* Same stride as the caller's ACPI_ENUM_CHILD_NEXT */
-        Entry = ACPI_ENUM_CHILD_NEXT(Entry);
-    }
+    /* The namespace cannot grow between the passes, it is only loaded at boot */
+    ASSERT(Walk.Count == Output->NumberOfChildren);
 
-    *Information = (ULONG_PTR)((PUCHAR)Entry - (PUCHAR)Output);
-    DPRINT("%s: %lu children, %lu bytes\n", TraceName, Count, (ULONG)*Information);
+    *Information = Needed;
+    DPRINT("%s: %lu objects, %lu bytes\n", TraceName, Walk.Count, Needed);
     return STATUS_SUCCESS;
 }
 
@@ -1143,13 +1283,14 @@ UacpiNtAcpiDeviceControl(
     }
 }
 
-/* APIC ID of the MADT entry whose ACPI processor UID matches ProcessorId */
+/* APIC ID and flags of the MADT entry whose ACPI processor UID matches ProcessorId */
 static
 BOOLEAN
 NTAPI
-UacpiNtFindInitialApicId(
+UacpiNtFindMadtProcessor(
     _In_ uacpi_u8 ProcessorId,
-    _Out_ PULONG ApicId)
+    _Out_ PULONG ApicId,
+    _Out_opt_ PULONG Flags)
 {
     struct acpi_madt_x2apic *X2Apic;
     struct acpi_madt_lapic *LocalApic;
@@ -1182,6 +1323,8 @@ UacpiNtFindInitialApicId(
             if (LocalApic->uid == ProcessorId)
             {
                 *ApicId = LocalApic->id;
+                if (Flags)
+                    *Flags = LocalApic->flags;
                 Found = TRUE;
             }
         }
@@ -1192,6 +1335,8 @@ UacpiNtFindInitialApicId(
             if (X2Apic->uid == ProcessorId)
             {
                 *ApicId = X2Apic->id;
+                if (Flags)
+                    *Flags = X2Apic->flags;
                 Found = TRUE;
             }
         }
@@ -1201,6 +1346,36 @@ UacpiNtFindInitialApicId(
 
     uacpi_table_unref(&Table);
     return Found;
+}
+
+/**
+ * @brief
+ * Tells whether a processor object can ever run. Its MADT entry has to be
+ * enabled or online capable, otherwise the processor gets no device.
+ *
+ * @return
+ * TRUE as well when there is no MADT or the processor ID cannot be read.
+ */
+BOOLEAN
+NTAPI
+UacpiNtProcessorIsUsable(
+    _In_ uacpi_namespace_node *Node)
+{
+    uacpi_processor_info Info;
+    uacpi_table Table;
+    ULONG ApicId, Flags;
+
+    if (uacpi_unlikely_error(uacpi_table_find_by_signature(ACPI_MADT_SIGNATURE, &Table)) || !Table.ptr)
+        return TRUE;
+    uacpi_table_unref(&Table);
+
+    if (!UacpiNtGetProcessorInfo(Node, &Info))
+        return TRUE;
+
+    if (!UacpiNtFindMadtProcessor(Info.id, &ApicId, &Flags))
+        return FALSE;
+
+    return (Flags & (ACPI_PIC_ENABLED | ACPI_PIC_ONLINE_CAPABLE)) != 0;
 }
 
 /* The CPU driver issues this at START to learn which processor it is */
@@ -1259,7 +1434,7 @@ UacpiNtProcessorObjInfo(
 
     ApicId = 0xFFFFFFFF;
     if (HaveInfo)
-        UacpiNtFindInitialApicId((uacpi_u8)Info->ProcessorId, &ApicId);
+        UacpiNtFindMadtProcessor((uacpi_u8)Info->ProcessorId, &ApicId, NULL);
     Info->ApicId = ApicId;
 
     *Disposition = UacpiNtCompleteIrp(Irp, STATUS_SUCCESS, sizeof(*Info));
