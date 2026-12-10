@@ -164,20 +164,6 @@ NtGdiEngCopyBits(
 }
 
 __kernel_entry
-HBITMAP
-APIENTRY
-NtGdiEngCreateBitmap(
-    _In_ SIZEL sizl,
-    _In_ LONG lWidth,
-    _In_ ULONG iFormat,
-    _In_ FLONG fl,
-    _In_opt_ PVOID pvBits)
-{
-    UNIMPLEMENTED;
-    return NULL;
-}
-
-__kernel_entry
 CLIPOBJ*
 APIENTRY
 NtGdiEngCreateClip(
@@ -229,16 +215,6 @@ NtGdiEngDeletePath(
 {
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
-}
-
-__kernel_entry
-BOOL
-APIENTRY
-NtGdiEngDeleteSurface(
-    _In_ HSURF hsurf)
-{
-    UNIMPLEMENTED;
-    return FALSE;
 }
 
 __kernel_entry
