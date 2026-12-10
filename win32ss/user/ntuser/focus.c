@@ -1100,6 +1100,7 @@ co_IntSetActiveWindow(
    HWND hWndPrev;
    HWND hWnd = 0;
    BOOL InAAPM;
+   BOOL Ret = FALSE;
    CBTACTIVATESTRUCT cbt;
 
    //ERR("co_IntSetActiveWindow 1\n");
@@ -1145,13 +1146,23 @@ co_IntSetActiveWindow(
 
    if ( Wnd->state & WNDS_BEINGACTIVATED ) return TRUE;
 
+   IntReferenceMessageQueue(ThreadQueue);
+
    /* Call CBT hook chain */
    cbt.fMouse     = bMouse;
    cbt.hWndActive = hWndPrev;
    if (co_HOOK_CallHooks( WH_CBT, HCBT_ACTIVATE, (WPARAM)hWnd, (LPARAM)&cbt))
    {
       ERR("SetActiveWindow: WH_CBT Call Hook return!\n");
-      return FALSE;
+      goto Cleanup;
+   }
+
+   if (ThreadQueue != pti->MessageQueue ||
+       ThreadQueue->spwndActive != pWndChg ||
+       !VerifyWnd(Wnd) ||
+       ThreadQueue != Wnd->head.pti->MessageQueue)
+   {
+      goto Cleanup;
    }
 
    ThreadQueue->QF_flags &= ~QF_EVENTDEACTIVATEREMOVED;
@@ -1166,7 +1177,10 @@ co_IntSetActiveWindow(
    if (WndPrev)
    {
       if (ThreadQueue == UserForegroundQueue) UserFgSetPreviousQueue(ThreadQueue);
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE)) return FALSE;
+      if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE))
+      {
+         goto Cleanup;
+      }
    }
 
    WndPrev = ThreadQueue->spwndActive; // Again keep to save changing active.
@@ -1174,13 +1188,14 @@ co_IntSetActiveWindow(
    // While in calling message proc or hook:
    // Fail if a preemptive switch was made, current active not made previous,
    // focus window is dead or no longer the same thread queue.
-   if ( ThreadQueue->spwndActivePrev != ThreadQueue->spwndActive ||
+   if ( ThreadQueue != pti->MessageQueue ||
+        ThreadQueue->spwndActivePrev != ThreadQueue->spwndActive ||
         pWndChg != WndPrev ||
-        (Wnd && !VerifyWnd(Wnd)) ||
-        ThreadQueue != pti->MessageQueue )
+        !VerifyWnd(Wnd) ||
+        ThreadQueue != Wnd->head.pti->MessageQueue )
    {
       ERR("SetActiveWindow: Summary ERROR, active state changed!\n");
-      return FALSE;
+      goto Cleanup;
    }
 
    if (!WndPrev) ThreadQueue->QF_flags &= ~QF_FOCUSNULLSINCEACTIVE;
@@ -1193,6 +1208,14 @@ co_IntSetActiveWindow(
 
    IntNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Wnd, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
 
+   if (ThreadQueue != pti->MessageQueue ||
+       ThreadQueue->spwndActive != Wnd ||
+       !VerifyWnd(Wnd) ||
+       ThreadQueue != Wnd->head.pti->MessageQueue)
+   {
+      goto FinishActivation;
+   }
+
    // Clear out activate EVENT messages.
    FindRemoveEventMsg(pti, POSTEVENT_SAW, POSTEVENT_DAW);
 
@@ -1202,16 +1225,15 @@ co_IntSetActiveWindow(
 
    /* now change focus if necessary */
    //// Fixes CORE-6452 allows setting focus on window.
-   if (bFocus && !(ThreadQueue->QF_flags & QF_FOCUSNULLSINCEACTIVE))
+   if (bFocus &&
+       ThreadQueue == pti->MessageQueue &&
+       ThreadQueue->spwndActive == Wnd &&
+       !(ThreadQueue->QF_flags & QF_FOCUSNULLSINCEACTIVE))
    {
-      /* Do not change focus if the window is no longer active */
-      if (pti->MessageQueue->spwndActive != IntGetNonChildAncestor(pti->MessageQueue->spwndFocus))
+      if (Wnd != IntGetNonChildAncestor(ThreadQueue->spwndFocus))
       {
-         PWND pWndSend = pti->MessageQueue->spwndActive;
          // Clear focus if the active window is minimized.
-         if (pWndSend && pti->MessageQueue->spwndActive->style & WS_MINIMIZE) pWndSend = NULL;
-         // Send focus messages and if so, set the focus.
-         IntSendFocusMessages( pti, pWndSend);
+         IntSendFocusMessages(pti, (Wnd->style & WS_MINIMIZE) ? NULL : Wnd);
       }
    }
    ////
@@ -1220,12 +1242,20 @@ co_IntSetActiveWindow(
       pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
    }
 
-   // Checked in MENU_TrackMenu
-   ThreadQueue->QF_flags |= QF_ACTIVATIONCHANGE;
+FinishActivation:
+   if (ThreadQueue == pti->MessageQueue)
+   {
+      // Checked in MENU_TrackMenu
+      ThreadQueue->QF_flags |= QF_ACTIVATIONCHANGE;
+      Ret = (ThreadQueue->spwndActive == Wnd);
+   }
 
    //ERR("co_IntSetActiveWindow Exit\n");
    Wnd->state &= ~WNDS_BEINGACTIVATED;
-   return (ThreadQueue->spwndActive == Wnd);
+
+Cleanup:
+   IntDereferenceMessageQueue(ThreadQueue);
+   return Ret;
 }
 
 //

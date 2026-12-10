@@ -28,8 +28,11 @@ typedef struct FOREGROUND_THREAD
 static const WCHAR ClassName[] = L"ForegroundWindowTest";
 static HWND VetoWindow;
 static HWND DestroyOnActivate;
+static HWND ReenterInActivationHook;
 static HWND ReenterOnActivate;
 static HWND ReenterTarget;
+static HWND WatchDeactivation;
+static ULONG Deactivations;
 static HWND QueuedTarget;
 static LONG QueuedTargetActivations;
 static HWND CreateTestWindow(VOID);
@@ -76,6 +79,13 @@ ForegroundProc(
         InterlockedIncrement(&QueuedTargetActivations);
     }
 
+    if (Message == WM_ACTIVATE &&
+        LOWORD(WParam) == WA_INACTIVE &&
+        Window == WatchDeactivation)
+    {
+        Deactivations += 1;
+    }
+
     return DefWindowProcW(Window, Message, WParam, LParam);
 }
 
@@ -89,6 +99,12 @@ ActivationHook(
     if (Code == HCBT_ACTIVATE && (HWND)WParam == VetoWindow)
     {
         return 1;
+    }
+
+    if (Code == HCBT_ACTIVATE && (HWND)WParam == ReenterInActivationHook)
+    {
+        ReenterInActivationHook = NULL;
+        SetForegroundWindow(ReenterTarget);
     }
 
     return CallNextHookEx(NULL, Code, WParam, LParam);
@@ -334,6 +350,17 @@ TestActivation(
         SetForegroundWindow(Second);
         ok(GetForegroundWindow() == First, "A vetoed window became foreground\n");
         VetoWindow = NULL;
+
+        /* A stale WA_INACTIVE for Third would go undetected by GetForegroundWindow */
+        ReenterInActivationHook = Second;
+        ReenterTarget = Third;
+        WatchDeactivation = Third;
+        Deactivations = 0;
+        SetForegroundWindow(Second);
+        ok(WaitForForeground(Third), "The CBT hook did not select the third window\n");
+        ok(Deactivations == 0, "The third window was deactivated %lu times\n", Deactivations);
+        ReenterInActivationHook = ReenterTarget = WatchDeactivation = NULL;
+
         UnhookWindowsHookEx(Hook);
     }
 
