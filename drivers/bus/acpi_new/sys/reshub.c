@@ -9,6 +9,7 @@
 #include <haltypes.h>
 #include <reshub_downlevel.h>
 #include <drivers/acpi/restrans.h>
+#define NDEBUG
 #include <debug.h>
 
 /* Initial translation buffer, the hub asks for more when it needs it */
@@ -28,7 +29,7 @@ UacpiNtRhAllocateSecondaryGsiv(
     _In_ ULONG DescriptorNameSize,
     _Out_ PULONG Gsiv)
 {
-#if (NTDDI_VERSION >= NTDDI_WIN8)
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
     NTSTATUS Status;
 
     /* A GSIV made up here could never be connected */
@@ -92,10 +93,7 @@ UacpiNtRhSetInterruptProperties(
     _In_ KINTERRUPT_MODE Mode,
     _In_ KINTERRUPT_POLARITY Polarity)
 {
-    if (Mode == Latched)
-        UacpiNtIrqLibNoteEdgeGsiv(Gsiv);
-    else
-        UacpiNtIrqLibNoteLevelGsiv(Gsiv);
+    UacpiNtIrqLibNoteGsivTrigger(Gsiv, Mode, Polarity);
 
     DPRINT("uACPI-NT: GSIV %lu is %s, polarity %lu\n",
            Gsiv,
@@ -396,11 +394,12 @@ UacpiNtTranslateConnectionDescriptor(
     return Status;
 }
 
-/* Every started PDO is offered to the hub as a possible connection provider */
+/* Every started device with a namespace node is offered to the hub as a possible connection provider */
 VOID
 NTAPI
-UacpiNtRegisterBiosNameForPdo(
-    _In_ PUACPINT_PDO Pdo)
+UacpiNtRegisterBiosName(
+    _In_opt_ uacpi_namespace_node *Node,
+    _In_opt_ PDEVICE_OBJECT DeviceObject)
 {
     const uacpi_char *AbsolutePath;
     UNICODE_STRING PathUnicode;
@@ -410,7 +409,7 @@ UacpiNtRegisterBiosNameForPdo(
 
     PAGED_CODE();
 
-    if (!Pdo || !Pdo->Node || !Pdo->Shared.Self)
+    if (!Node || !DeviceObject)
         return;
 
     ExAcquireFastMutex(&HubInterfaceLock);
@@ -420,7 +419,7 @@ UacpiNtRegisterBiosNameForPdo(
     if (!Bound)
         return;
 
-    AbsolutePath = uacpi_namespace_node_generate_absolute_path(Pdo->Node);
+    AbsolutePath = uacpi_namespace_node_generate_absolute_path(Node);
     if (!AbsolutePath)
         return;
 
@@ -431,9 +430,18 @@ UacpiNtRegisterBiosNameForPdo(
     if (!NT_SUCCESS(Status))
         return;
 
-    Status = UacpiNtAddBiosNameDeviceAssociation(&PathUnicode, Pdo->Shared.Self);
+    Status = UacpiNtAddBiosNameDeviceAssociation(&PathUnicode, DeviceObject);
     if (NT_SUCCESS(Status))
-        DPRINT("uACPI-NT: %wZ registered with the hub as %p\n", &PathUnicode, Pdo->Shared.Self);
+        DPRINT("uACPI-NT: %wZ registered with the hub as %p\n", &PathUnicode, DeviceObject);
 
     RtlFreeUnicodeString(&PathUnicode);
+}
+
+VOID
+NTAPI
+UacpiNtRegisterBiosNameForPdo(
+    _In_ PUACPINT_PDO Pdo)
+{
+    if (Pdo)
+        UacpiNtRegisterBiosName(Pdo->Node, Pdo->Shared.Self);
 }

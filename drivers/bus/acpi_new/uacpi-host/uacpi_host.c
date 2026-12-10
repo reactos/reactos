@@ -13,6 +13,7 @@
 #include <arc/arc.h>
 #include <reactos/drivers/acpi/acpi.h>
 #include "uacpintsci.h"
+#define NDEBUG
 #include <debug.h>
 
 /* Exported by ntoskrnl but not declared in the WDK */
@@ -54,7 +55,7 @@ typedef struct _UACPINT_HOST_ECAM_WINDOW
     uacpi_u8  EndBus;
 } UACPINT_HOST_ECAM_WINDOW, *PUACPINT_HOST_ECAM_WINDOW;
 
-ULONG UacpiNtHostVerbose = 1;
+ULONG UacpiNtHostVerbose = 0;
 
 /* QuadPart 0 means no override */
 static PHYSICAL_ADDRESS UacpiNtHostRsdpOverridePa;

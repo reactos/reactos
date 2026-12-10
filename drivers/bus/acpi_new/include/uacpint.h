@@ -213,6 +213,8 @@ typedef struct _UACPINT_EC
 /*
  * ACPI Enumerated Device
  */
+#define UACPINT_MAX_DEPENDS 16
+
 typedef struct _UACPINT_PDO
 {
     UACPINT_SHARED          Shared;
@@ -223,6 +225,7 @@ typedef struct _UACPINT_PDO
     BOOLEAN                 Present;
     BOOLEAN                 Reported;
     BOOLEAN                 Started;
+    BOOLEAN                 StackStarted;      ///< the whole stack started, dependents may follow
     BOOLEAN                 HasAdr;
     BOOLEAN                 IsThermalZone;
     BOOLEAN                 IsProcessor;       ///< legacy Processor() object
@@ -231,6 +234,10 @@ typedef struct _UACPINT_PDO
     CHAR                    Name[8];
     CHAR                    Instance[64];
     UCHAR                   PciRootBaseBus;    ///< cached _BBN
+    USHORT                  PciRootSegment;    ///< cached _SEG
+    uacpi_namespace_node   *Depends[UACPINT_MAX_DEPENDS]; ///< _DEP and GPIO controllers, started first
+    ULONG                   DependCount;
+    BOOLEAN                 HeldBack;          ///< left out of relations until those start
 
     /* PCI roots only */
     struct
@@ -301,6 +308,7 @@ typedef struct _UACPINT_FLT
     uacpi_namespace_node   *Node;
     PDEVICE_OBJECT          ForeignPdo;
     PDEVICE_OBJECT          LowerDevice;
+    BOOLEAN                 StackStarted;      ///< the whole stack started, dependents may follow
     LONG                    PagingCount;
     LONG                    HibernationCount;
     LONG                    DumpCount;
@@ -454,6 +462,16 @@ UacpiNtGetProcessorInfo(
 
 BOOLEAN
 NTAPI
+UacpiNtIsProcessorDevice(
+    _In_ uacpi_namespace_node *Node);
+
+BOOLEAN
+NTAPI
+UacpiNtProcessorIsUsable(
+    _In_ uacpi_namespace_node *Node);
+
+BOOLEAN
+NTAPI
 UacpiNtHidIsPciRoot(
     _In_z_ const char *Hid);
 
@@ -585,6 +603,12 @@ UacpiNtAddBiosNameDeviceAssociation(
 
 VOID
 NTAPI
+UacpiNtRegisterBiosName(
+    _In_opt_ uacpi_namespace_node *Node,
+    _In_opt_ PDEVICE_OBJECT DeviceObject);
+
+VOID
+NTAPI
 UacpiNtRegisterBiosNameForPdo(
     _In_ PUACPINT_PDO Pdo);
 
@@ -595,6 +619,24 @@ UacpiNtTranslateConnectionDescriptor(
     _In_reads_bytes_(DescriptorLength) PVOID Descriptor,
     _In_ ULONG DescriptorLength,
     _Out_ PIO_RESOURCE_DESCRIPTOR IoDescriptor);
+
+/* depend.c */
+
+VOID
+NTAPI
+UacpiNtPdoReadDependencies(
+    _Inout_ PUACPINT_PDO Pdo);
+
+BOOLEAN
+NTAPI
+UacpiNtPdoDependenciesMet(
+    _In_ PUACPINT_FDO Fdo,
+    _In_ PUACPINT_PDO Pdo);
+
+VOID
+NTAPI
+UacpiNtReleaseDependents(
+    _In_ PUACPINT_FDO Fdo);
 
 /* interfaces.c */
 
@@ -609,6 +651,22 @@ NTAPI
 UacpiNtFindPdoByNode(
     _In_opt_ PUACPINT_FDO Fdo,
     _In_ uacpi_namespace_node *Node);
+
+VOID
+NTAPI
+UacpiNtSerialBusInit(VOID);
+
+/* gpioregion.c */
+
+VOID
+NTAPI
+UacpiNtGpioRegionInit(VOID);
+
+VOID
+NTAPI
+UacpiNtGpioRegionDeviceState(
+    _In_opt_ uacpi_namespace_node *Node,
+    _In_ BOOLEAN Running);
 
 VOID
 NTAPI
@@ -783,6 +841,20 @@ UacpiNtIrqLibResolveMessageVector(
     _Out_ PKIRQL Irql,
     _Out_ PKAFFINITY Affinity);
 
+/* TRUE when the arbiter still holds MessageGsiv for Owner */
+typedef
+BOOLEAN
+(NTAPI *PUACPINT_MESSAGE_PLACED_ROUTINE)(
+    _In_ PVOID Context,
+    _In_ PVOID Owner,
+    _In_ ULONG MessageGsiv);
+
+VOID
+NTAPI
+UacpiNtIrqLibPruneMessageRuns(
+    _In_ PUACPINT_MESSAGE_PLACED_ROUTINE IsPlaced,
+    _In_opt_ PVOID Context);
+
 VOID
 NTAPI
 UacpiNtIrqLibNoteLevelGsiv(
@@ -792,6 +864,13 @@ VOID
 NTAPI
 UacpiNtIrqLibNoteEdgeGsiv(
     _In_ ULONG Gsiv);
+
+VOID
+NTAPI
+UacpiNtIrqLibNoteGsivTrigger(
+    _In_ ULONG Gsiv,
+    _In_ KINTERRUPT_MODE Mode,
+    _In_ KINTERRUPT_POLARITY Polarity);
 
 BOOLEAN
 NTAPI
