@@ -213,6 +213,12 @@ PHAL_SW_INTERRUPT_HANDLER_2ND_ENTRY SWInterruptHandlerTable2[3] =
 
 LONG HalpEisaELCR;
 
+/* Boot found a sane ELCR, so level lines may be switched in hardware */
+static BOOLEAN HalpElcrUsable;
+
+/* System lines that the ELCR must keep edge triggered */
+#define HALP_ELCR_EDGE_ONLY_IRQS ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 8) | (1 << 13))
+
 /* FUNCTIONS ******************************************************************/
 
 VOID
@@ -254,6 +260,9 @@ HalpInitializePICs(IN BOOLEAN EnableInterrupts)
     {
         /* ELCR is as it's supposed to be, save it */
         HalpEisaELCR = Elcr.Bits;
+#if !defined(SARCH_PC98)
+        HalpElcrUsable = TRUE;
+#endif
 
         /* Scan for level interrupts */
         for (i = 1, j = 0; j < 16; i <<= 1, j++)
@@ -968,6 +977,17 @@ HalEnableSystemInterrupt(IN ULONG Vector,
 
     /* Disable interrupts */
     _disable();
+
+    /* Firmware only marks the lines it routed itself as level */
+    if ((InterruptMode == LevelSensitive) &&
+        HalpElcrUsable &&
+        !(HALP_ELCR_EDGE_ONLY_IRQS & (1 << Irq)) &&
+        !(HalpEisaELCR & (1 << Irq)))
+    {
+        HalpEisaELCR |= (1 << Irq);
+        __outbyte(EISA_ELCR_MASTER, (UCHAR)HalpEisaELCR);
+        __outbyte(EISA_ELCR_SLAVE, (UCHAR)(HalpEisaELCR >> 8));
+    }
 
     /* Update software IDR */
     Pcr->IDR &= ~(1 << Irq);
