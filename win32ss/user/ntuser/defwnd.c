@@ -240,7 +240,6 @@ co_IntFindChildWindowToOwner(PWND Root, PWND Owner)
 LRESULT
 DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
 {
-   PWND pwndPopUP = NULL;
    WORD Msg = HIWORD(lParam);
 
    /* Not for child windows. */
@@ -255,29 +254,38 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
       {
          //// This is the real fix for CORE-6129! This was a "Code hole".
          USER_REFERENCE_ENTRY Ref;
+         HWND hwndPopup = NULL;
+         PWND pwndPopup;
 
          if (Msg == WM_LBUTTONDOWN)
          {
             // Find a pop up window to bring active.
-            pwndPopUP = co_IntFindChildWindowToOwner(UserGetDesktopWindow(), pWnd);
-            if (pwndPopUP)
+            pwndPopup = co_IntFindChildWindowToOwner(UserGetDesktopWindow(), pWnd);
+            if (pwndPopup)
             {
+               hwndPopup = UserHMGetHandle(pwndPopup);
+
                // Not a child pop up from desktop.
-               if ( pwndPopUP != UserGetDesktopWindow()->spwndChild )
+               if (pwndPopup != UserGetDesktopWindow()->spwndChild)
                {
-                  // Get original active window.
-                  PWND pwndOrigActive = UserForegroundQueue->spwndActive;
+                  HWND hwndOrigActive = UserGetForegroundWindow();
 
                   co_WinPosSetWindowPos(pWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
-                  UserRefObjectCo(pwndPopUP, &Ref);
-                  //UserSetActiveWindow(pwndPopUP);
-                  co_IntSetForegroundWindow(pwndPopUP); // HACK
-                  UserDerefObjectCo(pwndPopUP);
+                  /* Recheck the popup after the window position messages */
+                  pwndPopup = ValidateHwndNoErr(hwndPopup);
+                  if (pwndPopup && pwndPopup->spwndOwner == pWnd)
+                  {
+                     UserRefObjectCo(pwndPopup, &Ref);
+                     co_IntSetForegroundWindow(pwndPopup); // HACK
+                     UserDerefObjectCo(pwndPopup);
+                  }
 
                   // If the change was made, break out.
-                  if (pwndOrigActive != UserForegroundQueue->spwndActive)
+                  if (hwndOrigActive != UserGetForegroundWindow())
+                  {
                      break;
+                  }
                }
             }
          }
@@ -285,17 +293,20 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
          if (Msg == WM_LBUTTONDOWN || Msg == WM_MBUTTONDOWN ||
              Msg == WM_RBUTTONDOWN || Msg == WM_XBUTTONDOWN)
          {
-             if (pwndPopUP)
+             pwndPopup = ValidateHwndNoErr(hwndPopup);
+             if (pwndPopup && pwndPopup->spwndOwner == pWnd)
              {
                  FLASHWINFO fwi =
                     {sizeof(FLASHWINFO),
-                     UserHMGetHandle(pwndPopUP),
+                     hwndPopup,
                      FLASHW_ALL,
                      gspv.dwForegroundFlashCount,
                      (gpsi->dtCaretBlink >> 3)};
 
                  // Now shake that window!
-                 IntFlashWindowEx(pwndPopUP, &fwi);
+                 UserRefObjectCo(pwndPopup, &Ref);
+                 IntFlashWindowEx(pwndPopup, &fwi);
+                 UserDerefObjectCo(pwndPopup);
              }
              UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0);
          }
