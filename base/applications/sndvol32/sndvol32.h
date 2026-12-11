@@ -193,7 +193,7 @@ AdvancedDlgProc(
 /*
  * dialog.c
  */
-VOID LoadDialogCtrls(PPREFERENCES_CONTEXT PrefContext);
+BOOL LoadDialogCtrls(PPREFERENCES_CONTEXT PrefContext);
 VOID UpdateMixerWindowLayout(PPREFERENCES_CONTEXT PrefContext);
 BOOL UpdateMixerWindowScrollBar(PMIXER_WINDOW MixerWindow);
 VOID MoveMixerControls(PMIXER_WINDOW MixerWindow, INT Delta);
