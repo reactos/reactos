@@ -1405,13 +1405,26 @@ UserSetActiveWindow( _In_opt_ PWND Wnd )
   return FALSE;
 }
 
+static
+BOOL
+IntFocusQueueMatches(
+    _In_ PTHREADINFO Thread,
+    _In_ PUSER_MESSAGE_QUEUE Queue,
+    _In_opt_ PWND Window)
+{
+    return Thread->MessageQueue == Queue &&
+           (!Window || (VerifyWnd(Window) && Window->head.pti->MessageQueue == Queue));
+}
+
 HWND FASTCALL
 co_UserSetFocus(PWND Window)
 {
-   HWND hWndPrev = 0;
-   PWND pwndTop;
+   HWND hWnd = NULL, hWndPrev;
+   HWND Result = NULL;
+   PWND pwndTop = NULL;
    PTHREADINFO pti;
    PUSER_MESSAGE_QUEUE ThreadQueue;
+   USER_REFERENCE_ENTRY Ref;
 
    if (Window)
       ASSERT_REFS_CO(Window);
@@ -1426,7 +1439,8 @@ co_UserSetFocus(PWND Window)
 
    if (Window != 0)
    {
-      if (hWndPrev == UserHMGetHandle(Window))
+      hWnd = UserHMGetHandle(Window);
+      if (hWndPrev == hWnd)
       {
          return hWndPrev ? (IntIsWindow(hWndPrev) ? hWndPrev : 0) : 0; /* Nothing to do */
       }
@@ -1446,12 +1460,26 @@ co_UserSetFocus(PWND Window)
          if (pwndTop->spwndParent == NULL) break;
       }
       ////
-      if (co_HOOK_CallHooks( WH_CBT, HCBT_SETFOCUS, (WPARAM)UserHMGetHandle(Window), (LPARAM)hWndPrev))
-      {
-         ERR("SetFocus 1 WH_CBT Call Hook return!\n");
-         return 0;
-      }
+      UserRefObjectCo(pwndTop, &Ref);
+   }
 
+   /* Keep the queue allocated across the CBT hook and activation messages */
+   IntReferenceMessageQueue(ThreadQueue);
+
+   if (co_HOOK_CallHooks(WH_CBT, HCBT_SETFOCUS, (WPARAM)hWnd, (LPARAM)hWndPrev))
+   {
+      ERR("SetFocus: CBT hook vetoed the focus change\n");
+      goto Cleanup;
+   }
+
+   if (!IntFocusQueueMatches(pti, ThreadQueue, Window) ||
+       (pwndTop && !VerifyWnd(pwndTop)))
+   {
+      goto Cleanup;
+   }
+
+   if (Window)
+   {
       /* Activate pwndTop if needed. */
       if (pwndTop != ThreadQueue->spwndActive)
       {
@@ -1466,7 +1494,11 @@ co_UserSetFocus(PWND Window)
             if (!co_IntSetForegroundAndFocusWindow(pwndTop, FALSE, TRUE))
             {
                ERR("SetFocus: Set Foreground and Focus Failed!\n");
-               return 0;
+               goto Cleanup;
+            }
+            if (!IntFocusQueueMatches(pti, ThreadQueue, Window) || !VerifyWnd(pwndTop))
+            {
+               goto Cleanup;
             }
          }
 
@@ -1477,39 +1509,34 @@ co_UserSetFocus(PWND Window)
             if (!co_IntSetActiveWindow(pwndTop, FALSE, FALSE, FALSE))
             {
                ERR("SetFocus: Set Active Failed!\n");
-               return 0;
+               goto Cleanup;
             }
          }
 
-         /* Abort if window destroyed */
-         if (Window->state2 & WNDS2_INDESTROY) return 0;
          /* Do not change focus if the window is no longer active */
-         if (pwndTop != ThreadQueue->spwndActive)
+         if (!IntFocusQueueMatches(pti, ThreadQueue, Window) ||
+             pwndTop != ThreadQueue->spwndActive)
          {
             ERR("SetFocus: Top window did not go active!\n");
-            return 0;
+            goto Cleanup;
          }
       }
 
       // Check again! SetActiveWindow could have set the focus via WM_ACTIVATE.
       hWndPrev = ThreadQueue->spwndFocus ? UserHMGetHandle(ThreadQueue->spwndFocus) : 0;
-
-      IntSendFocusMessages( pti, Window);
-
-      TRACE("Focus: %p -> %p\n", hWndPrev, UserHMGetHandle(Window));
    }
-   else /* NULL hwnd passed in */
+
+   IntSendFocusMessages(pti, Window);
+   TRACE("Focus: %p -> %p\n", hWndPrev, hWnd);
+   Result = hWndPrev && IntIsWindow(hWndPrev) ? hWndPrev : NULL;
+
+Cleanup:
+   if (pwndTop)
    {
-      if (co_HOOK_CallHooks( WH_CBT, HCBT_SETFOCUS, (WPARAM)0, (LPARAM)hWndPrev))
-      {
-         ERR("SetFocus: 2 WH_CBT Call Hook return!\n");
-         return 0;
-      }
-      //ERR("SetFocus: Set Focus NULL\n");
-      /* set the current thread focus window null */
-      IntSendFocusMessages( pti, NULL);
+      UserDerefObjectCo(pwndTop);
    }
-   return hWndPrev ? (IntIsWindow(hWndPrev) ? hWndPrev : 0) : 0;
+   IntDereferenceMessageQueue(ThreadQueue);
+   return Result;
 }
 
 HWND FASTCALL
