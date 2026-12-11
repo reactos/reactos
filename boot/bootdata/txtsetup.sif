@@ -87,6 +87,7 @@ FreeSysPartDiskSpace = 450
 [SourceDisksFiles]
 nmidebug.sys = 1,,,,,,x,4,,,,1,4
 sacdrv.sys   = 1,,,,,,x,4,,,,1,4
+acpi.sys     = 1,,,,,,x,4,,,,1,4
 ;uniata.sys   = 1,,,,,,x,4,,,,1,4
 atapi.sys    = 1,,,,,,x,4,,,,1,4
 buslogic.sys = 1,,,,,,x,4,,,,1,4
@@ -130,7 +131,6 @@ ntfs.sys     = 1,,,,,,x,4,,,,1,4
 ramdisk.sys  = 1,,,,,,x,4,,,,1,4
 pciide.sys   = 1,,,,,,x,4,,,,1,4
 pciidex.sys  = 1,,,,,,,4,,,,1,4
-pcix.sys     = 1,,,,,,,4,,,,1,4
 pcmcia.sys   = 1,,,,,,,4,,,,1,4
 swenum.sys   = 1,,,,,,,4,,,,1,4
 ntdll.dll    = 1,,,,,,,2,,,,1,2
@@ -142,11 +142,7 @@ wdfldr.sys   = 1,,,,,,,4,,,,1,4
 wdf01000.sys = 1,,,,,,x,4,,,,1,4
 
 [SourceDisksFiles.x86]
-acpi.sys     = 1,,,,,,,4,1,,,1,4
 legide.sys   = 1,,,,,,,4,,,,1,4
-
-[SourceDisksFiles.amd64]
-acpi.sys     = 1,,,,,,x,4,,,,1,4
 
 ;
 ; The [SystemPartitionFiles] section lists all the files
