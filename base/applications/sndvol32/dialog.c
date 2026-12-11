@@ -481,9 +481,9 @@ EnumConnectionsCallback(
     /* See if we have a registry entry for this DeviceName, LineName, and
      * ControlName. Line and Control names match for any main volume control. */
     RegistryExists = ReadLineConfig(PrefContext->DeviceName,
-                                     LineName,
-                                     LineName,
-                                     &Flags);
+                                    LineName,
+                                    LineName,
+                                    &Flags);
 
     /* Get the specific Control Name Flags. */
     fReadLineConfig = ReadLineConfig(PrefContext->DeviceName,
