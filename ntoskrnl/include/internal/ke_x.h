@@ -1393,9 +1393,52 @@ KxQueueReadyThread(IN PKTHREAD Thread,
 }
 
 //
+// This routine adds the processor to the idle summary when
+// the idle thread is selected to run.
+//
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Prcb->PrcbLock)
+#endif
+FORCEINLINE
+VOID
+KiSetProcessorIdle(_In_ PKPRCB Prcb)
+{
+#ifdef CONFIG_SMP
+    InterlockedBitTestAndSetAffinity(&KiIdleSummary, Prcb->Number);
+#else
+    KiIdleSummary |= Prcb->SetMember;
+#endif
+}
+
+//
+// This routine removes the processor from the idle summary when
+// a non-idle thread is selected to run.
+//
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Prcb->PrcbLock)
+#endif
+FORCEINLINE
+VOID
+KiClearProcessorIdle(_In_ PKPRCB Prcb)
+{
+#ifdef CONFIG_SMP
+    if (ReadULongPtrNoFence(&KiIdleSummary) & Prcb->SetMember)
+    {
+        InterlockedBitTestAndResetAffinity(&KiIdleSummary, Prcb->Number);
+    }
+#else
+    UNREFERENCED_PARAMETER(Prcb);
+    KiIdleSummary = 0;
+#endif
+}
+
+//
 // This routine scans for an appropriate ready thread to select at the
 // given priority and for the given CPU.
 //
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Prcb->PrcbLock)
+#endif
 FORCEINLINE
 PKTHREAD
 KiSelectReadyThread(IN KPRIORITY Priority,
@@ -1433,6 +1476,9 @@ KiSelectReadyThread(IN KPRIORITY Priority,
         /* The list is empty now, reset the ready summary */
         Prcb->ReadySummary ^= PRIORITY_MASK(HighPriority);
     }
+
+    /* The selected thread will run or go on standby */
+    KiClearProcessorIdle(Prcb);
 
     /* Sanity check and return the thread */
 Quickie:

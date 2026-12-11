@@ -12,14 +12,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#ifdef _WIN64
-# define InterlockedOrSetMember(Destination, SetMember) \
-    InterlockedOr64((PLONG64)Destination, SetMember);
-#else
-# define InterlockedOrSetMember(Destination, SetMember) \
-    InterlockedOr((PLONG)Destination, SetMember);
-#endif
-
 /* GLOBALS *******************************************************************/
 
 KAFFINITY KiIdleSummary;
@@ -146,6 +138,51 @@ KiSelectNextProcessor(
 #endif
 
 /**
+ * @brief Checks whether a processor is idle or is about to switch to idle
+ *        because its current thread must migrate.
+ */
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Prcb->PrcbLock)
+#endif
+static
+BOOLEAN
+KiIsProcessorIdle(_In_ PKPRCB Prcb)
+{
+    PKTHREAD CurrentThread = Prcb->CurrentThread;
+    PKTHREAD NextThread = Prcb->NextThread;
+
+    /* NextThread reserves the processor for a non-idle thread */
+    if (NextThread && (NextThread != Prcb->IdleThread))
+    {
+        return FALSE;
+    }
+
+    if (CurrentThread == Prcb->IdleThread)
+    {
+        /* IdleThread runs processor initialization before its bit is set in KiIdleSummary */
+        return (ReadULongPtrNoFence(&KiIdleSummary) & Prcb->SetMember) != 0;
+    }
+
+    /* A pending switch to idle needs no priority check if the current thread must migrate */
+    return NextThread && !(CurrentThread->Affinity & Prcb->SetMember);
+}
+
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Prcb->PrcbLock)
+#endif
+static
+VOID
+KiSetStandbyThread(
+    _Inout_ PKPRCB Prcb,
+    _Inout_ PKTHREAD Thread)
+{
+    ASSERT(Thread != Prcb->IdleThread);
+    KiClearProcessorIdle(Prcb);
+    Thread->State = Standby;
+    Prcb->NextThread = Thread;
+}
+
+/**
  * @brief Schedule a single deferred ready thread.
  *
  * @param[in,out] Thread
@@ -165,7 +202,10 @@ KiDeferredReadySingleThread(_Inout_ PKTHREAD Thread)
     BOOLEAN Preempted;
     ULONG Processor;
     KPRIORITY OldPriority;
+    KPRIORITY MinimumPriority;
+    PKTHREAD CurrentThread;
     PKTHREAD NextThread;
+    PKTHREAD StandbyThread = NULL;
 
     /* Sanity checks */
     ASSERT(Thread->State == DeferredReady);
@@ -313,25 +353,9 @@ KiDeferredReadySingleThread(_Inout_ PKTHREAD Thread)
 
     Thread->NextProcessor = Processor;
 
-#ifndef CONFIG_SMP
-    /* Check if we have an idle summary */
-    if (KiIdleSummary)
-    {
-        /* Clear it and set this thread as the next one */
-        KiIdleSummary = 0;
-        Thread->State = Standby;
-        Prcb->NextThread = Thread;
-
-        /* Release the locks before the thread can run */
-        KiReleaseThreadLock(Thread);
-        KiReleasePrcbLock(Prcb);
-        return NULL;
-    }
-#endif // !CONFIG_SMP
-
     /* Get the next scheduled thread */
     NextThread = Prcb->NextThread;
-    if (NextThread)
+    if (NextThread && (NextThread != Prcb->IdleThread))
     {
         /* Sanity check */
         ASSERT(NextThread->State == Standby);
@@ -343,8 +367,7 @@ KiDeferredReadySingleThread(_Inout_ PKTHREAD Thread)
             NextThread->Preempted = TRUE;
 
             /* Put this one as the next one */
-            Thread->State = Standby;
-            Prcb->NextThread = Thread;
+            KiSetStandbyThread(Prcb, Thread);
 
             /* Set it in deferred ready mode */
             NextThread->State = DeferredReady;
@@ -356,52 +379,66 @@ KiDeferredReadySingleThread(_Inout_ PKTHREAD Thread)
     }
     else
     {
-        /* Set the next thread as the current thread */
-        NextThread = Prcb->CurrentThread;
-        if (OldPriority > NextThread->Priority)
+        CurrentThread = Prcb->CurrentThread;
+        if (KiIsProcessorIdle(Prcb))
         {
-            /* Preempt it if it's already running */
-            if (NextThread->State == Running) NextThread->Preempted = TRUE;
-
-            /* Set the thread on standby and as the next thread */
-            Thread->State = Standby;
-            Prcb->NextThread = Thread;
-
-            /* Release the locks before the thread can run */
-            KiReleaseThreadLock(Thread);
-            KiReleasePrcbLock(Prcb);
-
-            /* Check if we're running on another CPU */
-            if (KeGetCurrentProcessorNumber() != Processor)
+            /*
+             * Check for higher priority ready threads and give a preempted
+             * thread precedence over threads of equal priority
+             */
+            MinimumPriority = Preempted ? OldPriority + 1 : OldPriority;
+            if (MinimumPriority <= HIGH_PRIORITY)
             {
-                /* We are, send an IPI */
-                KiIpiSend(AFFINITY_MASK(Processor), IPI_DPC);
+                StandbyThread = KiSelectReadyThread(MinimumPriority, Prcb);
             }
-            return NULL;
+
+            if (!StandbyThread)
+            {
+                StandbyThread = Thread;
+            }
+        }
+        else if (OldPriority > CurrentThread->Priority)
+        {
+            /* Preempted puts the running thread at the head of its ready queue */
+            if ((CurrentThread != Prcb->IdleThread) &&
+                (CurrentThread->State == Running))
+            {
+                CurrentThread->Preempted = TRUE;
+            }
+            StandbyThread = Thread;
         }
     }
 
-    /* Sanity check */
-    ASSERT((OldPriority >= 0) && (OldPriority <= HIGH_PRIORITY));
+    if (StandbyThread)
+    {
+        KiSetStandbyThread(Prcb, StandbyThread);
+    }
 
-    /* Set this thread as ready */
-    Thread->State = Ready;
-    Thread->WaitTime = KeTickCount.LowPart;
+    /* Queue Thread here if NextThread was selected from the ready queue */
+    if (StandbyThread != Thread)
+    {
+        /* Sanity check */
+        ASSERT((OldPriority >= 0) && (OldPriority <= HIGH_PRIORITY));
+        ASSERT(OldPriority == Thread->Priority);
 
-    /* Insert this thread in the appropriate order */
-    Preempted ? InsertHeadList(&Prcb->DispatcherReadyListHead[OldPriority],
-                               &Thread->WaitListEntry) :
-                InsertTailList(&Prcb->DispatcherReadyListHead[OldPriority],
-                               &Thread->WaitListEntry);
+        /* Set this thread as ready */
+        Thread->State = Ready;
+        Thread->WaitTime = KeTickCount.LowPart;
 
-    /* Update the ready summary */
-    Prcb->ReadySummary |= PRIORITY_MASK(OldPriority);
+        /* Insert this thread in the appropriate order */
+        Preempted ? InsertHeadList(&Prcb->DispatcherReadyListHead[OldPriority],
+                                   &Thread->WaitListEntry) :
+                    InsertTailList(&Prcb->DispatcherReadyListHead[OldPriority],
+                                   &Thread->WaitListEntry);
 
-    /* Sanity check */
-    ASSERT(OldPriority == Thread->Priority);
+        Prcb->ReadySummary |= PRIORITY_MASK(OldPriority);
+    }
 
     KiReleaseThreadLock(Thread);
     KiReleasePrcbLock(Prcb);
+
+    /* Request a dispatch interrupt on the target processor for a new standby thread */
+    KiRescheduleThread(StandbyThread != NULL, Processor);
     return NULL;
 }
 
@@ -431,7 +468,7 @@ KiSelectNextThread(IN PKPRCB Prcb)
         Thread = Prcb->IdleThread;
 
         /* Enable idle scheduling */
-        InterlockedOrSetMember(&KiIdleSummary, Prcb->SetMember);
+        KiSetProcessorIdle(Prcb);
         Prcb->IdleSchedule = TRUE;
 
         /* FIXME: SMT support */
@@ -480,7 +517,7 @@ KiSwapThread(IN PKTHREAD CurrentThread,
         else
         {
             /* Set the idle summary */
-            InterlockedOrSetMember(&KiIdleSummary, Prcb->SetMember);
+            KiSetProcessorIdle(Prcb);
 
             /* Schedule the idle thread */
             NextThread = Prcb->IdleThread;
