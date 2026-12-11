@@ -110,6 +110,31 @@ UpdateShellHook(PWND Window)
    }
 }
 
+static
+BOOL
+co_IntRaiseForegroundWindow(
+    _In_ PWND Window,
+    _In_ LPARAM NcActivateParam)
+{
+    HWND hWnd = UserHMGetHandle(Window);
+
+    co_IntSendMessage(hWnd, WM_NCACTIVATE, TRUE, NcActivateParam);
+    if (!VerifyWnd(Window) || UserGetForegroundWindow() != hWnd)
+    {
+        return FALSE;
+    }
+
+    UpdateShellHook(Window);
+    if (!VerifyWnd(Window) || UserGetForegroundWindow() != hWnd)
+    {
+        return FALSE;
+    }
+
+    /* Honor activation requests from WM_WINDOWPOSCHANGING */
+    co_WinPosSetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    return UserGetForegroundWindow() == hWnd;
+}
+
 BOOL FASTCALL
 co_IntSendDeactivateMessages(HWND hWndPrev, HWND hWnd, BOOL Clear)
 {
@@ -374,15 +399,13 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
           // Same Active and Wnd.
           if ( pmq->spwndActive == Wnd )
           {
-              WPARAM wParam = (Wnd->head.pti->MessageQueue == UserForegroundQueue);
-
-              co_IntSendMessage( UserHMGetHandle(Wnd), WM_NCACTIVATE, wParam, 0);
-
-              if (wParam)
+              if (Wnd->head.pti->MessageQueue == UserForegroundQueue)
               {
-                  UpdateShellHook(Wnd);
-
-                  co_WinPosSetWindowPos(Wnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
+                  co_IntRaiseForegroundWindow(Wnd, 0);
+              }
+              else
+              {
+                  co_IntSendMessage(UserHMGetHandle(Wnd), WM_NCACTIVATE, FALSE, 0);
               }
           }
           else // Not the same, set the active Wnd.
@@ -402,11 +425,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
 
            UserRefObjectCo(Wnd, &Ref);
 
-           co_IntSendMessage( UserHMGetHandle(Wnd), WM_NCACTIVATE, TRUE, 0);
-
-           UpdateShellHook(Wnd);
-
-           co_WinPosSetWindowPos(Wnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
+           co_IntRaiseForegroundWindow(Wnd, 0);
 
            UserDerefObjectCo(Wnd);
       }
@@ -914,11 +933,10 @@ co_IntSetForegroundMessageQueue(
           {
               if (pumq->spwndActive == Wnd)
               {
-                 co_IntSendMessage( UserHMGetHandle(Wnd), WM_NCACTIVATE, TRUE, (LPARAM)UserHMGetHandle(Wnd));
-
-                 UpdateShellHook(Wnd);
-
-                 co_WinPosSetWindowPos(Wnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
+                 if (!co_IntRaiseForegroundWindow(Wnd, (LPARAM)UserHMGetHandle(Wnd)))
+                 {
+                    goto Cleanup;
+                 }
               }
               else
               {

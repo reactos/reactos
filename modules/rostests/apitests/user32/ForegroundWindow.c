@@ -28,6 +28,9 @@ typedef struct FOREGROUND_THREAD
 static const WCHAR ClassName[] = L"ForegroundWindowTest";
 static HWND VetoWindow;
 static HWND DestroyOnActivate;
+static HWND SelectDesktopOnNcActivate;
+static HWND WatchWindowPosition;
+static LONG PositionChanges;
 static HWND ReenterInActivationHook;
 static HWND ReenterOnActivate;
 static HWND ReenterTarget;
@@ -65,6 +68,18 @@ ForegroundProc(
         DestroyOnActivate = NULL;
         DestroyWindow(Window);
         return TRUE;
+    }
+
+    if (Message == WM_NCACTIVATE && WParam && Window == SelectDesktopOnNcActivate)
+    {
+        SelectDesktopOnNcActivate = NULL;
+        SetForegroundWindow(GetDesktopWindow());
+        WatchWindowPosition = Window;
+    }
+
+    if (Message == WM_WINDOWPOSCHANGING && Window == WatchWindowPosition)
+    {
+        InterlockedIncrement(&PositionChanges);
     }
 
     if (Message == WM_ACTIVATE && LOWORD(WParam) != WA_INACTIVE &&
@@ -449,6 +464,7 @@ CheckQueuedBackgroundActivation(
 {
     GUITHREADINFO Info = {0};
     BOOL Ret;
+    BOOL BackgroundActive = FALSE;
 
     SetForegroundWindow(Window);
     if (!WaitForForeground(Window))
@@ -474,8 +490,9 @@ CheckQueuedBackgroundActivation(
     if (FlushForegroundEvents(Thread))
     {
         Info.cbSize = sizeof(Info);
-        Ret = GetGUIThreadInfo(Thread->ThreadId, &Info);
-        ok(Ret && Info.hwndActive == Thread->Window,
+        BackgroundActive = GetGUIThreadInfo(Thread->ThreadId, &Info) &&
+                           Info.hwndActive == Thread->Window;
+        ok(BackgroundActive,
            "Expected the target to activate in the background, got %p\n", Info.hwndActive);
         ok(GetForegroundWindow() == Window, "The background request changed the foreground window\n");
     }
@@ -483,7 +500,22 @@ CheckQueuedBackgroundActivation(
     {
         ok(FALSE, "The target thread did not process background activation\n");
     }
-    ok(LockSetForegroundWindow(LSFW_UNLOCK), "Could not unlock foreground changes\n");
+    Ret = LockSetForegroundWindow(LSFW_UNLOCK);
+    ok(Ret, "Could not unlock foreground changes\n");
+    if (!Ret || !BackgroundActive)
+    {
+        return;
+    }
+
+    SelectDesktopOnNcActivate = Thread->Window;
+    InterlockedExchange(&PositionChanges, 0);
+    ok(SetForegroundWindow(Thread->Window), "Could not bring the active window to the foreground\n");
+    ok(FlushForegroundEvents(Thread), "Could not flush the target queue\n");
+    ok(SelectDesktopOnNcActivate == NULL, "The target did not receive WM_NCACTIVATE\n");
+    ok(GetForegroundWindow() == NULL, "The target replaced the desktop foreground selection\n");
+    ok(PositionChanges == 0, "The target received %ld position changes after selecting the desktop\n",
+       PositionChanges);
+    SelectDesktopOnNcActivate = WatchWindowPosition = NULL;
 }
 
 static VOID
