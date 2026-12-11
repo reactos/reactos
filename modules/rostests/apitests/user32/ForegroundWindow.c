@@ -30,6 +30,7 @@ static const WCHAR ClassName[] = L"ForegroundWindowTest";
 static HWND VetoWindow;
 static HWND DestroyOnActivate;
 static HWND SelectDesktopOnNcActivate;
+static HWND RestoreOnNcDeactivate;
 static HWND WatchWindowPosition;
 static LONG PositionChanges;
 static HWND ReenterInActivationHook;
@@ -90,6 +91,12 @@ ForegroundProc(
         SelectDesktopOnNcActivate = NULL;
         SetForegroundWindow(GetDesktopWindow());
         WatchWindowPosition = Window;
+    }
+
+    if (Message == WM_NCACTIVATE && !WParam && Window == RestoreOnNcDeactivate)
+    {
+        RestoreOnNcDeactivate = NULL;
+        SetForegroundWindow(Window);
     }
 
     if (Message == WM_WINDOWPOSCHANGING && Window == WatchWindowPosition)
@@ -534,6 +541,38 @@ CheckQueuedBackgroundActivation(
 }
 
 static VOID
+CheckForegroundRestoredOnDeactivation(
+    _In_ HWND Window,
+    _In_ FOREGROUND_THREAD *Thread
+)
+{
+    GUITHREADINFO Info = {0};
+    BOOL Ret;
+
+    if (!FlushForegroundEvents(Thread))
+    {
+        ok(FALSE, "Could not flush the target queue before deactivation\n");
+        return;
+    }
+
+    Deactivations = 0;
+    WatchDeactivation = RestoreOnNcDeactivate = Thread->Window;
+    ok(SetForegroundWindow(Window), "Could not request foreground for the main window\n");
+    Ret = FlushForegroundEvents(Thread);
+    ok(Ret, "Could not flush the target queue after deactivation\n");
+    if (Ret)
+    {
+        ok(RestoreOnNcDeactivate == NULL, "The target did not receive WM_NCACTIVATE\n");
+        ok(GetForegroundWindow() == Thread->Window, "Deactivation cleared the restored foreground\n");
+        Info.cbSize = sizeof(Info);
+        Ret = GetGUIThreadInfo(Thread->ThreadId, &Info);
+        ok(Ret && Info.hwndFocus == Thread->Window, "Deactivation cleared the restored focus\n");
+        ok(Deactivations == 0, "The restored window received %lu deactivation messages\n", Deactivations);
+    }
+    WatchDeactivation = RestoreOnNcDeactivate = NULL;
+}
+
+static VOID
 TestQueuedForeground(
     _In_ HWND Window
 )
@@ -654,6 +693,7 @@ TestQueuedForeground(
 
     ok(SetForegroundWindow(Thread.Window), "Could not request foreground again\n");
     ok(WaitForForeground(Thread.Window), "The new foreground request did not activate its window\n");
+    CheckForegroundRestoredOnDeactivation(Window, &Thread);
     CheckQueuedBackgroundActivation(Window, &Thread);
 
 Cleanup:

@@ -135,8 +135,12 @@ co_IntRaiseForegroundWindow(
     return UserGetForegroundWindow() == hWnd;
 }
 
+static
 BOOL FASTCALL
-co_IntSendDeactivateMessages(HWND hWndPrev, HWND hWnd, BOOL Clear)
+co_IntSendDeactivateMessages(HWND hWndPrev,
+                             HWND hWnd,
+                             BOOL Clear,
+                             PUSER_MESSAGE_QUEUE BackgroundQueue)
 {
    USER_REFERENCE_ENTRY RefPrev;
    PWND WndPrev;
@@ -149,12 +153,20 @@ co_IntSendDeactivateMessages(HWND hWndPrev, HWND hWnd, BOOL Clear)
 
       if (co_IntSendMessage(hWndPrev, WM_NCACTIVATE, FALSE, lParam))
       {
-         co_IntSendMessage(hWndPrev, WM_ACTIVATE,
-                    MAKEWPARAM(WA_INACTIVE, (WndPrev->style & WS_MINIMIZE) != 0),
-                    (LPARAM)hWnd);
+         if (!BackgroundQueue ||
+             (!BackgroundQueue->Desktop && BackgroundQueue->spwndActive == WndPrev))
+         {
+            co_IntSendMessage(hWndPrev,
+                              WM_ACTIVATE,
+                              MAKEWPARAM(WA_INACTIVE, (WndPrev->style & WS_MINIMIZE) != 0),
+                              (LPARAM)hWnd);
 
-         if (WndPrev && Clear)
-            WndPrev->state &= ~(WNDS_ACTIVEFRAME|WNDS_HASCAPTION);
+            if (Clear &&
+                (!BackgroundQueue || (!BackgroundQueue->Desktop && BackgroundQueue->spwndActive == WndPrev)))
+            {
+               WndPrev->state &= ~(WNDS_ACTIVEFRAME|WNDS_HASCAPTION);
+            }
+         }
       }
       else
       {
@@ -201,6 +213,15 @@ VOID IntFocusSetInputContext(PWND pWnd, BOOL bActivate, BOOL bCallback)
     UserDerefObjectCo(pImeWnd);
 }
 
+static
+BOOL
+IntCanDeactivateQueue(
+    _In_ PTHREADINFO Thread,
+    _In_ PUSER_MESSAGE_QUEUE Queue)
+{
+    return Thread->MessageQueue == Queue && !Queue->Desktop;
+}
+
 //
 // Deactivating the foreground message queue.
 //
@@ -209,13 +230,15 @@ VOID IntFocusSetInputContext(PWND pWnd, BOOL bActivate, BOOL bCallback)
 BOOL FASTCALL
 IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
 {
-   USER_REFERENCE_ENTRY Ref;
+   USER_REFERENCE_ENTRY Ref, RefPrev;
+   PUSER_MESSAGE_QUEUE Queue = pti->MessageQueue;
    PTHREADINFO ptiPrev;
-   PWND pwndPrev;
+   PWND pwndPrev = NULL;
    BOOL InAAPM = FALSE;
+   BOOL Ret = TRUE;
    PTHREADINFO ptiCurrent = PsGetCurrentThreadWin32Thread();
 
-   if ( !pti->MessageQueue->spwndActive )
+   if (!Queue->spwndActive || Queue->Desktop)
    {
       TRACE("IDAW E : Nothing to do, Active is NULL! pti 0x%p tid 0x%p\n",pti,tid);
       return TRUE;
@@ -223,6 +246,7 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
 
    TRACE("IDAW : pti 0x%p tid 0x%p\n",pti,tid);
 
+   IntReferenceMessageQueue(Queue);
    if (ptiCurrent != pti)
    {
       IntReferenceThreadInfo(pti);
@@ -238,14 +262,19 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
    //
    // Check for Capture and release it.
    //
-   if ( pti->MessageQueue->spwndCapture )
+   if (Queue->spwndCapture)
    {
       MSG msg;
-      PWND pwndCapture = pti->MessageQueue->spwndCapture;
+      PWND pwndCapture = Queue->spwndCapture;
 
       UserRefObjectCo(pwndCapture, &Ref);
       co_IntSendMessage(UserHMGetHandle(pwndCapture), WM_CANCELMODE, 0, 0);
       UserDerefObjectCo(pwndCapture);
+
+      if (!IntCanDeactivateQueue(pti, Queue))
+      {
+         goto Cleanup;
+      }
 
       /* Generate mouse move message */
       msg.message = WM_MOUSEMOVE;
@@ -253,31 +282,35 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
       msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
       msg.pt = gpsi->ptCursor;
       co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+      if (!IntCanDeactivateQueue(pti, Queue))
+      {
+         goto Cleanup;
+      }
    }
 
    //
    // Check for Active and release it.
    //
-   if ( pti->MessageQueue->spwndActive )
+   pwndPrev = Queue->spwndActive;
+   if (pwndPrev)
    {
-      pwndPrev = pti->MessageQueue->spwndActive;
+      UserRefObjectCo(pwndPrev, &RefPrev);
       ptiPrev = pwndPrev->head.pti;
 
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, TRUE))
+      Ret = co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, TRUE, Queue);
+      if (!Ret || !IntCanDeactivateQueue(pti, Queue))
       {
-         if (InAAPM) pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
-         if (ptiCurrent != pti)
-         {
-            IntDereferenceThreadInfo(pti);
-            IntDereferenceThreadInfo(ptiCurrent);
-         }
-         return FALSE;
+         goto Cleanup;
       }
 
-      if ( pti->MessageQueue->spwndActive == pwndPrev )
+      if (Queue->spwndActive == pwndPrev)
       {
-          pti->MessageQueue->spwndActivePrev = pwndPrev;
-          pti->MessageQueue->spwndActive     = NULL;
+          Queue->spwndActivePrev = pwndPrev;
+          Queue->spwndActive = NULL;
+      }
+      else if (Queue->spwndActive)
+      {
+          goto Cleanup;
       }
 
       if (ptiPrev->TIF_flags & TIF_INCLEANUP) ptiPrev = NULL;
@@ -285,7 +318,6 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
    else
    {
       ptiPrev = pti;
-      pwndPrev = (PWND)-1; // Avoid zero Active window.
    }
 
    if ( ptiPrev )
@@ -309,6 +341,10 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
                  UserRefObjectCo(cWindow, &Ref);
                  co_IntSendMessage(*phWnd, WM_ACTIVATEAPP, FALSE, (LPARAM)tid);
                  UserDerefObjectCo(cWindow);
+                 if (!IntCanDeactivateQueue(pti, Queue))
+                 {
+                    break;
+                 }
                }
             }
          }
@@ -316,44 +352,49 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
       }
    }
 
+   if (!IntCanDeactivateQueue(pti, Queue))
+   {
+      goto Cleanup;
+   }
+
    //
    // Now check for a change (Bounce), if Active same as previous window, release it too.
    //
-   if ( pti->MessageQueue->spwndActive == pwndPrev )
+   if (pwndPrev && Queue->spwndActive == pwndPrev)
    {
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, FALSE))
+      Ret = co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, FALSE, Queue);
+      if (!Ret || !IntCanDeactivateQueue(pti, Queue))
       {
-         if (InAAPM) pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
-         if (ptiCurrent != pti)
-         {
-            IntDereferenceThreadInfo(pti);
-            IntDereferenceThreadInfo(ptiCurrent);
-         }
-         return FALSE;
+         goto Cleanup;
       }
 
-      if ( pti->MessageQueue->spwndActive == pwndPrev )
+      if (Queue->spwndActive == pwndPrev)
       {
-          pti->MessageQueue->spwndActivePrev = pwndPrev;
-          pti->MessageQueue->spwndActive     = NULL;
+          Queue->spwndActivePrev = pwndPrev;
+          Queue->spwndActive = NULL;
       }
+   }
+
+   if (Queue->spwndActive)
+   {
+      goto Cleanup;
    }
 
    //
    // Check for Focus and release it.
    //
-   if ( pti->MessageQueue->spwndFocus )
+   if (Queue->spwndFocus)
    {
-      PWND pwndFocus = pti->MessageQueue->spwndFocus;
+      PWND pwndFocus = Queue->spwndFocus;
 
       //
       // Fix win.c:test_SetForegroundWindow:SetActiveWindow(0)!
       //
-      pti->MessageQueue->spwndFocus = NULL; // Null out Focus.
+      Queue->spwndFocus = NULL;
 
       UserRefObjectCo(pwndFocus, &Ref);
       co_IntSendMessage(UserHMGetHandle(pwndFocus), WM_KILLFOCUS, 0, 0);
-      if (IS_IMM_MODE())
+      if (IS_IMM_MODE() && IntCanDeactivateQueue(pti, Queue))
       {
          IntFocusSetInputContext(pwndFocus, FALSE, FALSE);
       }
@@ -361,15 +402,24 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
    }
 
    /* Check for keyboard modifiers and release them (CORE-14768) */
-   MsqReleaseModifierKeys(pti->MessageQueue);
+   if (IntCanDeactivateQueue(pti, Queue))
+   {
+      MsqReleaseModifierKeys(Queue);
+   }
 
+Cleanup:
+   if (pwndPrev)
+   {
+      UserDerefObjectCo(pwndPrev);
+   }
+   IntDereferenceMessageQueue(Queue);
    if (InAAPM) pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
    if (ptiCurrent != pti)
    {
       IntDereferenceThreadInfo(pti);
       IntDereferenceThreadInfo(ptiCurrent);
    }
-   return TRUE;
+   return Ret;
 }
 
 //
@@ -1195,7 +1245,7 @@ co_IntSetActiveWindow(
    if (WndPrev)
    {
       if (ThreadQueue == UserForegroundQueue) UserFgSetPreviousQueue(ThreadQueue);
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE))
+      if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE, NULL))
       {
          goto Cleanup;
       }
