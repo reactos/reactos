@@ -622,7 +622,7 @@ RebuildMixerWindowControls(PPREFERENCES_CONTEXT PrefContext)
     {
         DeleteMixerWindowControls(PrefContext->MixerWindow);
 
-        /* load new mixer controls */
+        /* Load new mixer controls */
         LoadDialogCtrls(PrefContext);
     }
 

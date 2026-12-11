@@ -1056,10 +1056,10 @@ LoadDialogCtrls(
         ShowWindow(hDlgCtrl, SW_HIDE);
     }
 
-    /* get line name */
+    /* Get line name */
     if (GetDlgItemText(PrefContext->MixerWindow->hWnd, IDC_LINE_NAME, DestinationName, MIXER_LONG_NAME_CHARS) == 0)
     {
-        /* failed to retrieve LineName id */
+        /* Failed to retrieve LineName id */
         DPRINT("Failed to retrieve id\n");
         return FALSE;
     }
@@ -1070,7 +1070,7 @@ LoadDialogCtrls(
                                      DestinationName,
                                      &Flags);
 
-    /* check if proper registry key is found in the registry.
+    /* Check if proper registry key is found in the registry.
      * If found we have aleady saved the initial settings,
      * so just return FALSE. */
     if (fReadLineConfig)
@@ -1083,15 +1083,15 @@ LoadDialogCtrls(
     /* Confirm LineNames OK for Modified Count */
     for(Index = 0; Index < Count; Index++)
     {
-        /* set to empty */
+        /* Set to empty */
         LineName[0] = L'\0';
 
         wID = (Index + 1) * IDC_LINE_NAME;
 
-        /* get line name */
+        /* Get line name */
         if (GetDlgItemText(PrefContext->MixerWindow->hWnd, wID, LineName, MIXER_LONG_NAME_CHARS) == 0)
         {
-            /* failed to retrieve id */
+            /* Failed to retrieve id */
             DPRINT("Failed to retrieve id\n");
         }
 
@@ -1103,33 +1103,33 @@ LoadDialogCtrls(
     Count = ModifiedCount;
     PrefContext->MixerWindow->DialogCount = Count;
 
-    /* allocate line states array */
+    /* Allocate line states array */
     LineStates = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SNDVOL_REG_LINESTATE) * Count);
     if (LineStates == NULL)
     {
-        /* failed to allocate line states array */
+        /* Failed to allocate line states array */
         DPRINT("Failed to allocate line state array\n");
         return FALSE;
     }
 
     for(Index = 0; Index < Count; Index++)
     {
-        /* set to empty */
+        /* Set to empty */
         LineName[0] = L'\0';
 
         wID = (Index + 1) * IDC_LINE_NAME;
 
-        /* get line name */
+        /* Get line name */
         if (GetDlgItemText(PrefContext->MixerWindow->hWnd, wID, LineName, MIXER_LONG_NAME_CHARS) == 0)
         {
-            /* failed to retrieve id */
+            /* Failed to retrieve id */
             DPRINT("Failed to retrieve id\n");
         }
 
-        /* make sure it is null terminated */
+        /* Make sure it is null terminated */
         LineName[MIXER_LONG_NAME_CHARS-1] = L'\0';
 
-        /* show first destination (normally speaker) and 5 others as default.
+        /* Show first destination (normally speaker) and 5 others as default.
          * https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/systray-and-sndvol32 */
         if (Index == 0 || (wcsncmp(LineName, L"Wave", 4) == 0) ||
             wcsncmp(LineName, L"CD Audio", 7) == 0 ||
@@ -1140,16 +1140,16 @@ LoadDialogCtrls(
         else
             Flags = 4;
 
-        /* copy line name */
+        /* Copy line name */
         wcscpy(LineStates[Index].LineName, LineName);
 
-        /* store flags */
+        /* Store flags */
         LineStates[Index].Flags = Flags;
     }
 
     WriteLineConfig(PrefContext->DeviceName, DestinationName, LineStates, sizeof(SNDVOL_REG_LINESTATE) * Count);
 
-    /* free line states */
+    /* Free line states */
     HeapFree(GetProcessHeap(), 0, LineStates);
 
     /* We just initialized the registry, so return TRUE */
