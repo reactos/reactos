@@ -1985,6 +1985,84 @@ UacpiNtIrqFindSuitableRange(
     return TRUE;
 }
 
+/**
+ * @brief Whether the PCI driver owns a PDO whose interrupt is an INTx pin.
+ *
+ * An IDE controller with both channels in compatibility mode drives the ISA lines instead.
+ */
+static
+BOOLEAN
+NTAPI
+UacpiNtIrqIsPciDevice(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    INT_ROUTE_INTERFACE_STANDARD Route;
+    PDEVICE_OBJECT ParentPdo;
+    ROUTING_TOKEN Token;
+    NTSTATUS Status;
+    ULONG ClassDword;
+    ULONG Bus;
+    ULONG Slot;
+    UCHAR Line;
+    UCHAR Pin;
+    UCHAR BaseClass = 0;
+    UCHAR SubClass = 0;
+    UCHAR Flags;
+
+    if (!NT_SUCCESS(UacpiNtQueryRouteInterface(&Route)))
+        return FALSE;
+
+    /* Only a PDO of the PCI driver, or a slot a legacy driver claimed, has routing */
+    Status = Route.GetInterruptRouting(Pdo, &Bus, &Slot, &Line, &Pin, &BaseClass, &SubClass,
+                                       &ParentPdo, &Token, &Flags);
+
+    if (Route.InterfaceDereference)
+        Route.InterfaceDereference(Route.Context);
+
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    if (BaseClass != PCI_CLASS_MASS_STORAGE_CTLR || SubClass != PCI_SUBCLASS_MSC_IDE_CTLR)
+        return TRUE;
+
+    if (!NT_SUCCESS(UacpiNtReadPciConfig(Pdo, UACPINT_PCI_CLASS_DWORD, &ClassDword, sizeof(ClassDword))))
+        return TRUE;
+
+    /* ProgIf bits 0 and 2 put the primary and secondary channel in native mode */
+    return ((ClassDword >> 8) & 0x05) != 0;
+}
+
+/*
+ * A PCI function's boot line is left unreserved: its real placement follows
+ * the _PRT and sets the triggering. Other boot lines keep their firmware
+ * triggering, as a placement would.
+ */
+static
+VOID
+NTAPI
+UacpiNtIrqAddAllocation(
+    _In_ PARBITER_INSTANCE Arbiter,
+    _Inout_ PARBITER_ALLOCATION_STATE State)
+{
+    if ((State->Flags & ARBITER_STATE_FLAG_BOOT) &&
+        State->Entry &&
+        State->Entry->PhysicalDeviceObject &&
+        State->Start < UACPINT_MSI_GSIV_BASE)
+    {
+        if (UacpiNtIrqIsPciDevice(State->Entry->PhysicalDeviceObject))
+        {
+            DPRINT("uACPI-NT: PDO %p boot GSIV %lu not reserved, PCI\n",
+                   State->Entry->PhysicalDeviceObject,
+                   (ULONG)State->Start);
+            return;
+        }
+
+        UacpiNtNotePlacedTriggering(State);
+    }
+
+    ArbiterLibAddAllocation(Arbiter, State);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -2203,6 +2281,7 @@ UacpiNtIrqArbiterInitialize(
     UacpiNtIrqArbiter.PreprocessEntry = UacpiNtIrqPreprocessEntry;
     UacpiNtIrqArbiter.GetNextAllocationRange = UacpiNtIrqGetNextAllocationRange;
     UacpiNtIrqArbiter.FindSuitableRange = UacpiNtIrqFindSuitableRange;
+    UacpiNtIrqArbiter.AddAllocation = UacpiNtIrqAddAllocation;
     UacpiNtIrqArbiter.CommitAllocation = UacpiNtIrqCommitAllocation;
     UacpiNtIrqArbiter.TestAllocation = UacpiNtIrqTestAllocation;
     UacpiNtIrqArbiter.RollbackAllocation = UacpiNtIrqRollbackAllocation;
