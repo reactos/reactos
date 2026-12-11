@@ -250,9 +250,10 @@ VOID
 FASTCALL
 KiExitDispatcher(KIRQL OldIrql);
 
+_Requires_lock_not_held_(Thread->ThreadLock)
 VOID
 FASTCALL
-KiDeferredReadyThread(IN PKTHREAD Thread);
+KiDeferredReadyThread(_Inout_ PKTHREAD Thread);
 
 PKTHREAD
 FASTCALL

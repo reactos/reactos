@@ -145,9 +145,21 @@ KiSelectNextProcessor(
 #define KiSelectNextProcessor(Thread) 0
 #endif
 
-VOID
-FASTCALL
-KiDeferredReadyThread(IN PKTHREAD Thread)
+/**
+ * @brief Schedule a single deferred ready thread.
+ *
+ * @param[in,out] Thread
+ *     The thread in the DeferredReady state.
+ *
+ * @return A thread to be scheduled next if a standby thread was preempted.
+ *         Otherwise, NULL.
+ *
+ * @post Both the thread and PRCB locks are released before returning.
+ */
+_Requires_lock_not_held_(Thread->ThreadLock)
+static
+PKTHREAD
+KiDeferredReadySingleThread(_Inout_ PKTHREAD Thread)
 {
     PKPRCB Prcb;
     BOOLEAN Preempted;
@@ -313,7 +325,7 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
         /* Release the locks before the thread can run */
         KiReleaseThreadLock(Thread);
         KiReleasePrcbLock(Prcb);
-        return;
+        return NULL;
     }
 #endif // !CONFIG_SMP
 
@@ -339,8 +351,7 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
             NextThread->DeferredProcessor = Prcb->Number;
             KiReleaseThreadLock(Thread);
             KiReleasePrcbLock(Prcb);
-            KiDeferredReadyThread(NextThread);
-            return;
+            return NextThread;
         }
     }
     else
@@ -366,7 +377,7 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
                 /* We are, send an IPI */
                 KiIpiSend(AFFINITY_MASK(Processor), IPI_DPC);
             }
-            return;
+            return NULL;
         }
     }
 
@@ -391,6 +402,19 @@ KiDeferredReadyThread(IN PKTHREAD Thread)
 
     KiReleaseThreadLock(Thread);
     KiReleasePrcbLock(Prcb);
+    return NULL;
+}
+
+_Requires_lock_not_held_(Thread->ThreadLock)
+VOID
+FASTCALL
+KiDeferredReadyThread(_Inout_ PKTHREAD Thread)
+{
+    /* Ready preempted standby threads iteratively to avoid growing the stack */
+    do
+    {
+        Thread = KiDeferredReadySingleThread(Thread);
+    } while (Thread);
 }
 
 PKTHREAD
