@@ -12,6 +12,7 @@
 #define WM_PAUSE_TEST_PUMP      (WM_APP + 3)
 #define WM_FLUSH_TEST_EVENTS    (WM_APP + 4)
 #define WM_UNUSED_TEST_MESSAGE  (WM_APP + 5)
+#define WM_CREATE_FOCUS_CHILD   (WM_APP + 6)
 #define WM_CREATE_SECOND_WINDOW   (WM_APP + 7)
 #define WM_RESTORE_TEST_FOREGROUND (WM_APP + 8)
 
@@ -56,6 +57,20 @@ ForegroundProc(
     if (Message == WM_QUERY_ACTIVE)
     {
         return (LRESULT)GetActiveWindow();
+    }
+
+    if (Message == WM_CREATE_FOCUS_CHILD)
+    {
+        return (LRESULT)CreateWindowW(ClassName,
+                                      L"Focus child", WS_CHILD | WS_VISIBLE,
+                                      0,
+                                      0,
+                                      50,
+                                      20,
+                                      (HWND)WParam,
+                                      NULL,
+                                      GetModuleHandleW(NULL),
+                                      NULL);
     }
 
     if (Message == WM_CREATE_SECOND_WINDOW)
@@ -657,6 +672,151 @@ Cleanup:
 }
 
 static VOID
+TestQueuedDeactivation(
+    _In_ HWND Window
+)
+{
+    FOREGROUND_THREAD FocusThread = {0};
+    FOREGROUND_THREAD OtherThread = {0};
+    HANDLE Resume;
+    HDESK InputDesktop = NULL;
+    HDESK OtherDesktop = NULL;
+    HWND Child;
+    BOOL Attached = FALSE;
+    BOOL Switched = FALSE;
+    BOOL Posted;
+
+    Resume = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Resume ||
+        !StartForegroundThread(&FocusThread, NULL) ||
+        !StartForegroundThread(&OtherThread, NULL))
+    {
+        ok(FALSE, "Could not start the queued deactivation test\n");
+        goto Cleanup;
+    }
+
+    SetForegroundWindow(Window);
+    if (!WaitForForeground(Window))
+    {
+        ok(FALSE, "Could not make the main window foreground\n");
+        goto Cleanup;
+    }
+
+    Attached = AttachThreadInput(GetCurrentThreadId(), FocusThread.ThreadId, TRUE);
+    ok(Attached, "AttachThreadInput failed: %lu\n", GetLastError());
+    if (!Attached)
+    {
+        goto Cleanup;
+    }
+
+    Child = (HWND)SendMessageW(FocusThread.Window, WM_CREATE_FOCUS_CHILD, (WPARAM)Window, 0);
+    ok(Child != NULL, "Could not create the focus window\n");
+    if (!Child)
+    {
+        goto Cleanup;
+    }
+
+    SetFocus(Child);
+    if (GetFocus() != Child || GetForegroundWindow() != Window)
+    {
+        ok(FALSE, "Could not focus the child of the foreground window\n");
+        goto Cleanup;
+    }
+
+    InputDesktop = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    OtherDesktop = CreateDesktopW(L"QueuedDeactivationDesktop",
+                                  NULL,
+                                  NULL,
+                                  0,
+                                  DESKTOP_ALL_ACCESS,
+                                  NULL);
+    Posted = PostThreadMessageW(FocusThread.ThreadId,
+                                WM_PAUSE_TEST_PUMP,
+                                (WPARAM)FocusThread.Ready,
+                                (LPARAM)Resume);
+    if (!Posted || WaitWithMessages(FocusThread.Ready) != WAIT_OBJECT_0)
+    {
+        ok(FALSE, "Could not pause the thread with focus\n");
+        goto Cleanup;
+    }
+
+    PostMessageW(OtherThread.Window, WM_SELECT_FOREGROUND, 0, 0);
+    if (!WaitForForeground(OtherThread.Window))
+    {
+        ok(FALSE, "The other queue did not become foreground\n");
+        goto Cleanup;
+    }
+
+    /* The deactivation was posted to the child thread */
+    SetForegroundWindow(Window);
+    if (!WaitForForeground(Window))
+    {
+        ok(FALSE, "Could not restore the main foreground window\n");
+        goto Cleanup;
+    }
+
+    /* Switch desktops with POSTEVENT_DAW pending on the original desktop */
+    if (InputDesktop && OtherDesktop)
+    {
+        Switched = SwitchDesktop(OtherDesktop);
+        ok(Switched, "Could not switch away from the restored foreground\n");
+    }
+    else
+    {
+        skip("Desktop switching unavailable during queued deactivation\n");
+    }
+
+    SetEvent(Resume);
+    if (FlushForegroundEvents(&FocusThread))
+    {
+        if (Switched)
+        {
+            Switched = !SwitchDesktop(InputDesktop);
+            ok(!Switched, "Could not return to the original input desktop\n");
+            if (Switched)
+            {
+                goto Cleanup;
+            }
+        }
+        ok(GetForegroundWindow() == Window, "The queued deactivation cleared the foreground window\n");
+        ok(GetFocus() == Child, "The queued deactivation cleared keyboard focus\n");
+    }
+    else
+    {
+        ok(FALSE, "Could not flush the queue after restoring foreground\n");
+    }
+
+Cleanup:
+    if (Switched)
+    {
+        SwitchDesktop(InputDesktop);
+    }
+    if (OtherDesktop)
+    {
+        CloseDesktop(OtherDesktop);
+    }
+    if (InputDesktop)
+    {
+        CloseDesktop(InputDesktop);
+    }
+    if (Resume)
+    {
+        SetEvent(Resume);
+    }
+    if (Attached)
+    {
+        AttachThreadInput(GetCurrentThreadId(), FocusThread.ThreadId, FALSE);
+    }
+    StopForegroundThread(&OtherThread);
+    StopForegroundThread(&FocusThread);
+    if (Resume)
+    {
+        CloseHandle(Resume);
+    }
+    SetForegroundWindow(Window);
+}
+
+static VOID
 TestDesktopSwitch(
     _In_ HWND Window
 )
@@ -769,6 +929,7 @@ START_TEST(ForegroundWindow)
     TestActivation(Window[0], Window[1], Window[2]);
     TestInputAttachment(Window[0]);
     TestQueuedForeground(Window[0]);
+    TestQueuedDeactivation(Window[0]);
     TestDesktopSwitch(Window[0]);
 
 Cleanup:

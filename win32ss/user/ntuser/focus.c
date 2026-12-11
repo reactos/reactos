@@ -885,7 +885,7 @@ co_IntSetForegroundMessageQueue(
 
               Msg.message = WM_ASYNC_SETACTIVEWINDOW;
               Msg.hwnd = hWndPrev;
-              Msg.wParam = (WPARAM)pumqPrev->spwndActive;
+              Msg.wParam = 0;
               Msg.lParam = 0;
               Msg.time = 0;
               //ERR("SFWAMQ : DAW P pti 0x%p tid 0x%p hWndPrev 0x%p\n",ptiPrev,tid,hWndPrev);

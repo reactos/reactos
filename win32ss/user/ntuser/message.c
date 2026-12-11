@@ -896,8 +896,15 @@ static LRESULT handle_internal_events( PTHREADINFO pti, PWND pWnd, DWORD dwQEven
        break;
        case POSTEVENT_DAW:
        {
-          //ERR("HIE : DAW : pti 0x%p tid 0x%p hWndPrev 0x%p\n",pti,ExtraInfo,pMsg->hwnd);
-          IntDeactivateWindow(pti, (HANDLE)ExtraInfo);
+          PUSER_MESSAGE_QUEUE Queue = pti->MessageQueue;
+
+          /* Skip deactivation if the queue is active on any desktop */
+          if (!Queue->Desktop &&
+              Queue->spwndActive &&
+              UserHMGetHandle(Queue->spwndActive) == pMsg->hwnd)
+          {
+              IntDeactivateWindow(pti, (HANDLE)ExtraInfo);
+          }
        }
        break;
     }
