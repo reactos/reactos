@@ -542,6 +542,7 @@ KeStartThread(IN OUT PKTHREAD Thread)
     /* Set the Ideal Processor */
     Thread->IdealProcessor = IdealProcessor;
     Thread->UserIdealProcessor = IdealProcessor;
+    Thread->NextProcessor = IdealProcessor;
 
     /* Lock the Dispatcher Database */
     KiAcquireDispatcherLockAtSynchLevel();

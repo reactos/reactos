@@ -102,39 +102,6 @@ KiFindIdealProcessor(
     BitScanReverseAffinity(&Processor, ProcessorSet);
     return Processor;
 }
-
-static
-ULONG
-KiSelectNextProcessor(
-    _In_ PKTHREAD Thread)
-{
-    KAFFINITY PreferredSet, IdleSet;
-    ULONG Processor;
-
-    /* Start with the affinity */
-    PreferredSet = Thread->Affinity;
-
-    /* If we have matching idle processors, use them */
-    IdleSet = PreferredSet & KiIdleSummary;
-    if (IdleSet != 0)
-    {
-        PreferredSet = IdleSet;
-    }
-
-    /* Check if we can use the ideal processor */
-    if (PreferredSet & AFFINITY_MASK(Thread->IdealProcessor))
-    {
-        return Thread->IdealProcessor;
-    }
-
-    /* Return the first set bit */
-    NT_VERIFY(BitScanForwardAffinity(&Processor, PreferredSet) != FALSE);
-    ASSERT(Processor < KeNumberProcessors);
-
-    return Processor;
-}
-#else
-#define KiSelectNextProcessor(Thread) 0
 #endif
 
 /**
@@ -166,6 +133,170 @@ KiIsProcessorIdle(_In_ PKPRCB Prcb)
     /* A pending switch to idle needs no priority check if the current thread must migrate */
     return NextThread && !(CurrentThread->Affinity & Prcb->SetMember);
 }
+
+#ifdef CONFIG_SMP
+/**
+ * @brief Checks whether a thread of the given priority can run on the processor now.
+ */
+_Requires_lock_held_(Prcb->PrcbLock)
+static
+BOOLEAN
+KiCanScheduleThread(
+    _In_ PKPRCB Prcb,
+    _In_ KPRIORITY Priority)
+{
+    PKTHREAD Thread;
+
+    if (KiIsProcessorIdle(Prcb))
+    {
+        return TRUE;
+    }
+
+    Thread = Prcb->NextThread;
+    if (!Thread || (Thread == Prcb->IdleThread))
+    {
+        Thread = Prcb->CurrentThread;
+    }
+
+    return Priority > Thread->Priority;
+}
+
+/**
+ * @brief Selects the target processor for a deferred ready thread.
+ *
+ * @param Thread
+ *     The thread to be scheduled.
+ *
+ * @return The PRCB of the selected processor.
+ *
+ * @pre The caller holds the thread lock.
+ *
+ * @post The returned PRCB lock is held.
+ */
+_Requires_lock_held_(Thread->ThreadLock)
+static
+PKPRCB
+KiSelectNextProcessor(
+    _In_ PKTHREAD Thread)
+{
+    KAFFINITY Candidates;
+    KAFFINITY IdleSet;
+    KAFFINITY ProcessorSet;
+    ULONG Processor;
+    ULONG IdealProcessor;
+    ULONG LastProcessor;
+    PKPRCB Prcb;
+    PKPRCB PreferredPrcb;
+    KPRIORITY Priority;
+
+    Priority = Thread->Priority;
+    IdealProcessor = Thread->IdealProcessor;
+
+    /* Limit the search to active processors within the thread's affinity */
+    Candidates = Thread->Affinity & KeActiveProcessors;
+    ASSERT(Candidates != 0);
+
+    /* Skip the search if no alternative processor can be considered */
+    if ((Candidates & (Candidates - 1)) == 0)
+    {
+        NT_VERIFY(BitScanForwardAffinity(&Processor, Candidates));
+        Prcb = KiProcessorBlock[Processor];
+
+        KiAcquirePrcbLock(Prcb);
+        return Prcb;
+    }
+
+    /* NextProcessor is the processor selected the last time this thread was readied */
+    LastProcessor = Thread->NextProcessor;
+
+    /* Search the idle set, starting with the ideal processor if present */
+    IdleSet = Candidates & ReadULongPtrNoFence(&KiIdleSummary);
+    while (IdleSet)
+    {
+        if (IdleSet & AFFINITY_MASK(IdealProcessor))
+        {
+            Processor = IdealProcessor;
+        }
+        else if (IdleSet & AFFINITY_MASK(LastProcessor))
+        {
+            Processor = LastProcessor;
+        }
+        else
+        {
+            NT_VERIFY(BitScanForwardAffinity(&Processor, IdleSet));
+        }
+
+        IdleSet &= ~AFFINITY_MASK(Processor);
+
+        Prcb = KiProcessorBlock[Processor];
+        KiAcquirePrcbLock(Prcb);
+
+        /*
+         * Use KiIdleSummary to find candidates and check CurrentThread
+         * and NextThread under the PRCB lock
+         */
+        if (KiIsProcessorIdle(Prcb))
+        {
+            return Prcb;
+        }
+
+        KiReleasePrcbLock(Prcb);
+    }
+
+    /*
+     * No available idle processor was found. Try the ideal processor
+     * before searching the remaining processors for a preemption candidate
+     */
+    if (Candidates & AFFINITY_MASK(IdealProcessor))
+    {
+        Processor = IdealProcessor;
+    }
+    else if (Candidates & AFFINITY_MASK(LastProcessor))
+    {
+        Processor = LastProcessor;
+    }
+    else
+    {
+        NT_VERIFY(BitScanForwardAffinity(&Processor, Candidates));
+    }
+
+    PreferredPrcb = KiProcessorBlock[Processor];
+    KiAcquirePrcbLock(PreferredPrcb);
+
+    if (KiCanScheduleThread(PreferredPrcb, Priority))
+    {
+        return PreferredPrcb;
+    }
+
+    KiReleasePrcbLock(PreferredPrcb);
+
+    /* Look for a preemption candidate on the remaining eligible processors */
+    ProcessorSet = Candidates & ~PreferredPrcb->SetMember;
+    while (ProcessorSet)
+    {
+        NT_VERIFY(BitScanForwardAffinity(&Processor, ProcessorSet));
+        ProcessorSet &= ~AFFINITY_MASK(Processor);
+
+        Prcb = KiProcessorBlock[Processor];
+        KiAcquirePrcbLock(Prcb);
+
+        if (KiCanScheduleThread(Prcb, Priority))
+        {
+            return Prcb;
+        }
+
+        KiReleasePrcbLock(Prcb);
+    }
+
+    /*
+     * No suitable preemption candidate was found. Return the preferred
+     * processor and let the caller make the scheduling decision under
+     * the PRCB lock
+     */
+    KiAcquirePrcbLock(PreferredPrcb);
+    return PreferredPrcb;
+}
+#endif
 
 #ifdef CONFIG_SMP
 _Requires_lock_held_(Prcb->PrcbLock)
@@ -347,10 +478,14 @@ KiDeferredReadySingleThread(_Inout_ PKTHREAD Thread)
     Thread->Preempted = FALSE;
 
     /* Select and lock the target processor */
-    Processor = KiSelectNextProcessor(Thread);
-    Prcb = KiProcessorBlock[Processor];
+#ifdef CONFIG_SMP
+    Prcb = KiSelectNextProcessor(Thread);
+#else
+    Prcb = KiProcessorBlock[0];
     KiAcquirePrcbLock(Prcb);
+#endif
 
+    Processor = Prcb->Number;
     Thread->NextProcessor = Processor;
 
     /* Get the next scheduled thread */
