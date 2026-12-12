@@ -185,6 +185,13 @@ PsChangeQuantumTable(
     IN ULONG PrioritySeparation
 );
 
+VOID
+NTAPI
+PspSetProcessPriorityAndQuantum(
+    _In_ PEPROCESS Process,
+    _In_ PSPROCESSPRIORITYMODE Mode
+);
+
 NTSTATUS
 NTAPI
 PsReferenceProcessFilePointer(
@@ -552,7 +559,7 @@ extern WORK_QUEUE_ITEM PspReaperWorkItem;
 extern BOOLEAN PspReaping;
 extern PEPROCESS PsIdleProcess;
 extern LIST_ENTRY PsActiveProcessHead;
-extern KGUARDED_MUTEX PspActiveProcessMutex;
+extern EX_PUSH_LOCK PspActiveProcessLock;
 extern LARGE_INTEGER ShortPsLockDelay;
 extern EPROCESS_QUOTA_BLOCK PspDefaultQuotaBlock;
 extern PHANDLE_TABLE PspCidTable;
