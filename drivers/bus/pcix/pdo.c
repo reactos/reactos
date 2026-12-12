@@ -162,6 +162,7 @@ PciPdoIrpStartDevice(IN PIRP Irp,
     NTSTATUS Status;
     BOOLEAN Changed, DoReset;
     POWER_STATE PowerState;
+    ULONG i;
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Irp);
@@ -205,7 +206,27 @@ PciPdoIrpStartDevice(IN PIRP Irp,
     else
     {
         /* All good */
-        DPRINT1("PCIX - START not changing resource settings.\n");
+        DPRINT("PCIX - START not changing resource settings.\n");
+    }
+
+    /* Firmware may leave a device off, every space it was given has to decode */
+    if (DeviceExtension->Resources)
+    {
+        for (i = 0; i < RTL_NUMBER_OF(DeviceExtension->Resources->Current); i++)
+        {
+            switch (DeviceExtension->Resources->Current[i].Type)
+            {
+                case CmResourceTypePort:
+                    if (!DeviceExtension->IoSpaceUnderNativeIdeControl)
+                        DeviceExtension->CommandEnables |= PCI_ENABLE_IO_SPACE;
+                    break;
+
+                case CmResourceTypeMemory:
+                case CmResourceTypeMemoryLarge:
+                    DeviceExtension->CommandEnables |= PCI_ENABLE_MEMORY_SPACE;
+                    break;
+            }
+        }
     }
 
     /* Check if the device was sleeping */
@@ -237,6 +258,15 @@ PciPdoIrpStartDevice(IN PIRP Irp,
 
     /* Update resource information now that the device is powered up and active */
     Status = PciSetResources(DeviceExtension, DoReset, TRUE);
+
+    /* With the BARs decoding, the granted interrupt can be programmed */
+    if (NT_SUCCESS(Status))
+    {
+        Status = PciProgramGrantedInterrupt(DeviceExtension,
+                                            IoStackLocation->Parameters.
+                                            StartDevice.AllocatedResources);
+    }
+
     if (!NT_SUCCESS(Status))
     {
         /* That failed, so cancel the transition */
@@ -1050,12 +1080,12 @@ PciPdoCreate(IN PPCI_FDO_EXTENSION DeviceExtension,
 
     /* Get the extension for it */
     PdoExtension = (PPCI_PDO_EXTENSION)DeviceObject->DeviceExtension;
-    DPRINT1("PCIX - New PDO (b=0x%x, d=0x%x, f=0x%x) @ %p, ext @ %p\n",
-            DeviceExtension->BaseBus,
-            Slot.u.bits.DeviceNumber,
-            Slot.u.bits.FunctionNumber,
-            DeviceObject,
-            DeviceObject->DeviceExtension);
+    DPRINT("PCIX - New PDO (b=0x%x, d=0x%x, f=0x%x) @ %p, ext @ %p\n",
+           DeviceExtension->BaseBus,
+           Slot.u.bits.DeviceNumber,
+           Slot.u.bits.FunctionNumber,
+           DeviceObject,
+           DeviceObject->DeviceExtension);
 
     /* Configure the extension */
     PdoExtension->ExtensionType = PciPdoExtensionType;

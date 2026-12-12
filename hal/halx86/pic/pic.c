@@ -213,6 +213,12 @@ PHAL_SW_INTERRUPT_HANDLER_2ND_ENTRY SWInterruptHandlerTable2[3] =
 
 LONG HalpEisaELCR;
 
+/* Boot found a sane ELCR, so level lines may be switched in hardware */
+static BOOLEAN HalpElcrUsable;
+
+/* System lines that the ELCR must keep edge triggered */
+#define HALP_ELCR_EDGE_ONLY_IRQS ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 8) | (1 << 13))
+
 /* FUNCTIONS ******************************************************************/
 
 VOID
@@ -254,6 +260,9 @@ HalpInitializePICs(IN BOOLEAN EnableInterrupts)
     {
         /* ELCR is as it's supposed to be, save it */
         HalpEisaELCR = Elcr.Bits;
+#if !defined(SARCH_PC98)
+        HalpElcrUsable = TRUE;
+#endif
 
         /* Scan for level interrupts */
         for (i = 1, j = 0; j < 16; i <<= 1, j++)
@@ -969,6 +978,17 @@ HalEnableSystemInterrupt(IN ULONG Vector,
     /* Disable interrupts */
     _disable();
 
+    /* Firmware only marks the lines it routed itself as level */
+    if ((InterruptMode == LevelSensitive) &&
+        HalpElcrUsable &&
+        !(HALP_ELCR_EDGE_ONLY_IRQS & (1 << Irq)) &&
+        !(HalpEisaELCR & (1 << Irq)))
+    {
+        HalpEisaELCR |= (1 << Irq);
+        __outbyte(EISA_ELCR_MASTER, (UCHAR)HalpEisaELCR);
+        __outbyte(EISA_ELCR_SLAVE, (UCHAR)(HalpEisaELCR >> 8));
+    }
+
     /* Update software IDR */
     Pcr->IDR &= ~(1 << Irq);
 
@@ -1262,6 +1282,8 @@ HalpGetRootInterruptVector(IN ULONG BusInterruptLevel,
     return SystemVector;
 }
 
+/* INTERRUPT CONNECTION *******************************************************/
+
 /* Returns the IRQL a device vector runs at */
 KIRQL
 NTAPI
@@ -1273,6 +1295,237 @@ HalConvertDeviceIdtToIrql(
 
     return HalpVectorToIrql((UCHAR)IdtEntry);
 }
+
+/* The PIC HALs grant the ACPI driver its SCI line, not IDT entries */
+BOOLEAN
+NTAPI
+HalpIsVectorGrantable(
+    _In_ ULONG Vector)
+{
+    UNREFERENCED_PARAMETER(Vector);
+    return FALSE;
+}
+
+VOID
+NTAPI
+HalpGrantVector(
+    _In_ ULONG Vector)
+{
+    UNREFERENCED_PARAMETER(Vector);
+}
+
+/**
+ * @brief
+ * Enables the interrupt a connection data block describes. The PIC only serves
+ * its own inputs, and each of them owns a fixed vector.
+ */
+NTSTATUS
+NTAPI
+HalEnableInterrupt(
+    _In_ PINTERRUPT_CONNECTION_DATA ConnectionData)
+{
+    PINTERRUPT_VECTOR_DATA VectorData;
+
+    if ((ConnectionData == NULL) || (ConnectionData->Count != 1))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    VectorData = &ConnectionData->Vectors[0];
+    if (VectorData->Type != InterruptTypeControllerInput)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if ((VectorData->ControllerInput.Gsiv >= 16) ||
+        (VectorData->Vector != HalpIrqToVector((UCHAR)VectorData->ControllerInput.Gsiv)) ||
+        (VectorData->Irql != HalpVectorToIrql((UCHAR)VectorData->Vector)))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (!HalEnableSystemInterrupt(VectorData->Vector,
+                                  VectorData->Irql,
+                                  VectorData->Mode))
+    {
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* Turns off an interrupt enabled through HalEnableInterrupt */
+NTSTATUS
+NTAPI
+HalDisableInterrupt(
+    _In_ PINTERRUPT_CONNECTION_DATA ConnectionData)
+{
+    PINTERRUPT_VECTOR_DATA VectorData;
+
+    if ((ConnectionData == NULL) || (ConnectionData->Count != 1))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    VectorData = &ConnectionData->Vectors[0];
+    if (VectorData->Type != InterruptTypeControllerInput)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    if ((VectorData->ControllerInput.Gsiv >= 16) ||
+        (VectorData->Vector != HalpIrqToVector((UCHAR)VectorData->ControllerInput.Gsiv)))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    HalDisableSystemInterrupt(VectorData->Vector, VectorData->Irql);
+    return STATUS_SUCCESS;
+}
+
+/**
+ * @brief
+ * Reports the IRQ a vector arrives on and the polarity that IRQ carries. The
+ * private dispatch override answers instead when one is installed.
+ */
+NTSTATUS
+NTAPI
+HalGetVectorInput(
+    _In_ ULONG Vector,
+    _In_ KAFFINITY Affinity,
+    _Out_ PULONG Input,
+    _Out_ PKINTERRUPT_POLARITY Polarity)
+{
+    ULONG Irq;
+
+    if (HalGetVectorInputOverride != NULL)
+    {
+        return HalGetVectorInputOverride(Vector, Affinity, Input, Polarity);
+    }
+
+    if ((Vector < PRIMARY_VECTOR_BASE) || (Vector >= PRIMARY_VECTOR_BASE + 16))
+    {
+        return STATUS_NOT_FOUND;
+    }
+
+    /* A level triggered IRQ is active low, an edge triggered one active high */
+    Irq = Vector - PRIMARY_VECTOR_BASE;
+    *Input = Irq;
+    *Polarity = (HalpEisaELCR & (1 << Irq)) ? InterruptActiveLow : InterruptActiveHigh;
+    return STATUS_SUCCESS;
+}
+
+/* A single processor taking everything physically, and no message interrupts */
+NTSTATUS
+NTAPI
+HalGetInterruptTargetInformation(
+    _In_ INTERRUPT_TARGET_TYPE Type,
+    _In_ ULONG Id,
+    _Out_ PHAL_INTERRUPT_TARGET_DESCRIPTOR Information)
+{
+    RtlZeroMemory(Information, sizeof(*Information));
+
+#if (NTDDI_VERSION >= NTDDI_WIN7)
+    if ((Type != TargetGlobal) && (Type != TargetApic))
+#else
+    if (Type != TargetApic)
+#endif
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Information->TargetType = Type;
+    Information->Capabilities = HAL_TARGET_FIXED_DESTINATIONS;
+    Information->ApicRouting.DestinationFormat = ApicDestinationModePhysical;
+
+    /* Processor 0 carries ID 0, and the processor field is zeroed already */
+    if ((Type == TargetApic) && (Id != 0))
+    {
+        return STATUS_NOT_FOUND;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* The PIC cannot deliver a message-signaled interrupt */
+NTSTATUS
+NTAPI
+HalGetMessageRoutingInfo(
+    _In_ PHAL_MESSAGE_SIGNAL_TARGET_REQUEST Request,
+    _Out_ PINTERRUPT_CONNECTION_DATA ConnectionData)
+{
+    UNREFERENCED_PARAMETER(Request);
+
+    ConnectionData->Count = 0;
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* Processor 0 is the only one, and it carries ID 0 */
+NTSTATUS
+NTAPI
+HalGetProcessorIdByNtNumber(
+    _In_ ULONG ProcessorNumber,
+    _Out_ PULONG ProcessorId)
+{
+    if (ProcessorNumber != 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    *ProcessorId = 0;
+    return STATUS_SUCCESS;
+}
+
+/* ACPI POWER MANAGEMENT ******************************************************/
+
+/* There is no I/O APIC to report */
+ULONG
+NTAPI
+HalpGetInterruptControllerVersion(
+    _In_ ULONG InterruptBase)
+{
+    UNREFERENCED_PARAMETER(InterruptBase);
+
+    return 0;
+}
+
+BOOLEAN
+NTAPI
+HalpIsInterruptInputValid(
+    _In_ ULONG Input)
+{
+    return (Input < 16);
+}
+
+/* Starts the PICs over and puts the trigger modes and the masks back */
+VOID
+NTAPI
+HalpRestoreInterruptController(VOID)
+{
+    PKPCR Pcr = KeGetPcr();
+    PIC_MASK PicMask;
+    ULONG_PTR EFlags;
+
+    EFlags = __readeflags();
+    _disable();
+
+    HalpInitializeLegacyPICs();
+
+    /* Zero means boot rejected the ELCR or found every IRQ edge, so leave it alone */
+    if (HalpEisaELCR != 0)
+    {
+        __outbyte(EISA_ELCR_MASTER, (UCHAR)HalpEisaELCR);
+        __outbyte(EISA_ELCR_SLAVE, (UCHAR)(HalpEisaELCR >> 8));
+    }
+
+    /* Mask off both the IRQs below the current IRQL and the disabled ones */
+    PicMask.Both = (KiI8259MaskTable[Pcr->Irql] | Pcr->IDR) & 0xFFFF;
+    __outbyte(PIC1_DATA_PORT, PicMask.Master);
+    __outbyte(PIC2_DATA_PORT, PicMask.Slave);
+
+    __writeeflags(EFlags);
+}
+
 
 #else /* _MINIHAL_ */
 

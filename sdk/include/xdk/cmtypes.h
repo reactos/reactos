@@ -18,6 +18,7 @@ typedef int CM_RESOURCE_TYPE;
 #define CmResourceTypeDevicePrivate     129
 #define CmResourceTypePcCardConfig      130
 #define CmResourceTypeMfCardConfig      131
+#define CmResourceTypeConnection        132
 
 /* KEY_VALUE_Xxx.Type */
 #define REG_NONE                           0
@@ -154,7 +155,7 @@ typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
       ULONG Vector;
       KAFFINITY Affinity;
     } Interrupt;
-#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+#if (NTDDI_VERSION >= NTDDI_LONGHORN) || defined(__REACTOS__)
     struct {
       _ANONYMOUS_UNION union {
         struct {
@@ -179,7 +180,7 @@ typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
         } Translated;
       } DUMMYUNIONNAME;
     } MessageInterrupt;
-#endif
+#endif /* NTDDI_LONGHORN || __REACTOS__ */
     struct {
       PHYSICAL_ADDRESS Start;
       ULONG Length;
@@ -189,6 +190,16 @@ typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
       ULONG Port;
       ULONG Reserved1;
     } Dma;
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+    struct {
+      ULONG Channel;
+      ULONG RequestLine;
+      UCHAR TransferWidth;
+      UCHAR Reserved1;
+      UCHAR Reserved2;
+      UCHAR Reserved3;
+    } DmaV3;
+#endif /* NTDDI_WIN8 || __REACTOS__ */
     struct {
       ULONG Data[3];
     } DevicePrivate;
@@ -202,7 +213,7 @@ typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
       ULONG Reserved1;
       ULONG Reserved2;
     } DeviceSpecificData;
-#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+#if (NTDDI_VERSION >= NTDDI_LONGHORN) || defined(__REACTOS__)
     struct {
       PHYSICAL_ADDRESS Start;
       ULONG Length40;
@@ -215,6 +226,16 @@ typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
       PHYSICAL_ADDRESS Start;
       ULONG Length64;
     } Memory64;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+    struct {
+      UCHAR Class;
+      UCHAR Type;
+      UCHAR Reserved1;
+      UCHAR Reserved2;
+      ULONG IdLowPart;
+      ULONG IdHighPart;
+    } Connection;
 #endif
   } u;
 } CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
@@ -234,6 +255,7 @@ typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
 #define CmResourceTypeDevicePrivate       129
 #define CmResourceTypePcCardConfig        130
 #define CmResourceTypeMfCardConfig        131
+#define CmResourceTypeConnection          132
 
 /* CM_PARTIAL_RESOURCE_DESCRIPTOR.ShareDisposition */
 typedef enum _CM_SHARE_DISPOSITION {
@@ -328,6 +350,7 @@ typedef enum _INTERFACE_TYPE {
   PNPISABus,
   PNPBus,
   Vmcs,
+  ACPIBus,
   MaximumInterfaceType
 } INTERFACE_TYPE, *PINTERFACE_TYPE;
 
