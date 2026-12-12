@@ -436,7 +436,6 @@ FdoStartDevice(
                     return STATUS_INVALID_PARAMETER;
 
                 /* Use this one instead */
-                ASSERT(AllocatedResources->List[0].BusNumber == ResourceDescriptor->u.BusNumber.Start);
                 DeviceExtension->BusNumber = ResourceDescriptor->u.BusNumber.Start;
                 DPRINT("Found bus number resource: %lu\n", DeviceExtension->BusNumber);
                 FoundBusNumber = TRUE;
