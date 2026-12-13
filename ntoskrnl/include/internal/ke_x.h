@@ -28,13 +28,13 @@ KiIncreaseSystemCallCount(
     _In_ PKSERVICE_TABLE_DESCRIPTOR DescriptorTable,
     _In_ ULONG ServiceNumber)
 {
-#if DBG
+#ifdef SYSCALL_COUNTS
     if (DescriptorTable->Count)
         InterlockedIncrement((PLONG)&DescriptorTable->Count[ServiceNumber]);
 #else
     UNREFERENCED_PARAMETER(DescriptorTable);
     UNREFERENCED_PARAMETER(ServiceNumber);
-#endif // DBG
+#endif // SYSCALL_COUNTS
 }
 
 //

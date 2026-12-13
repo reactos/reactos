@@ -1006,12 +1006,12 @@ DriverEntry(
     PVOID GlobalUserHeapBase = NULL;
     PULONG CallCounts = NULL;
 
-#if DBG
+#ifdef SYSCALL_COUNTS
     /* Counting is optional, so a failed allocation is fine */
     CallCounts = ExAllocatePoolZero(NonPagedPool,
                                     Win32kNumberOfSysCalls * sizeof(ULONG),
                                     'llaC');
-#endif // DBG
+#endif // SYSCALL_COUNTS
 
     /*
      * Register user mode call interface
