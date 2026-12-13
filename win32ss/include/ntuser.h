@@ -1846,7 +1846,16 @@ typedef enum _CONSOLECONTROL
     GuiConsoleWndClassAtom = 1,
     ConsoleMakePalettePublic = 5,
     ConsoleAcquireDisplayOwnership,
+
+    /* Windows 7+ uses 5, which conflicts with ConsoleMakePalettePublic */
+    SetProcessForeground = 105,
 } CONSOLECONTROL, *PCONSOLECONTROL;
+
+typedef struct _CONSOLE_PROCESS_FOREGROUND
+{
+    HANDLE ProcessHandle;
+    BOOLEAN Foreground;
+} CONSOLE_PROCESS_FOREGROUND, *PCONSOLE_PROCESS_FOREGROUND;
 
 typedef struct _DESKTOP_CONSOLE_THREAD
 {

@@ -299,6 +299,8 @@ InitProcessCallback(PEPROCESS Process)
         goto error;
     }
 
+    UserFgInitConsoleProcess(ppiCurrent);
+
     return STATUS_SUCCESS;
 
 error:

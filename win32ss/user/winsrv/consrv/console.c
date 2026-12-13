@@ -1241,6 +1241,10 @@ ConSrvRemoveConsole(
                                ProcessData->ConsoleHandle,
                                CONSOLE_RUNNING, TRUE))
     {
+        if (ProcessData->ConsoleHandle)
+        {
+            ConSrvSetProcessFocus(ProcessData->Process, FALSE);
+        }
         // FIXME: Find another status code
         return STATUS_UNSUCCESSFUL;
     }
@@ -1252,6 +1256,9 @@ ConSrvRemoveConsole(
 
     /* Close all console handles and free the handle table */
     ConSrvFreeHandlesTable(ProcessData);
+
+    /* Clear the console boost before detaching the client */
+    ConSrvSetProcessFocus(ProcessData->Process, FALSE);
 
     /* Detach the process from the console */
     ProcessData->ConsoleHandle = NULL;
@@ -1440,13 +1447,14 @@ VOID
 ConSrvSetProcessFocus(IN PCSR_PROCESS CsrProcess,
                       IN BOOLEAN SetForeground)
 {
-    // FIXME: Call NtUserSetInformationProcess (currently unimplemented!)
-    // for setting Win32 foreground/background flags.
+    CONSOLE_PROCESS_FOREGROUND Info = {CsrProcess->ProcessHandle, SetForeground};
+    NTSTATUS Status;
 
-    if (SetForeground)
-        CsrSetForegroundPriority(CsrProcess);
-    else
-        CsrSetBackgroundPriority(CsrProcess);
+    Status = NtUserConsoleControl(SetProcessForeground, &Info, sizeof(Info));
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("NtUserConsoleControl(SetProcessForeground) failed: %lx\n", Status);
+    }
 }
 
 NTSTATUS NTAPI

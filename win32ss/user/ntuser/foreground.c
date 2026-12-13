@@ -13,6 +13,116 @@ PUSER_MESSAGE_QUEUE UserPreviousForegroundQueue;
 PTHREADINFO UserForegroundThread;
 ULONG UserForegroundActivationSequence;
 
+typedef struct FOREGROUND_CONSOLE_CLIENT
+{
+    LIST_ENTRY Entry;
+    PEPROCESS Process;
+} FOREGROUND_CONSOLE_CLIENT, *PFOREGROUND_CONSOLE_CLIENT;
+
+/* CONSRV can report focus before the client's first Win32k call */
+static LIST_ENTRY PendingConsoleClients =
+{
+    &PendingConsoleClients, &PendingConsoleClients
+};
+
+/**
+ * @return The console foreground entry for Process, or NULL.
+ *
+ * @pre The USER lock is held.
+ */
+_Requires_lock_held_(UserLock)
+static
+PFOREGROUND_CONSOLE_CLIENT
+UserFgpFindPendingClient(_In_ PEPROCESS Process)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = PendingConsoleClients.Flink;
+         Entry != &PendingConsoleClients;
+         Entry = Entry->Flink)
+    {
+        PFOREGROUND_CONSOLE_CLIENT Client = CONTAINING_RECORD(Entry,
+                                                              FOREGROUND_CONSOLE_CLIENT,
+                                                              Entry);
+
+        if (Client->Process == Process)
+        {
+            return Client;
+        }
+    }
+    return NULL;
+}
+
+/**
+ * @brief Remove a pending console request and release its process reference.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+UserFgpRemovePendingClient(_In_ PFOREGROUND_CONSOLE_CLIENT Client)
+{
+    RemoveEntryList(&Client->Entry);
+    ObDereferenceObject(Client->Process);
+    ExFreePoolWithTag(Client, USERTAG_CONSOLE_FOREGROUND);
+}
+
+/**
+ * @brief Record an earlier console focus notification in the new PROCESSINFO.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgInitConsoleProcess(_Inout_ PPROCESSINFO ProcessInfo)
+{
+    PFOREGROUND_CONSOLE_CLIENT Client;
+
+    Client = UserFgpFindPendingClient(ProcessInfo->peProcess);
+    if (Client)
+    {
+        ProcessInfo->W32PF_flags |= W32PF_CONSOLEFOREGROUND;
+        UserFgpRemovePendingClient(Client);
+    }
+}
+
+/**
+ * @return The thread's process, or NULL if Thread is NULL or gptiDesktopThread.
+ *
+ * @pre The USER lock is held.
+ */
+_Requires_lock_held_(UserLock)
+static
+PPROCESSINFO
+UserFgpGetInputProcess(_In_opt_ PTHREADINFO Thread)
+{
+    if (!Thread || Thread == gptiDesktopThread)
+    {
+        return NULL;
+    }
+
+    return Thread->ppi;
+}
+
+/**
+ * @brief Set the process quantum and memory priority for foreground or background.
+ *
+ * @pre The USER lock is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+UserFgpApplyProcessPriority(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground)
+{
+    if (Process->ProcessDelete)
+    {
+        return;
+    }
+
+    PsSetProcessPriorityByClass(Process,
+                                Foreground ? PsProcessPriorityForeground : PsProcessPriorityBackground);
+}
+
 /**
  * @return Active queue of the input desktop or NULL.
  *
@@ -163,7 +273,7 @@ UserFgpSetQueue(
  * @pre A non-NULL Thread belongs to the foreground queue.
  *
  * @remarks
- *     PS is notified when the foreground process changes.
+ *     A console foreground request remains in effect across input thread changes.
  *     The shared desktop thread represents an empty foreground selection.
  */
 _Requires_exclusive_lock_held_(UserLock)
@@ -173,8 +283,8 @@ FASTCALL
 UserFgpSetInputThread(_In_opt_ PTHREADINFO Thread)
 {
     PDESKTOP Desktop;
-    PEPROCESS PreviousProcess;
-    PEPROCESS Process;
+    PPROCESSINFO PreviousProcess;
+    PPROCESSINFO Process;
 
     ASSERT(UserIsEnteredExclusive());
     if (Thread)
@@ -182,17 +292,8 @@ UserFgpSetInputThread(_In_opt_ PTHREADINFO Thread)
         ASSERT(Thread->MessageQueue == UserForegroundQueue);
     }
 
-    PreviousProcess = NULL;
-    if (UserForegroundThread && UserForegroundThread != gptiDesktopThread)
-    {
-        PreviousProcess = PsGetThreadProcess(UserForegroundThread->pEThread);
-    }
-
-    Process = NULL;
-    if (Thread && Thread != gptiDesktopThread)
-    {
-        Process = PsGetThreadProcess(Thread->pEThread);
-    }
+    PreviousProcess = UserFgpGetInputProcess(UserForegroundThread);
+    Process = UserFgpGetInputProcess(Thread);
 
     Desktop = IntGetActiveDesktop();
     if (Desktop)
@@ -218,14 +319,14 @@ UserFgpSetInputThread(_In_opt_ PTHREADINFO Thread)
         return;
     }
 
-    if (PreviousProcess)
+    if (PreviousProcess && !(PreviousProcess->W32PF_flags & W32PF_CONSOLEFOREGROUND))
     {
-        PsSetProcessPriorityByClass(PreviousProcess, PsProcessPriorityBackground);
+        UserFgpApplyProcessPriority(PreviousProcess->peProcess, FALSE);
     }
 
-    if (Process)
+    if (Process && !(Process->W32PF_flags & W32PF_CONSOLEFOREGROUND))
     {
-        PsSetProcessPriorityByClass(Process, PsProcessPriorityForeground);
+        UserFgpApplyProcessPriority(Process->peProcess, TRUE);
     }
 }
 
@@ -269,6 +370,87 @@ UserFgSetFocusThread(_In_ PTHREADINFO Thread)
     {
         Desktop->ForegroundThread = Thread;
     }
+}
+
+/**
+ * @brief Apply scheduling treatment for a console client.
+ *
+ * @param Process Console client process.
+ * @param Foreground TRUE while the client's console has focus.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+NTSTATUS
+FASTCALL
+UserFgSetConsoleProcess(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground)
+{
+    PFOREGROUND_CONSOLE_CLIENT Client;
+    PPROCESSINFO ProcessInfo;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    ProcessInfo = PsGetProcessWin32Process(Process);
+    if (ProcessInfo)
+    {
+        if (BooleanFlagOn(ProcessInfo->W32PF_flags, W32PF_CONSOLEFOREGROUND) == Foreground)
+        {
+            return STATUS_SUCCESS;
+        }
+
+        if (Foreground)
+        {
+            ProcessInfo->W32PF_flags |= W32PF_CONSOLEFOREGROUND;
+        }
+        else
+        {
+            ProcessInfo->W32PF_flags &= ~W32PF_CONSOLEFOREGROUND;
+        }
+
+        /* The client may have activated a window of its own */
+        if (UserFgpGetInputProcess(UserForegroundThread) != ProcessInfo)
+        {
+            UserFgpApplyProcessPriority(Process, Foreground);
+        }
+
+        return STATUS_SUCCESS;
+    }
+
+    Client = UserFgpFindPendingClient(Process);
+
+    if (Foreground)
+    {
+        if (Client || Process->ProcessDelete)
+        {
+            return STATUS_SUCCESS;
+        }
+
+        Client = ExAllocatePoolWithTag(PagedPool, sizeof(*Client), USERTAG_CONSOLE_FOREGROUND);
+        if (!Client)
+        {
+            return STATUS_NO_MEMORY;
+        }
+
+        /* CONSRV clears the request on focus loss or console detach */
+        ObReferenceObject(Process);
+        Client->Process = Process;
+        InsertHeadList(&PendingConsoleClients, &Client->Entry);
+    }
+    else
+    {
+        if (!Client)
+        {
+            return STATUS_SUCCESS;
+        }
+
+        UserFgpRemovePendingClient(Client);
+    }
+
+    UserFgpApplyProcessPriority(Process, Foreground);
+
+    return STATUS_SUCCESS;
 }
 
 /**

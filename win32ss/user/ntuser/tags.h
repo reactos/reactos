@@ -258,6 +258,7 @@
 #define USERTAG_NOTIFY                   'ynsU'
 #define USERTAG_POWERBROADCAST           'bpsU'
 #define USERTAG_PROCESSINFO              'ipsU'
+#define USERTAG_CONSOLE_FOREGROUND       'gfsU'
 #define USERTAG_POPUPMENU                'mpsU'
 #define USERTAG_PROFILEUSERNAME          'npsU'
 #define USERTAG_POWER                    'opsU'
