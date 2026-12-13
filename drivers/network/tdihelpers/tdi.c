@@ -704,18 +704,21 @@ NTSTATUS TdiQueryInformation(
 {
     PDEVICE_OBJECT DeviceObject;
     IO_STATUS_BLOCK Iosb;
+    NTSTATUS Status;
     KEVENT Event;
     PIRP Irp;
 
     if (!FileObject) {
         DPRINT("Bad file object.\n");
-        return STATUS_INVALID_PARAMETER;
+        Status = STATUS_INVALID_PARAMETER;
+        goto Failure;
     }
 
     DeviceObject = IoGetRelatedDeviceObject(FileObject);
     if (!DeviceObject) {
         DPRINT("Bad device object.\n");
-        return STATUS_INVALID_PARAMETER;
+        Status = STATUS_INVALID_PARAMETER;
+        goto Failure;
     }
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
@@ -726,7 +729,8 @@ NTSTATUS TdiQueryInformation(
                                            &Event,
                                            &Iosb);
     if (!Irp) {
-        return STATUS_INSUFFICIENT_RESOURCES;
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Failure;
     }
 
     TdiBuildQueryInformation(Irp,
@@ -737,7 +741,13 @@ NTSTATUS TdiQueryInformation(
                              QueryType,
                              MdlBuffer);
 
+    /* IRP completion unlocks and frees the MDL */
     return TdiCall(Irp, DeviceObject, &Event, &Iosb);
+
+Failure:
+    MmUnlockPages(MdlBuffer);
+    IoFreeMdl(MdlBuffer);
+    return Status;
 }
 
 NTSTATUS TdiQueryInformationEx(
