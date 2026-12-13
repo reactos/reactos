@@ -201,6 +201,10 @@ PCONTEXT_ENTRY
 FindContextByGuid(
     _In_ const GUID *pGuid);
 
+BOOL
+IsRootContextCommand(
+    _In_ LPCWSTR pwszCmdToken);
+
 /* help.c */
 
 VOID

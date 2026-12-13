@@ -148,9 +148,12 @@ AliasCommand(
         return ERROR_SUCCESS;
     }
 
-
-    /* TODO: Check builtin commands */
-
+    /* Check builtin commands */
+    if (IsRootContextCommand(argv[dwCurrentIndex]))
+    {
+        ConResPrintf(StdOut, IDS_ALIAS_NO_BUILTIN);
+        return ERROR_SUPPRESS_OUTPUT;
+    }
 
     pAliasEntry = GetAliasEntry(argv[dwCurrentIndex]);
     if (pAliasEntry)

@@ -15,6 +15,7 @@
 #define IDS_THIS_COMMANDS        103
 #define IDS_CONTEXT_COMMANDS     104
 #define IDS_ALIAS_NOT_FOUND      105
+#define IDS_ALIAS_NO_BUILTIN     106
 
 #define IDS_HELP_HEADER          200
 #define IDS_HELP_FOOTER          201
