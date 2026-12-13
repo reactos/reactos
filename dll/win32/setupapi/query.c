@@ -731,7 +731,7 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
     HINF hInf;
     INFCONTEXT ctx;
     DWORD needed = 0;
-    BOOL ok = TRUE;
+    BOOL ret = TRUE;
     PWSTR dest = ReturnBuffer;
     DWORD remaining = ReturnBufferSize;
     BOOL any = FALSE;
@@ -762,8 +762,7 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
     {
         do
         {
-            WCHAR name[MAX_PATH];
-            WCHAR value[MAX_PATH];
+            WCHAR name[MAX_PATH], value[MAX_PATH];
             DWORD namelen, valuelen;
 
             if (!SetupGetStringFieldW(&ctx, 0, name, ARRAYSIZE(name), &namelen))
@@ -782,7 +781,7 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
                 {
                     if (namelen > remaining)
                     {
-                        ok = FALSE;
+                        ret = FALSE;
                         remaining = 0;
                     }
                     else
@@ -794,7 +793,7 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
 
                     if (valuelen > remaining)
                     {
-                        ok = FALSE;
+                        ret = FALSE;
                         remaining = 0;
                     }
                     else
@@ -815,7 +814,7 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
                 {
                     if (valuelen > remaining)
                     {
-                        ok = FALSE;
+                        ret = FALSE;
                     }
                     else
                     {
@@ -843,7 +842,7 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
 
     if (ReturnBuffer)
     {
-        if (!ok)
+        if (!ret)
         {
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
         }
@@ -854,18 +853,18 @@ BOOL WINAPI SetupQueryInfVersionInformationW(
             else
             {
                 SetLastError(ERROR_INSUFFICIENT_BUFFER);
-                ok = FALSE;
+                ret = FALSE;
             }
         }
     }
     else
     {
         /* Pure size query always succeeds when the key exists */
-        ok = TRUE;
+        ret = TRUE;
     }
 
     SetupCloseInfFile(hInf);
-    return ok;
+    return ret;
 }
 
 /**
