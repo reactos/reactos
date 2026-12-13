@@ -21,6 +21,22 @@ KeGetPreviousMode(VOID)
 }
 #endif
 
+/* Per-service call counts, only checked builds have the arrays */
+FORCEINLINE
+VOID
+KiIncreaseSystemCallCount(
+    _In_ PKSERVICE_TABLE_DESCRIPTOR DescriptorTable,
+    _In_ ULONG ServiceNumber)
+{
+#if DBG
+    if (DescriptorTable->Count)
+        InterlockedIncrement((PLONG)&DescriptorTable->Count[ServiceNumber]);
+#else
+    UNREFERENCED_PARAMETER(DescriptorTable);
+    UNREFERENCED_PARAMETER(ServiceNumber);
+#endif // DBG
+}
+
 //
 // Enters a Guarded Region
 //

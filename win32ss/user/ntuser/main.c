@@ -1004,13 +1004,21 @@ DriverEntry(
     BOOLEAN Result;
     WIN32_CALLOUTS_FPNS CalloutData = {0};
     PVOID GlobalUserHeapBase = NULL;
+    PULONG CallCounts = NULL;
+
+#if DBG
+    /* Counting is optional, so a failed allocation is fine */
+    CallCounts = ExAllocatePoolZero(NonPagedPool,
+                                    Win32kNumberOfSysCalls * sizeof(ULONG),
+                                    'llaC');
+#endif // DBG
 
     /*
      * Register user mode call interface
      * (system service table index = 1)
      */
     Result = KeAddSystemServiceTable(Win32kSSDT,
-                                     NULL,
+                                     CallCounts,
                                      Win32kNumberOfSysCalls,
                                      Win32kSSPT,
                                      1);

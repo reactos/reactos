@@ -1161,53 +1161,58 @@ QSI_DEF(SystemProcessInformation)
 QSI_DEF(SystemCallCountInformation)
 {
     PSYSTEM_CALL_COUNT_INFORMATION CallCountInfo;
-    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
+    PKSERVICE_TABLE_DESCRIPTOR Table;
+    ULONG Limits[SSDT_MAX_ENTRIES];
     ULONG NumberOfTables = 0;
     ULONG TotalCounts = 0;
     ULONG RequiredSize;
     ULONG i;
-    PULONG TableSizes;
-    PULONG Counts;
+    PULONG Data;
 
-    /* Count how many tables are present and total entries */
-    DescriptorTable = KeServiceDescriptorTable;
+    /* Only the shadow table has win32k in it. Capture the limits once */
     for (i = 0; i < SSDT_MAX_ENTRIES; i++)
     {
-        if (DescriptorTable[i].Limit != 0)
+        Limits[i] = KeServiceDescriptorTableShadow[i].Limit;
+        if (Limits[i] != 0)
         {
             NumberOfTables++;
-            TotalCounts += DescriptorTable[i].Limit;
+            TotalCounts += Limits[i];
         }
     }
 
-    RequiredSize = sizeof(SYSTEM_CALL_COUNT_INFORMATION) +
-                   (NumberOfTables * sizeof(ULONG)) +
-                   (TotalCounts * sizeof(ULONG));
-
+    RequiredSize = sizeof(*CallCountInfo) +
+                   (NumberOfTables + TotalCounts) * sizeof(ULONG);
     *ReqSize = RequiredSize;
 
     if (Size < RequiredSize)
-    {
         return STATUS_INFO_LENGTH_MISMATCH;
-    }
 
     CallCountInfo = (PSYSTEM_CALL_COUNT_INFORMATION)Buffer;
     CallCountInfo->Length = RequiredSize;
     CallCountInfo->NumberOfTables = NumberOfTables;
 
-    /* Table size array */
-    TableSizes = (PULONG)(CallCountInfo + 1);
+    /* First the size of each table */
+    Data = (PULONG)(CallCountInfo + 1);
     for (i = 0; i < SSDT_MAX_ENTRIES; i++)
     {
-        if (DescriptorTable[i].Limit != 0)
-        {
-            *TableSizes++ = DescriptorTable[i].Limit;
-        }
+        if (Limits[i] != 0)
+            *Data++ = Limits[i];
     }
 
-    /* Call counts don't get tracked in free builds */
-    Counts = TableSizes;
-    RtlZeroMemory(Counts, TotalCounts * sizeof(ULONG));
+    /* Then the counts, zero if the table has none (free builds) */
+    for (i = 0; i < SSDT_MAX_ENTRIES; i++)
+    {
+        if (Limits[i] == 0)
+            continue;
+
+        Table = &KeServiceDescriptorTableShadow[i];
+        if (Table->Count)
+            RtlCopyMemory(Data, Table->Count, Limits[i] * sizeof(ULONG));
+        else
+            RtlZeroMemory(Data, Limits[i] * sizeof(ULONG));
+
+        Data += Limits[i];
+    }
 
     return STATUS_SUCCESS;
 }
