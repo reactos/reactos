@@ -204,9 +204,12 @@ CsrClientCallServer(IN OUT PCSR_API_MESSAGE ApiMessage,
  * Called form dedicated thread in CSRSS. RIT is started in context of this
  * thread because it needs valid Win32 process with TEB initialized.
  */
-DWORD UserSystemThreadProc(BOOL bRemoteProcess)
+DWORD UserSystemThreadProc(_In_ BOOL bRemoteProcess)
 {
+    PTHREADINFO pti;
     DWORD Type;
+
+    UNREFERENCED_PARAMETER(bRemoteProcess);
 
     if (!gdwPendingSystemThreads)
     {
@@ -226,6 +229,11 @@ DWORD UserSystemThreadProc(BOOL bRemoteProcess)
 
     /* We will handle one of these threads right here so unmark it as pending */
     gdwPendingSystemThreads &= ~Type;
+
+    /* Flag it as a system thread, both for us and for user mode */
+    pti = PsGetCurrentThreadWin32Thread();
+    pti->TIF_flags |= TIF_SYSTEMTHREAD;
+    pti->pClientInfo->dwTIFlags = pti->TIF_flags;
 
     UserLeave();
 

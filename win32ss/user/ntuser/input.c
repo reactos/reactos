@@ -512,8 +512,6 @@ RawInputThreadMain(VOID)
     //WaitTimeout.QuadPart = (LONGLONG)(-10000000);
 
     ptiRawInput = GetW32ThreadInfo();
-    ptiRawInput->TIF_flags |= TIF_SYSTEMTHREAD;
-    ptiRawInput->pClientInfo->dwTIFlags = ptiRawInput->TIF_flags;
 
     TRACE("Raw Input Thread %p\n", ptiRawInput);
 
