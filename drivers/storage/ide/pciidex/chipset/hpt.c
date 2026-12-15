@@ -35,7 +35,7 @@
 #define HW_FLAGS_UDMA4               0x08
 #define HW_FLAGS_UDMA5               0x10
 
-#define HPT_REG_TIMING(Index)    (0x40 + (Index << 2))
+#define HPT_REG_TIMING(Index)    (0x40 + ((Index) << 2))
 
 #define HPT366_TIM_DATA_HIGH_CYT_MASK      0x0000000F
 #define HPT366_TIM_DATA_LOW_CYT_MASK       0x000000F0
