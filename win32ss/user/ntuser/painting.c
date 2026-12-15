@@ -1204,6 +1204,11 @@ IntGetPaintMessage(
          (MsgFilterMin > WM_PAINT || MsgFilterMax < WM_PAINT))
       return FALSE;
 
+   if (Thread->TIF_flags & TIF_SYSTEMTHREAD )
+   {
+      WARN("WM_PAINT is in a System Thread!\n");
+   }
+
    StartWnd = UserGetDesktopWindow();
    PaintWnd = IntFindWindowToRepaint(StartWnd, Thread);
 

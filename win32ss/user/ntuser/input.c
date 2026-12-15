@@ -512,7 +512,6 @@ RawInputThreadMain(VOID)
     //WaitTimeout.QuadPart = (LONGLONG)(-10000000);
 
     ptiRawInput = GetW32ThreadInfo();
-
     TRACE("Raw Input Thread %p\n", ptiRawInput);
 
     KeSetPriorityThread(&PsGetCurrentThread()->Tcb,

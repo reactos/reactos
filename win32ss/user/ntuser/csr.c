@@ -201,7 +201,7 @@ CsrClientCallServer(IN OUT PCSR_API_MESSAGE ApiMessage,
 /*
  * UserSystemThreadProc
  *
- * Called form dedicated thread in CSRSS. RIT is started in context of this
+ * Called from dedicated thread in CSRSS. RIT is started in context of this
  * thread because it needs valid Win32 process with TEB initialized.
  */
 DWORD UserSystemThreadProc(_In_ BOOL bRemoteProcess)
@@ -209,7 +209,21 @@ DWORD UserSystemThreadProc(_In_ BOOL bRemoteProcess)
     PTHREADINFO pti;
     DWORD Type;
 
-    UNREFERENCED_PARAMETER(bRemoteProcess);
+    if (!bRemoteProcess)
+    {
+        /* Only CSRSS can ask for system threads */
+        if (PsGetCurrentProcess() != gpepCSRSS)
+        {
+            ERR("System thread requested by a process other than CSRSS!\n");
+            return 0;
+        }
+    }
+    else
+    {
+        /* Remote (non-CSRSS) system threads are not supported yet */
+        WARN("System thread requested by a remote process!\n");
+        return 0;
+    }
 
     if (!gdwPendingSystemThreads)
     {
