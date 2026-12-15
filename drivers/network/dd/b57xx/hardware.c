@@ -122,7 +122,10 @@ NICRecognizeHardware(
     Adapter->StandardProducer.Count = Adapter->DeviceID == B5705 ? 512 : NUM_RX_BUFFER_DESCRIPTORS;
 
     /* Receive consumer rings */
-    Adapter->ReturnConsumer[0].Count = Adapter->DeviceID == B5705 ? 512 : NUM_RX_RETURN_DESCRIPTORS;
+    if (Adapter->B5705Plus)
+        Adapter->ReturnConsumer[0].Count = 512;
+    else
+        Adapter->ReturnConsumer[0].Count = NUM_RX_RETURN_DESCRIPTORS;
 
     /* Send producer rings */
     Adapter->SendProducer[0].Count = NUM_TX_BUFFER_DESCRIPTORS;
@@ -269,7 +272,7 @@ NICSoftReset(
     NDIS_STATUS Status;
     ULONG Value;
     B57XX_RING_CONTROL_BLOCK RCBValue;
-    UINT n;
+    UINT n, MaxRings;
 
     /* Initialization Procedure step 6: Prepare firmware for reset */
     B57XXWriteMemInd(Adapter, B57XX_ADDR_FW_MAILBOX, B57XX_CONST_T3_MAGIC_NUMBER);
@@ -581,7 +584,7 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 43: Mini Receive Buffer Ring (disable) */
-    if (Adapter->DeviceID == B5700)
+    if (!Adapter->B5705Plus)
     {
         Adapter->MiniProducer.RingControlBlock.Flags = B57XX_RCB_FLAG_RING_DISABLED;
         Adapter->MiniProducer.RingControlBlock.NICRingAddress = B57XX_ADDR_RECEIVE_MINI_RINGS;
@@ -607,16 +610,17 @@ NICSoftReset(
     B57XXWriteMailbox(Adapter, B57XX_MBOX_TXP_NIC_RING_INDEX1, 0);
 
     if (!Adapter->B5705Plus)
+        MaxRings = 16;
+    else
+        MaxRings = 1;
+    RtlZeroMemory(&RCBValue, sizeof(RCBValue));
+    RCBValue.Flags = B57XX_RCB_FLAG_RING_DISABLED;
+    for (n = 1; n < MaxRings; n++)
     {
-        RtlZeroMemory(&RCBValue, sizeof(RCBValue));
-        RCBValue.Flags = B57XX_RCB_FLAG_RING_DISABLED;
-        for (n = 1; n < 4; n++)
-        {
-            B57XXWriteMemoryRCB(Adapter,
-                                B57XX_ADDR_SEND_RCBS + n * sizeof(RCBValue),
-                                &RCBValue);
-            B57XXWriteMailbox(Adapter, B57XX_MBOX_TXP_HOST_RING_INDEX1 + n * 8, 0);
-        }
+        B57XXWriteMemoryRCB(Adapter,
+                            B57XX_ADDR_SEND_RCBS + n * sizeof(RCBValue),
+                            &RCBValue);
+        B57XXWriteMailbox(Adapter, B57XX_MBOX_TXP_HOST_RING_INDEX1 + n * 8, 0);
     }
 
     /* Initialization Procedure step 48-50: Initialize Receive Return Rings & Disable unused ones */
@@ -629,16 +633,20 @@ NICSoftReset(
     B57XXWriteMailbox(Adapter, B57XX_MBOX_RXC_RET_RING_INDEX1, 0);
 
     if (!Adapter->B5705Plus)
+        MaxRings = 16;
+    else if (Adapter->DeviceID == B5755 ||
+             Adapter->DeviceID == B5755M)
+        MaxRings = 4;
+    else
+        MaxRings = 1;
+    RtlZeroMemory(&RCBValue, sizeof(RCBValue));
+    RCBValue.Flags = B57XX_RCB_FLAG_RING_DISABLED;
+    for (n = 1; n < MaxRings; n++)
     {
-        RtlZeroMemory(&RCBValue, sizeof(RCBValue));
-        RCBValue.Flags = B57XX_RCB_FLAG_RING_DISABLED;
-        for (n = 1; n < 16; n++)
-        {
-            B57XXWriteMemoryRCB(Adapter,
-                                B57XX_ADDR_RECEIVE_RETURN_RCBS + n * sizeof(RCBValue),
-                                &RCBValue);
-            B57XXWriteMailbox(Adapter, B57XX_MBOX_RXC_RET_RING_INDEX1 + n * 8, 0);
-        }
+        B57XXWriteMemoryRCB(Adapter,
+                            B57XX_ADDR_RECEIVE_RETURN_RCBS + n * sizeof(RCBValue),
+                            &RCBValue);
+        B57XXWriteMailbox(Adapter, B57XX_MBOX_RXC_RET_RING_INDEX1 + n * 8, 0);
     }
 
     /* Initialization Procedure step 51: Receive Producer Ring mailbox */
