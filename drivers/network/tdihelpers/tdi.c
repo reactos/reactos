@@ -697,7 +697,8 @@ NTSTATUS TdiQueryInformation(
  *
  * @param    FileObject   = Pointer to file object
  * @param    QueryType    = Query type
- * @param    MdlBuffer    = Pointer to MDL buffer specific for query type
+ * @param    MdlBuffer    = Pointer to MDL buffer specific for query type.
+ *                          It is always unlocked and freed on return
  *
  * @return   Status of operation
  */
