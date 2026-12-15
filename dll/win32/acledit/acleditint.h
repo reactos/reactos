@@ -20,9 +20,9 @@ typedef struct _ACL_HELP_CONTROL
 typedef struct _ACL_DLG_CONTROL
 {
   UCHAR ucVersion;
-  BOOL bIsContainer;
-  BOOL bAllowNewObject;
-  BOOL bMapSpecificToGeneric;
+  BOOLEAN bIsContainer;
+  BOOLEAN bAllowNewObject;
+  BOOLEAN bMapSpecificToGeneric;
   LPDWORD lpdwGenericAccessMap;
   LPDWORD lpdwGenericMappingNewObjects;
   LPWSTR lpDialogTitle;
@@ -33,6 +33,10 @@ typedef struct _ACL_DLG_CONTROL
   LPWSTR lpSpecialAccess;
   LPWSTR lpSpecialNewAccess;
 } ACL_DLG_CONTROL, *PACL_DLG_CONTROL;
+C_ASSERT(FIELD_OFFSET(ACL_DLG_CONTROL, bIsContainer) == 1);
+C_ASSERT(FIELD_OFFSET(ACL_DLG_CONTROL, bAllowNewObject) == 2);
+C_ASSERT(FIELD_OFFSET(ACL_DLG_CONTROL, bMapSpecificToGeneric) == 3);
+C_ASSERT(FIELD_OFFSET(ACL_DLG_CONTROL, lpdwGenericAccessMap) == sizeof(PVOID));
 
 typedef struct _ACL_EDIT_ENTRY{
   DWORD dwType;
