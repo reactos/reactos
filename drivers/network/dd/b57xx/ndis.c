@@ -986,8 +986,6 @@ DriverEntry(
     Characteristics.MajorNdisVersion = NDIS_MINIPORT_MAJOR_VERSION;
     Characteristics.MinorNdisVersion = NDIS_MINIPORT_MINOR_VERSION;
     Characteristics.CheckForHangHandler = MiniportCheckForHang;
-    Characteristics.DisableInterruptHandler = MiniportDisableInterrupt;
-    Characteristics.EnableInterruptHandler = MiniportEnableInterrupt;
     Characteristics.HaltHandler = MiniportHalt;
     Characteristics.HandleInterruptHandler = MiniportHandleInterrupt;
     Characteristics.InitializeHandler = MiniportInitialize;

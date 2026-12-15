@@ -99,6 +99,8 @@ NICRecognizeHardware(
         Adapter->DeviceID = B5703S;
     }
 
+    Adapter->UseTaggedStatus = Adapter->DeviceID != B5700;
+
     Adapter->B5705Plus = Adapter->DeviceID != B5700 &&
                          Adapter->DeviceID != B5701 &&
                          Adapter->DeviceID != B5702 &&
@@ -405,7 +407,10 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 22: Enable Tagged Status Mode */
-    B57XXEnableRegInd(Adapter, B57XX_REG_MISC_HOST_CTRL, B57XX_MISC_HOST_CTRL_TAGGEDSTATUS);
+    if (Adapter->UseTaggedStatus)
+    {
+        B57XXEnableRegInd(Adapter, B57XX_REG_MISC_HOST_CTRL, B57XX_MISC_HOST_CTRL_TAGGEDSTATUS);
+    }
 
     /* Initialization Procedure step 23: Restore select PCI registers */
     B57XXWritePciConfig8(Adapter, B57XX_REG_CACHE_LINE_SIZE, Adapter->PciState.CacheLineSize);
@@ -1316,30 +1321,6 @@ NICDisableInterrupts(
     _In_ PB57XX_ADAPTER Adapter)
 {
     B57XXEnableReg(Adapter, B57XX_REG_MISC_HOST_CTRL, B57XX_MISC_HOST_CTRL_MASKINTOUT);
-}
-
-VOID
-NICInterruptAcknowledge(
-    _In_ PB57XX_ADAPTER Adapter)
-{
-    B57XXWriteMailbox(Adapter, B57XX_MBOX_INT_MAILBOX0, 1);
-    B57XXEnableRegInd(Adapter, B57XX_REG_MISC_LOCAL_CTRL, B57XX_MISC_LOCAL_CTRL_CLEARINT);
-}
-
-BOOLEAN
-NICInterruptCheckAvailability(
-    _In_ PB57XX_ADAPTER Adapter)
-{
-    B57XXReadReg(Adapter, B57XX_MBOX_INT_MAILBOX0 + 4);
-
-    return Adapter->Status.pBlock->Status & B57XX_SB_UPDATED;
-}
-
-VOID
-NICInterruptSignalComplete(
-    _In_ PB57XX_ADAPTER Adapter)
-{
-    B57XXWriteMailbox(Adapter, B57XX_MBOX_INT_MAILBOX0, (Adapter->Status.LastTag & 0xFF) << 24);
 }
 
 VOID

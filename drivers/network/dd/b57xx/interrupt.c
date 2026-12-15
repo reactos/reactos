@@ -10,54 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-VOID
-NTAPI
-MiniportDisableInterrupt(
-    _In_ NDIS_HANDLE MiniportAdapterContext)
-{
-    PB57XX_ADAPTER Adapter = MiniportAdapterContext;
-
-    NICDisableInterrupts(Adapter);
-}
-
-VOID
-NTAPI
-MiniportEnableInterrupt(
-    _In_ NDIS_HANDLE MiniportAdapterContext)
-{
-    PB57XX_ADAPTER Adapter = MiniportAdapterContext;
-
-    NICEnableInterrupts(Adapter);
-}
-
-VOID
-NTAPI
-MiniportISR(
-    _Out_ PBOOLEAN InterruptRecognized,
-    _Out_ PBOOLEAN QueueMiniportHandleInterrupt,
-    _In_ NDIS_HANDLE MiniportAdapterContext)
-{
-    PB57XX_ADAPTER Adapter = MiniportAdapterContext;
-
-    if (Adapter->Status.pBlock->Status & B57XX_SB_UPDATED && Adapter->Interrupt.Pending == FALSE)
-    {
-        NICInterruptAcknowledge(Adapter);
-
-        Adapter->Status.LastTag = Adapter->Status.pBlock->StatusTag;
-        Adapter->Status.pBlock->Status &= ~B57XX_SB_UPDATED;
-
-        Adapter->Interrupt.Pending = TRUE;
-
-        *InterruptRecognized = TRUE;
-        *QueueMiniportHandleInterrupt = TRUE;
-    }
-    else
-    {
-        *InterruptRecognized = FALSE;
-        *QueueMiniportHandleInterrupt = FALSE;
-    }
-}
-
 static
 VOID
 B57XXReturnHostBuffer(
@@ -293,6 +245,47 @@ B57XXHandleTx(
     }
 }
 
+static
+BOOLEAN
+NTAPI
+B57XXReenableInterruptsUntagged(
+    _In_ PVOID SynchronizeContext)
+{
+    PB57XX_ADAPTER Adapter = SynchronizeContext;
+    ULONG Value;
+
+    /* Re-enable interrups */
+    B57XXWriteMailbox(Adapter, B57XX_MBOX_INT_MAILBOX0, 0);
+
+    /* Force update of status block */
+    Value = B57XXReadReg(Adapter, B57XX_REG_MISC_LOCAL_CTRL);
+
+    /*
+     * It is possible for an event to occur after handling all interrupts
+     * in MiniportHandleInterrupt() but before we re-enable interrupts on the NIC.
+     * Since the interrupts are cleared whenever the B57XX_MBOX_INT_MAILBOX0 is written,
+     * such an event would be lost. To prevent this, force a software generated interrupt.
+     */
+    if (Adapter->Status.pBlock->Status & B57XX_SB_UPDATED)
+    {
+        Value |= B57XX_MISC_LOCAL_CTRL_SETINT;
+        B57XXWriteReg(Adapter, B57XX_REG_MISC_LOCAL_CTRL, Value);
+    }
+
+    return TRUE;
+}
+
+static
+BOOLEAN
+B57XXInterruptCheckAvailability(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    /* Force update of status block */
+    B57XXReadReg(Adapter, B57XX_MBOX_INT_MAILBOX0 + 4);
+
+    return !!(Adapter->Status.pBlock->Status & B57XX_SB_UPDATED);
+}
+
 VOID
 NTAPI
 MiniportHandleInterrupt(
@@ -300,19 +293,17 @@ MiniportHandleInterrupt(
 {
     PB57XX_ADAPTER Adapter = MiniportAdapterContext;
     BOOLEAN LinkStateChange = FALSE;
+    ULONG i;
 
     if (!Adapter->AdapterActive)
         return;
 
-    if (Adapter->Interrupt.Pending == FALSE)
+    for (i = 0; i < B57XX_INTERRUPT_PROCESSING_LIMIT; i++)
     {
-        return;
-    }
-    Adapter->Interrupt.Pending = FALSE;
-
-    do
-    {
+        /* Use the tag value as a marker of the last TX/RX indication */
+        Adapter->Status.LastTag = Adapter->Status.pBlock->StatusTag;
         Adapter->Status.pBlock->Status &= ~B57XX_SB_UPDATED;
+        KeMemoryBarrierWithoutFence();
 
         /* Process any link changes */
         if (Adapter->Status.pBlock->Status & B57XX_SB_LINKSTATE)
@@ -334,8 +325,11 @@ MiniportHandleInterrupt(
 
         /* Process any completed frames (transmit interrupts) */
         B57XXHandleTx(Adapter);
+
+        /* Check if new events have occurred */
+        if (!B57XXInterruptCheckAvailability(Adapter))
+            break;
     }
-    while (NICInterruptCheckAvailability(Adapter));
 
     if (Adapter->Status.pBlock->Status & B57XX_SB_ERROR)
     {
@@ -349,5 +343,51 @@ MiniportHandleInterrupt(
         Adapter->Status.pBlock->Status &= ~B57XX_SB_ERROR;
     }
 
-    NICInterruptSignalComplete(Adapter);
+    /* Re-enable interrupts */
+    if (Adapter->UseTaggedStatus)
+    {
+        B57XXWriteMailbox(Adapter,
+                          B57XX_MBOX_INT_MAILBOX0,
+                          (Adapter->Status.LastTag & 0xFF) << 24);
+    }
+    else
+    {
+        /* Non-tagged interrupt mode requires some care to prevent races with the chip */
+        NdisMSynchronizeWithInterrupt(&Adapter->Interrupt.Interrupt,
+                                      B57XXReenableInterruptsUntagged,
+                                      Adapter);
+    }
+}
+
+VOID
+NTAPI
+MiniportISR(
+    _Out_ PBOOLEAN InterruptRecognized,
+    _Out_ PBOOLEAN QueueMiniportHandleInterrupt,
+    _In_ NDIS_HANDLE MiniportAdapterContext)
+{
+    PB57XX_ADAPTER Adapter = MiniportAdapterContext;
+    ULONG PciState;
+
+    /* Check the state of the INTA# pin. This will also force update of the status block */
+    PciState = B57XXReadReg(Adapter, B57XX_REG_PCI_STATE);
+    if (PciState & B57XX_PCI_STATE_INTSTATE)
+        goto NotOurs;
+
+    /*
+     * Disable further interrupts.
+     * Writing a non-zero value to this register will also indicate the chip
+     * that the driver is in its ISR routine (Host Coalescing Engine).
+     */
+    B57XXWriteMailbox(Adapter, B57XX_MBOX_INT_MAILBOX0, 1);
+
+    Adapter->Status.pBlock->Status &= ~B57XX_SB_UPDATED;
+
+    *InterruptRecognized = TRUE;
+    *QueueMiniportHandleInterrupt = TRUE;
+    return;
+
+NotOurs:
+    *InterruptRecognized = FALSE;
+    *QueueMiniportHandleInterrupt = FALSE;
 }
