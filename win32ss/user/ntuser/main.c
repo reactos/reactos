@@ -889,17 +889,6 @@ ExitThreadCallback(PETHREAD Thread)
     if (ppiCurrent->cThreads == 0)
         UserDisplayNotifyShutdown(ppiCurrent);
 
-
-    // Fixes CORE-6384 & CORE-7030.
-/*    if (ptiLastInput == ptiCurrent)
-    {
-       if (!ppiCurrent->ptiList)
-          ptiLastInput = UserForegroundThread;
-       else
-          ptiLastInput = ppiCurrent->ptiList;
-       ERR_CH(UserThread, "DTI: ptiLastInput is Cleared!!\n");
-    }
-*/
     TRACE_CH(UserThread, "Freeing pti 0x%p\n", ptiCurrent);
 
     IntSetThreadDesktop(NULL, TRUE);
