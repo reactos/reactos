@@ -125,6 +125,11 @@ typedef struct _THREADINFO
     /* Handle for the above event (in the context of the process owning the queue). */
     PKEVENT             pEventQueueServer;
     UINT                QueueWakeMask;
+    ULONG               EmptyPeekCount;
+    ULONG               EmptyPeekCpuTicks;
+    ULONGLONG           EmptyPeekStartTime;
+    ULONGLONG           EmptyPeekWaitStartTime;
+    BOOLEAN             SpinningOnEmptyQueue;
     LIST_ENTRY          PtiLink;
     /* Links to this thread's attachment pairs */
     LIST_ENTRY          InputAttachments;
@@ -271,6 +276,7 @@ typedef struct _PROCESSINFO
     struct _CLS *pclsPublicList;
     PPROCESSINFO ppiNext;
     INT cThreads;
+    ULONG SpinningThreadCount;
     HDESK hdeskStartup;
     DWORD dwhmodLibLoadedMask;
     HANDLE ahmodLibLoaded[CLIBS];

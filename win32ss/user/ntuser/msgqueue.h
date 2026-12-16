@@ -268,6 +268,16 @@ VOID APIENTRY MsqRemoveWindowMessagesFromQueue(PWND pWindow);
 HANDLE FASTCALL IntMsqSetWakeMask(DWORD WakeMask);
 BOOL FASTCALL IntMsqClearWakeMask(VOID);
 
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgCheckPollingAfterWait(_Inout_ PTHREADINFO Thread);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgResetPolling(_Inout_ PTHREADINFO Thread);
+
 VOID FASTCALL IdlePing(VOID);
 VOID FASTCALL IdlePong(VOID);
 BOOL FASTCALL co_MsqReplyMessage(LRESULT);

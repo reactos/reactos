@@ -1387,20 +1387,22 @@ PspSetProcessPriorityAndQuantum(_In_ PEPROCESS Process,
     UCHAR Quantum;
     UCHAR MemoryPriority;
     KPRIORITY Priority;
-    BOOLEAN Foreground;
+    BOOLEAN ForegroundQuantum;
     BOOLEAN RemoveForegroundBoost = FALSE;
     PSTRACE(PS_PROCESS_DEBUG, "Process: %p Mode: %lx\n", Process, Mode);
 
-    Foreground = (Mode == PsProcessPriorityForeground);
+    /* A spinning foreground process gets the background quantum */
+    ForegroundQuantum = (Mode == PsProcessPriorityForeground);
     if (Mode != PsProcessPrioritySpinning)
     {
         /* Update the memory priority before removing any foreground boosts */
-        MemoryPriority = Foreground ? MEMORY_PRIORITY_FOREGROUND : MEMORY_PRIORITY_BACKGROUND;
+        MemoryPriority = (ForegroundQuantum || Mode == PsProcessPriorityForegroundSpinning) ?
+                         MEMORY_PRIORITY_FOREGROUND : MEMORY_PRIORITY_BACKGROUND;
         RemoveForegroundBoost = PspSetProcessMemoryPriority(Process, MemoryPriority);
     }
 
     /* Compute quantum and priority */
-    Priority = PspComputeQuantumAndPriority(Process, Foreground, &Quantum);
+    Priority = PspComputeQuantumAndPriority(Process, ForegroundQuantum, &Quantum);
 
     /* Set them */
     KeSetPriorityAndQuantumProcess(&Process->Pcb, Priority, Quantum, RemoveForegroundBoost);

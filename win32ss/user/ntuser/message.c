@@ -13,6 +13,10 @@ DBG_DEFAULT_CHANNEL(UserMsg);
 
 #define PM_BADMSGFLAGS ~(PM_QS_SENDMESSAGE|PM_QS_PAINT|PM_QS_POSTMESSAGE|PM_QS_INPUT|PM_NOYIELD|PM_REMOVE)
 
+/* Sample CPU time across several frame intervals (250 ms in 100 ns units) */
+#define EMPTY_PEEK_SAMPLE_TIME      (250 * 10000ULL)
+#define EMPTY_PEEK_RATE             1024
+
 /* Strings that are OK to pass between user and kernel mode.
  * There may be other strings needed that can easily be added here. */
 WCHAR StrUserKernel[3][20] = {{L"intl"}, {L"Environment"}, {L"Policy"}};
@@ -1199,7 +1203,10 @@ GotMessage:
     /* Update the last message-queue access time */
     pti->pcti->timeLastRead = EngGetTickCount32();
     if (RemoveMessages)
+    {
+        UserMsgResetPolling(pti);
         UserUpdatePrevRawInput(pti, Msg);
+    }
     return TRUE;
 }
 
@@ -2404,6 +2411,117 @@ NtUserGetMessage(PMSG pMsg,
     return Ret;
 }
 
+static
+ULONG
+UserMsgpQueryCurrentThreadCpuTicks(VOID)
+{
+    ULONG UserTicks;
+    ULONG KernelTicks;
+
+    KernelTicks = KeQueryRuntimeThread(KeGetCurrentThread(), &UserTicks);
+    return KernelTicks + UserTicks;
+}
+
+/**
+ * @brief Sample empty peeks over an elapsed interval.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+UserMsgpObservePolling(
+    _Inout_ PTHREADINFO Thread,
+    _In_ BOOLEAN EmptyPeek)
+{
+    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Elapsed;
+    ULONGLONG ScaledCount;
+    ULONG SampleTicks;
+    ULONG CpuTicks;
+    BOOLEAN Spinning;
+
+    if (!Thread->EmptyPeekStartTime)
+    {
+        Thread->EmptyPeekStartTime = Now;
+        Thread->EmptyPeekCpuTicks = UserMsgpQueryCurrentThreadCpuTicks();
+    }
+
+    if (EmptyPeek && Thread->EmptyPeekCount != MAXULONG)
+    {
+        Thread->EmptyPeekCount += 1;
+    }
+
+    Elapsed = Now - Thread->EmptyPeekStartTime;
+    if (Elapsed < EMPTY_PEEK_SAMPLE_TIME)
+    {
+        return;
+    }
+
+    ScaledCount = Thread->EmptyPeekCount * 10000000ULL;
+    SampleTicks = UserMsgpQueryCurrentThreadCpuTicks();
+    CpuTicks = SampleTicks - Thread->EmptyPeekCpuTicks;
+    Spinning = (CpuTicks != 0) && (Elapsed <= ScaledCount / EMPTY_PEEK_RATE);
+
+    /* Check CPU utilization before reducing the quantum */
+    if (Spinning && !Thread->SpinningOnEmptyQueue)
+    {
+        Spinning = (ULONGLONG)CpuTicks * KeQueryTimeIncrement() >= Elapsed / 2;
+    }
+
+    Thread->EmptyPeekStartTime = Spinning ? Now : 0;
+    Thread->EmptyPeekCpuTicks = SampleTicks;
+    Thread->EmptyPeekCount = 0;
+    UserFgSetThreadSpinning(Thread, Spinning);
+}
+
+/**
+ * @brief Check for polling recovery when MsgWaitForMultipleObjectsEx returns.
+ *
+ * @param Thread The thread that registered a queue wake mask.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgCheckPollingAfterWait(_Inout_ PTHREADINFO Thread)
+{
+    ULONGLONG WaitStart = Thread->EmptyPeekWaitStartTime;
+
+    Thread->EmptyPeekWaitStartTime = 0;
+    if (!Thread->SpinningOnEmptyQueue)
+    {
+        return;
+    }
+
+    /* Discard peeks from before a wait that lasted a full sample interval */
+    if (WaitStart && KeQueryInterruptTime() - WaitStart >= EMPTY_PEEK_SAMPLE_TIME)
+    {
+        UserMsgResetPolling(Thread);
+        return;
+    }
+
+    UserMsgpObservePolling(Thread, FALSE);
+}
+
+/**
+ * @brief Clear the polling sample and spinning state after removing a message
+ *        or before waiting on an empty queue.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgResetPolling(_Inout_ PTHREADINFO Thread)
+{
+    Thread->EmptyPeekStartTime = 0;
+    Thread->EmptyPeekWaitStartTime = 0;
+    Thread->EmptyPeekCount = 0;
+    UserFgSetThreadSpinning(Thread, FALSE);
+}
+
 BOOL APIENTRY
 NtUserPeekMessage( PMSG pMsg,
                   HWND hWnd,
@@ -2425,6 +2543,12 @@ NtUserPeekMessage( PMSG pMsg,
     RtlZeroMemory(&Msg, sizeof(MSG));
 
     Ret = co_IntGetPeekMessage(&Msg, hWnd, MsgFilterMin, MsgFilterMax, RemoveMsg, FALSE);
+
+    /* Use unfiltered peeks to detect an empty queue */
+    if (!Ret && !hWnd && !MsgFilterMin && !MsgFilterMax && !HIWORD(RemoveMsg))
+    {
+        UserMsgpObservePolling(PsGetCurrentThreadWin32Thread(), TRUE);
+    }
 
     UserLeave();
 

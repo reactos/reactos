@@ -768,6 +768,7 @@ ExitThreadCallback(PETHREAD Thread)
     ppiCurrent = ptiCurrent->ppi;
     ASSERT(ppiCurrent);
 
+    UserFgSetThreadSpinning(ptiCurrent, FALSE);
     UserDetachAllThreadInput(ptiCurrent);
 
     if (gpwlList)

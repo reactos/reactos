@@ -51,6 +51,14 @@ UserFgSetConsoleProcess(
 _Requires_exclusive_lock_held_(UserLock)
 VOID
 FASTCALL
+UserFgSetThreadSpinning(
+    _Inout_ PTHREADINFO Thread,
+    _In_ BOOLEAN Spinning
+);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
 UserFgSetPreviousQueue(
     _In_opt_ PUSER_MESSAGE_QUEUE Queue
 );

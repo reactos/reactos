@@ -371,23 +371,28 @@ IntMsqSetWakeMask(DWORD WakeMask)
    if (Win32Thread == NULL || Win32Thread->MessageQueue == NULL)
       return 0;
 
-   Win32Thread->QueueWakeMask = LOWORD(WakeMask);
-
 // Win32Thread->pEventQueueServer; IntMsqSetWakeMask returns Win32Thread->hEventQueueClient
    MessageEventHandle = Win32Thread->hEventQueueClient;
 
-   if (Win32Thread->pcti)
+   if (Win32Thread->pcti &&
+       ((Win32Thread->pcti->fsChangeBits & LOWORD(WakeMask)) ||
+        ((dwFlags & MWMO_INPUTAVAILABLE) && (Win32Thread->pcti->fsWakeBits & LOWORD(WakeMask)))))
    {
-      if ( (Win32Thread->pcti->fsChangeBits & LOWORD(WakeMask)) ||
-           ( (dwFlags & MWMO_INPUTAVAILABLE) && (Win32Thread->pcti->fsWakeBits & LOWORD(WakeMask)) ) )
-      {
-         ERR("Chg 0x%x Wake 0x%x Mask 0x%x\n",Win32Thread->pcti->fsChangeBits, Win32Thread->pcti->fsWakeBits, WakeMask);
-         KeSetEvent(Win32Thread->pEventQueueServer, IO_NO_INCREMENT, FALSE); // Wake it up!
-         return MessageEventHandle;
-      }
+      ERR("Chg 0x%x Wake 0x%x Mask 0x%x\n",Win32Thread->pcti->fsChangeBits, Win32Thread->pcti->fsWakeBits, WakeMask);
+      KeSetEvent(Win32Thread->pEventQueueServer, IO_NO_INCREMENT, FALSE); // Wake it up!
+   }
+   else
+   {
+      IdlePing();
    }
 
-   IdlePing();
+   /* A WH_FOREGROUNDIDLE hook calling MsgWaitForMultipleObjectsEx clears
+      the wake mask on return... So set up our wait after the hook returns */
+   Win32Thread->QueueWakeMask = LOWORD(WakeMask);
+   if (Win32Thread->SpinningOnEmptyQueue)
+   {
+      Win32Thread->EmptyPeekWaitStartTime = KeQueryInterruptTime();
+   }
 
    return MessageEventHandle;
 }
@@ -404,6 +409,7 @@ IntMsqClearWakeMask(VOID)
    // Very hacky, but that is what they do.
    Win32Thread->pcti->fsWakeBits = 0;
 
+   UserMsgCheckPollingAfterWait(Win32Thread);
    IdlePong();
 
    return TRUE;
@@ -2159,6 +2165,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, UINT WakeMask)
 {
    NTSTATUS ret = STATUS_SUCCESS;
    UINT PreviousWakeMask;
+
+   UserMsgResetPolling(pti);
 
    // Post mouse moves before waiting for messages.
    if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)

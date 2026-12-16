@@ -484,7 +484,8 @@ typedef enum _PSPROCESSPRIORITYMODE
 {
     PsProcessPriorityForeground,
     PsProcessPriorityBackground,
-    PsProcessPrioritySpinning
+    PsProcessPrioritySpinning,
+    PsProcessPriorityForegroundSpinning
 } PSPROCESSPRIORITYMODE;
 
 typedef enum _JOBOBJECTINFOCLASS

@@ -114,13 +114,22 @@ UserFgpApplyProcessPriority(
     _In_ PEPROCESS Process,
     _In_ BOOLEAN Foreground)
 {
+    PPROCESSINFO ProcessInfo;
+    PSPROCESSPRIORITYMODE Mode = PsProcessPriorityBackground;
+
     if (Process->ProcessDelete)
     {
         return;
     }
 
-    PsSetProcessPriorityByClass(Process,
-                                Foreground ? PsProcessPriorityForeground : PsProcessPriorityBackground);
+    if (Foreground)
+    {
+        ProcessInfo = PsGetProcessWin32Process(Process);
+        Mode = (ProcessInfo && ProcessInfo->SpinningThreadCount) ?
+               PsProcessPriorityForegroundSpinning : PsProcessPriorityForeground;
+    }
+
+    PsSetProcessPriorityByClass(Process, Mode);
 }
 
 /**
@@ -451,6 +460,80 @@ UserFgSetConsoleProcess(
     UserFgpApplyProcessPriority(Process, Foreground);
 
     return STATUS_SUCCESS;
+}
+
+/**
+ * @brief Adjust the foreground process quantum when the first GUI thread
+ *        starts spinning or the last one stops.
+ *
+ * @param Thread Thread entering or leaving a polling loop.
+ * @param Spinning TRUE when the thread is spinning on an empty queue.
+ *
+ * @remarks
+ * PsChangeQuantumTable recomputes the quantum from memory priority.
+ * If the process keeps spinning, USER requests the shorter quantum
+ * again when the process gets back the foreground.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserFgSetThreadSpinning(
+    _Inout_ PTHREADINFO Thread,
+    _In_ BOOLEAN Spinning)
+{
+    PPROCESSINFO ProcessInfo;
+    PEPROCESS Process;
+    BOOLEAN ConsoleForeground;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    if (Thread->SpinningOnEmptyQueue == Spinning)
+    {
+        return;
+    }
+
+    ProcessInfo = Thread->ppi;
+    Thread->SpinningOnEmptyQueue = Spinning;
+    if (Spinning)
+    {
+        ProcessInfo->SpinningThreadCount += 1;
+        if (ProcessInfo->SpinningThreadCount != 1)
+        {
+            return;
+        }
+    }
+    else
+    {
+        ASSERT(ProcessInfo->SpinningThreadCount != 0);
+        ProcessInfo->SpinningThreadCount -= 1;
+        if (ProcessInfo->SpinningThreadCount != 0)
+        {
+            return;
+        }
+    }
+
+    Process = PsGetThreadProcess(Thread->pEThread);
+    if (Process->ProcessDelete)
+    {
+        return;
+    }
+
+    ConsoleForeground = BooleanFlagOn(ProcessInfo->W32PF_flags, W32PF_CONSOLEFOREGROUND);
+    if (!ConsoleForeground && UserFgpGetInputProcess(UserForegroundThread) != ProcessInfo)
+    {
+        return;
+    }
+
+    if (!Spinning && !ConsoleForeground && (Thread->TIF_flags & TIF_INCLEANUP) &&
+        ProcessInfo->cThreads == 1)
+    {
+        return;
+    }
+
+    PsSetProcessPriorityByClass(Process,
+                                Spinning ? PsProcessPrioritySpinning : PsProcessPriorityForeground);
 }
 
 /**
