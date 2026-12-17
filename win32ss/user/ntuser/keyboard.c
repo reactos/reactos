@@ -20,10 +20,12 @@ DWORD gdwLanguageToggleKey = 1;
 static INT gLayoutToggleKeyState = 0;
 DWORD gdwLayoutToggleKey = 2;
 
-/* Remembering NLS translation */
-#define NLS_VK_SWALLOW 0xFF
-static BYTE gabNlsMappedVk[256]; /* VK -> Mapped VK. 0 = No NLS translation */
-static BOOL gabNlsKeyDown[256];  /* Was VK pressed? */
+/* Remembering what was sent on make, per physical key (make code | 0x80 if E0 prefix).
+ * This is independent of the current keyboard layout, so the break of a key is always
+ * the counterpart of its make even if the layout was changed while the key was held.
+ * 0 = the key is not down. NLS_KEY_SWALLOW = the make was swallowed (KBDNLS_NOEVENT). */
+#define NLS_KEY_SWALLOW 0xFFFF
+static WORD gawNlsKeyVk[256];
 /* Toggle state for KBDNLS_SBCSDBCS, KBDNLS_ROMAN and KBDNLS_CODEINPUT */
 static BOOL gbNlsSendDbcs = TRUE;      /* Next: VK_DBE_DBCSCHAR (else VK_DBE_SBCSCHAR) */
 static BOOL gbNlsSendRoman = TRUE;     /* Next: VK_DBE_ROMAN (else VK_DBE_NOROMAN) */
@@ -50,8 +52,8 @@ typedef struct _KEYBOARD_INFO
     BOOL Found;
 } KEYBOARD_INFO, *PKEYBOARD_INFO;
 
-#define KBD_TYPE_JAPANESE        7
-#define KBD_SUBTYPE_JAPANESE_NEC 0x0D02
+#define KBD_TYPE_JAPANESE 7
+#define KBD_SUBTYPE_OEM_NEC 0x0d
 
 /* FUNCTIONS *****************************************************************/
 
@@ -73,45 +75,21 @@ static inline BOOL
 IntNlsIsPc98Keyboard(VOID)
 {
     return gKeyboardInfo.KeyboardIdentifier.Type == KBD_TYPE_JAPANESE &&
-           gKeyboardInfo.KeyboardIdentifier.Subtype == KBD_SUBTYPE_JAPANESE_NEC;
+           gKeyboardInfo.KeyboardIdentifier.Subtype == KBD_SUBTYPE_OEM_NEC;
 }
 
-/* Perform NLS key translation */
+/* Perform NLS key translation on a fresh key press (not on auto-repeat and not on release).
+ * Returns FALSE if the key event should be swallowed. */
 static BOOL FASTCALL
 IntKbdNlsTranslate(
     _In_ PKL pKl,
-    _In_ BOOL bIsDown,
-    _Out_ WORD *pwVk)
+    _Inout_ WORD *pwVk)
 {
     PKBDNLSTABLES pNls = pKl->spkf->pKbdNlsTbl;
-    BYTE vk = (BYTE)*pwVk, idx, newVk = 0, m;
+    BYTE vk = (BYTE)*pwVk, idx, newVk = 0;
     PVK_F pF = NULL;
     PVK_FPARAM pParam;
     ULONG i;
-
-    if (!bIsDown)
-    {
-        m = gabNlsMappedVk[vk];
-        gabNlsKeyDown[vk] = FALSE;
-        gabNlsMappedVk[vk] = 0;
-        if (!m)
-            return TRUE;
-        if (m == NLS_VK_SWALLOW)
-            return FALSE;
-        *pwVk = m;
-        return TRUE;
-    }
-
-    if (gabNlsKeyDown[vk])
-    {
-        m = gabNlsMappedVk[vk];
-        if (m == NLS_VK_SWALLOW)
-            return FALSE;
-        if (m)
-            *pwVk = m;
-        return TRUE;
-    }
-    gabNlsKeyDown[vk] = TRUE;
 
     if (!pNls || !pNls->NumOfVkToF)
         return TRUE;
@@ -143,7 +121,6 @@ IntKbdNlsTranslate(
     switch (pParam->NLSFEProcIndex)
     {
         case KBDNLS_NOEVENT:
-            gabNlsMappedVk[vk] = NLS_VK_SWALLOW;
             return FALSE;
 
         case KBDNLS_SEND_PARAM_VK:
@@ -210,10 +187,7 @@ IntKbdNlsTranslate(
     }
 
     if (newVk && newVk != vk)
-    {
-        gabNlsMappedVk[vk] = newVk;
         *pwVk = newVk;
-    }
     return TRUE;
 }
 
@@ -1684,7 +1658,8 @@ UserProcessKeyboardInput(
     PINPUT_DEVICE_INFO pDeviceInfo,
     PKEYBOARD_INPUT_DATA pKbdInputData)
 {
-    WORD wScanCode, wVk;
+    WORD wScanCode, wVk, wNlsKey, wDownVk;
+    BOOL bIsBreak, bReleased = FALSE;
     PKL pKl = NULL;
     PKBDTABLES pKbdTbl;
     PUSER_MESSAGE_QUEUE pFocusQueue;
@@ -1695,6 +1670,10 @@ UserProcessKeyboardInput(
         wScanCode |= 0xE000;
     if (pKbdInputData->Flags & KEY_E1)
         wScanCode |= 0xE100;
+
+    /* Physical key identifier for gawNlsKeyVk (make code with E0 flag) */
+    bIsBreak = !!(pKbdInputData->Flags & KEY_BREAK);
+    wNlsKey = (pKbdInputData->MakeCode & 0x7F) | ((pKbdInputData->Flags & KEY_E0) ? 0x80 : 0);
 
     /* Find the target thread whose locale is in effect */
     pFocusQueue = IntGetFocusMessageQueue();
@@ -1721,33 +1700,64 @@ UserProcessKeyboardInput(
     if (RawInputEnabled == TRUE)
         UserRawInputProcessKeyboardInput(pDeviceInfo, pKbdInputData, wScanCode, wVk);
 
+    /* E1 (Pause/Break) key is an exception of NLS key translation.
+       The break of a key that was pressed uses the same VK as its make, even if the keyboard
+       layout was changed in the meantime (the current layout may map the key to another VK). */
+    if (bIsBreak && !(pKbdInputData->Flags & KEY_E1) && gawNlsKeyVk[wNlsKey])
+    {
+        wDownVk = gawNlsKeyVk[wNlsKey];
+        gawNlsKeyVk[wNlsKey] = 0;
+        if (wDownVk == NLS_KEY_SWALLOW)
+            return; /* The make was swallowed (KBDNLS_NOEVENT) */
+        wVk = wDownVk;
+        bReleased = TRUE;
+    }
+
     if (wVk)
     {
         KEYBDINPUT KbdInput;
 
-        /* Support numlock */
-        if ((wVk & KBDNUMPAD) && IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
+        if (!bReleased)
         {
-            wVk = IntTranslateNumpadKey(wVk & 0xFF);
-        }
+            /* Support numlock */
+            if ((wVk & KBDNUMPAD) && IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
+            {
+                wVk = IntTranslateNumpadKey(wVk & 0xFF);
+            }
 
-        /* VK translation by NLS (Far-East) tables. E1 (Pause/Break) key is an exception.
-           Always call this, even if the layout has no NLS table, so that the key-up of a key
-           translated under a previous layout is released properly. */
-        if (!(pKbdInputData->Flags & KEY_E1))
-        {
-            WORD wNlsVk = wVk & 0xFF;
-            if (!IntKbdNlsTranslate(pKl, !(pKbdInputData->Flags & KEY_BREAK), &wNlsVk))
-                return; /* KBDNLS_NOEVENT */
-            if (wNlsVk != (wVk & 0xFF))
-                wVk = wNlsVk;
+            /* VK translation by NLS (Far-East) tables on make.
+               Always done, even if the layout has no NLS table, to remember what was sent. */
+            if (!bIsBreak && !(pKbdInputData->Flags & KEY_E1))
+            {
+                wDownVk = gawNlsKeyVk[wNlsKey];
+                if (wDownVk == NLS_KEY_SWALLOW)
+                {
+                    return; /* Auto-repeat of a swallowed key */
+                }
+                else if (wDownVk)
+                {
+                    wVk = wDownVk; /* Auto-repeat: same VK as the first make */
+                }
+                else
+                {
+                    WORD wNlsVk = wVk & 0xFF;
+                    if (!IntKbdNlsTranslate(pKl, &wNlsVk))
+                    {
+                        gawNlsKeyVk[wNlsKey] = NLS_KEY_SWALLOW;
+                        return; /* KBDNLS_NOEVENT */
+                    }
+                    if (wNlsVk != (wVk & 0xFF))
+                        wVk = wNlsVk;
+                    gawNlsKeyVk[wNlsKey] = wVk;
+                }
+            }
         }
 
         /* Send keyboard input */
         KbdInput.wVk = wVk & 0xFF;
         KbdInput.wScan = wScanCode & 0x7F;
         KbdInput.dwFlags = 0;
-        if (pKbdInputData->Flags & KEY_BREAK)
+        if (bIsBreak)
             KbdInput.dwFlags |= KEYEVENTF_KEYUP;
 
         if (wVk & KBDEXT)
