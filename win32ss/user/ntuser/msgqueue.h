@@ -143,7 +143,17 @@ VOID CALLBACK HungAppSysTimerProc(HWND,UINT,UINT_PTR,DWORD);
 NTSTATUS FASTCALL co_MsqSendMessage(PTHREADINFO ptirec,
            HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam,
            UINT uTimeout, BOOL Block, INT HookMessage, ULONG_PTR *uResult);
-PUSER_MESSAGE FASTCALL MsqCreateMessage(LPMSG Msg);
+PUSER_MESSAGE FASTCALL
+MsqPrepareMessage(
+    _In_ PTHREADINFO Thread,
+    _In_ const MSG *Msg,
+    _In_ DWORD MessageBits,
+    _In_ DWORD QueueEvent,
+    _In_ LONG_PTR ExtraInfo);
+VOID FASTCALL
+MsqEnqueueMessage(
+    _Inout_ PUSER_MESSAGE Message,
+    _In_ BOOLEAN HardwareMessage);
 VOID FASTCALL MsqDestroyMessage(PUSER_MESSAGE Message);
 BOOL FASTCALL MsqPostMessage(PTHREADINFO, MSG*, BOOLEAN, DWORD, DWORD, LONG_PTR);
 VOID FASTCALL MsqPostQuitMessage(PTHREADINFO pti, ULONG ExitCode);

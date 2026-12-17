@@ -751,8 +751,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
    }
 }
 
-PUSER_MESSAGE FASTCALL
-MsqCreateMessage(LPMSG Msg)
+static PUSER_MESSAGE FASTCALL
+MsqCreateMessage(const MSG *Msg)
 {
    PUSER_MESSAGE Message;
 
@@ -1357,6 +1357,65 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    return WaitStatus;
 }
 
+PUSER_MESSAGE FASTCALL
+MsqPrepareMessage(
+    _In_ PTHREADINFO Thread,
+    _In_ const MSG *Msg,
+    _In_ DWORD MessageBits,
+    _In_ DWORD QueueEvent,
+    _In_ LONG_PTR ExtraInfo)
+{
+    PUSER_MESSAGE Message;
+    PUSER_MESSAGE_QUEUE MessageQueue = Thread->MessageQueue;
+
+    if ((Thread->TIF_flags & TIF_INCLEANUP) ||
+        !MessageQueue ||
+        (MessageQueue->QF_flags & QF_INDESTROY))
+    {
+        ERR("Post Msg; Thread or Q is Dead!\n");
+        return NULL;
+    }
+
+    Message = MsqCreateMessage(Msg);
+    if (!Message)
+    {
+        return NULL;
+    }
+
+    if (Msg->message == WM_HOTKEY)
+    {
+        MessageBits |= QS_HOTKEY;
+    }
+
+    /* Allow MsqDestroyMessage to release the message before its queued */
+    InitializeListHead(&Message->ListEntry);
+    Message->dwQEvent = QueueEvent;
+    Message->ExtraInfo = ExtraInfo;
+    Message->QS_Flags = MessageBits;
+    Message->pti = Thread;
+    return Message;
+}
+
+VOID FASTCALL
+MsqEnqueueMessage(
+    _Inout_ PUSER_MESSAGE Message,
+    _In_ BOOLEAN HardwareMessage)
+{
+    PTHREADINFO Thread = Message->pti;
+
+    if (!HardwareMessage)
+    {
+        InsertTailList(&Thread->PostedMessagesListHead, &Message->ListEntry);
+    }
+    else
+    {
+        InsertTailList(&Thread->MessageQueue->HardwareMessagesListHead, &Message->ListEntry);
+    }
+
+    MsqWakeQueue(Thread, Message->QS_Flags, TRUE);
+    TRACE("Post Message %d\n", PostMsgCount);
+}
+
 BOOL FASTCALL
 MsqPostMessage(PTHREADINFO pti,
                MSG* Msg,
@@ -1365,40 +1424,18 @@ MsqPostMessage(PTHREADINFO pti,
                DWORD dwQEvent,
                LONG_PTR ExtraInfo)
 {
-   PUSER_MESSAGE Message;
-   PUSER_MESSAGE_QUEUE MessageQueue;
+   PUSER_MESSAGE Message = MsqPrepareMessage(pti,
+                                             Msg,
+                                             MessageBits,
+                                             dwQEvent,
+                                             ExtraInfo);
 
-   MessageQueue = pti->MessageQueue;
-
-   if ((pti->TIF_flags & TIF_INCLEANUP) || (MessageQueue->QF_flags & QF_INDESTROY))
-   {
-      ERR("Post Msg; Thread or Q is Dead!\n");
-      return FALSE;
-   }
-
-   Message = MsqCreateMessage(Msg);
    if (!Message)
+   {
       return FALSE;
-
-   if (Msg->message == WM_HOTKEY)
-      MessageBits |= QS_HOTKEY;
-
-   Message->dwQEvent = dwQEvent;
-   Message->ExtraInfo = ExtraInfo;
-   Message->QS_Flags = MessageBits;
-   Message->pti = pti;
-
-   if (!HardwareMessage)
-   {
-       InsertTailList(&pti->PostedMessagesListHead, &Message->ListEntry);
-   }
-   else
-   {
-       InsertTailList(&MessageQueue->HardwareMessagesListHead, &Message->ListEntry);
    }
 
-   MsqWakeQueue(pti, MessageBits, TRUE);
-   TRACE("Post Message %d\n", PostMsgCount);
+   MsqEnqueueMessage(Message, HardwareMessage);
    return TRUE;
 }
 

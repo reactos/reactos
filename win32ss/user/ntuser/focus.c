@@ -868,6 +868,8 @@ co_IntSetForegroundMessageQueue(
    PTHREADINFO ptiChg, ptiPrev;
    PUSER_MESSAGE_QUEUE pumq, pumqChg, pumqPrev;
    PUSER_MESSAGE_QUEUE PreviousForegroundQueue;
+   PUSER_MESSAGE Activation = NULL;
+   PUSER_MESSAGE Deactivation = NULL;
    BOOL Removed, Ret = TRUE;
 
    if (Wnd && !VerifyWnd(Wnd))
@@ -905,6 +907,52 @@ co_IntSetForegroundMessageQueue(
       IntReferenceThreadInfo(ptiChg);
    }
 
+   pumq = pti ? pti->MessageQueue : NULL;
+   pumqChg = ptiChg ? ptiChg->MessageQueue : NULL;
+   pumqPrev = ptiPrev ? ptiPrev->MessageQueue : NULL;
+
+   /* Allocate both messages before changing foreground ownership */
+   if (PreviousForegroundQueue != pumqChg)
+   {
+      if (pumqPrev && pumqPrev != pumq && !(pumqPrev->QF_flags & QF_INDESTROY))
+      {
+         MSG Msg = {0};
+         HANDLE ThreadId = ptiChg ? PsGetThreadId(ptiChg->pEThread) : NULL;
+
+         Msg.message = WM_ASYNC_SETACTIVEWINDOW;
+         Msg.hwnd = pumqPrev->spwndActive ? UserHMGetHandle(pumqPrev->spwndActive) : NULL;
+         Deactivation = MsqPrepareMessage(ptiPrev,
+                                          &Msg,
+                                          QS_EVENT,
+                                          POSTEVENT_DAW,
+                                          (LONG_PTR)ThreadId);
+         if (!Deactivation)
+         {
+            Ret = FALSE;
+            goto Cleanup;
+         }
+      }
+
+      if (pumqChg && pumqChg != pumq)
+      {
+         MSG Msg = {0};
+
+         Msg.message = WM_ASYNC_SETACTIVEWINDOW;
+         Msg.hwnd = UserHMGetHandle(Wnd);
+         Msg.lParam = (LPARAM)(ptiPrev ? PsGetThreadId(ptiPrev->pEThread) : NULL);
+         Activation = MsqPrepareMessage(ptiChg,
+                                        &Msg,
+                                        QS_EVENT,
+                                        POSTEVENT_SAW,
+                                        Type | MouseActivate | SAW_REQUIRE_FOREGROUND);
+         if (!Activation)
+         {
+            Ret = FALSE;
+            goto Cleanup;
+         }
+      }
+   }
+
    if (!UserFgSetForegroundThread(ptiChg))
    {
       Ret = FALSE;
@@ -916,40 +964,11 @@ co_IntSetForegroundMessageQueue(
    //
    if (PreviousForegroundQueue != UserForegroundQueue)
    {
-      pumqPrev = NULL;
-      if ( ptiPrev && !(ptiPrev->TIF_flags & TIF_INCLEANUP) )
+       if (Deactivation)
       {
-         pumqPrev = ptiPrev->MessageQueue;
+          MsqEnqueueMessage(Deactivation, FALSE);
+          Deactivation = NULL;
       }
-
-      pumq = pti ? pti->MessageQueue : NULL;
-
-      // Deactivate the previous message queue.
-      if (pumqPrev)
-      {
-          if ( pumq != pumqPrev )
-          {
-              MSG Msg;
-              HWND hWndPrev = pumqPrev->spwndActive ? UserHMGetHandle(pumqPrev->spwndActive) : NULL;
-              HANDLE tid = UserForegroundThread ? PsGetThreadId(UserForegroundThread->pEThread) : NULL; // TID from changing Window PTI.
-
-              Msg.message = WM_ASYNC_SETACTIVEWINDOW;
-              Msg.hwnd = hWndPrev;
-              Msg.wParam = 0;
-              Msg.lParam = 0;
-              Msg.time = 0;
-              //ERR("SFWAMQ : DAW P pti 0x%p tid 0x%p hWndPrev 0x%p\n",ptiPrev,tid,hWndPrev);
-              MsqPostMessage(ptiPrev, &Msg, FALSE, QS_EVENT, POSTEVENT_DAW, (LONG_PTR)tid);
-          }
-      }
-
-      pumqChg = NULL;
-      if ( ptiChg && !(ptiChg->TIF_flags & TIF_INCLEANUP) )
-      {
-         pumqChg = ptiChg->MessageQueue;
-      }
-
-      pumq = pti ? pti->MessageQueue : NULL;
 
       // Activate changing message queue.
       if (pumqChg)
@@ -963,21 +982,13 @@ co_IntSetForegroundMessageQueue(
           //ERR("SFWAMQ : 1\n");
           Removed = FindRemoveEventMsg(ptiChg, POSTEVENT_DAW, POSTEVENT_NONE);
 
-          if (pumqChg != pumq)
+           if (Activation)
           {
-              MSG Msg;
-              HWND hWnd = Wnd ? UserHMGetHandle(Wnd) : NULL;
-              HANDLE tid = ptiPrev ? PsGetThreadId(ptiPrev->pEThread) : NULL;
-
               if (Removed) pumqChg->QF_flags |= QF_EVENTDEACTIVATEREMOVED;
 
-              Msg.message = WM_ASYNC_SETACTIVEWINDOW;
-              Msg.hwnd = hWnd;
-              Msg.wParam = 0;
-              Msg.lParam = (LPARAM)tid; //// Fixme! Type flags?
-              //ERR("SFWAMQ : SAW P pti 0x%p tid 0x%p hWnd 0x%p\n",ptiChg,tid,hWnd);
-              IntPostForegroundActivation(ptiChg, &Msg, Type | MouseActivate,
-                                          UserForegroundActivationSequence);
+               Activation->Msg.time = UserForegroundActivationSequence;
+               MsqEnqueueMessage(Activation, FALSE);
+               Activation = NULL;
           }
           else // Current message queue same as changed message queue.
           {
@@ -1015,6 +1026,14 @@ co_IntSetForegroundMessageQueue(
    }
 
 Cleanup:
+   if (Activation)
+   {
+      MsqDestroyMessage(Activation);
+   }
+   if (Deactivation)
+   {
+      MsqDestroyMessage(Deactivation);
+   }
    if (PreviousForegroundQueue)
    {
       IntDereferenceMessageQueue(PreviousForegroundQueue);
