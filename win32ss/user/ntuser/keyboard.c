@@ -24,6 +24,10 @@ DWORD gdwLayoutToggleKey = 2;
 #define NLS_VK_SWALLOW 0xFF
 static BYTE gabNlsMappedVk[256]; /* VK -> Mapped VK. 0 = No NLS translation */
 static BOOL gabNlsKeyDown[256];  /* Was VK pressed? */
+/* Toggle state for KBDNLS_SBCSDBCS, KBDNLS_ROMAN and KBDNLS_CODEINPUT */
+static BOOL gbNlsSendDbcs = TRUE;      /* Next: VK_DBE_DBCSCHAR (else VK_DBE_SBCSCHAR) */
+static BOOL gbNlsSendRoman = TRUE;     /* Next: VK_DBE_ROMAN (else VK_DBE_NOROMAN) */
+static BOOL gbNlsSendCodeInput = TRUE; /* Next: VK_DBE_CODEINPUT (else VK_DBE_NOCODEINPUT) */
 
 #include <cjkcode.h>
 
@@ -46,6 +50,9 @@ typedef struct _KEYBOARD_INFO
     BOOL Found;
 } KEYBOARD_INFO, *PKEYBOARD_INFO;
 
+#define KBD_TYPE_JAPANESE        7
+#define KBD_SUBTYPE_JAPANESE_NEC 0x0D02
+
 /* FUNCTIONS *****************************************************************/
 
 static BYTE FASTCALL
@@ -61,6 +68,15 @@ IntNlsGetModIndex(VOID)
     return idx;
 }
 
+/* Detect NEC PC-98 keyboards */
+static inline BOOL
+IntNlsIsPc98Keyboard(VOID)
+{
+    return gKeyboardInfo.KeyboardIdentifier.Type == KBD_TYPE_JAPANESE &&
+           gKeyboardInfo.KeyboardIdentifier.Subtype == KBD_SUBTYPE_JAPANESE_NEC;
+}
+
+/* Perform NLS key translation */
 static BOOL FASTCALL
 IntKbdNlsTranslate(
     _In_ PKL pKl,
@@ -146,9 +162,51 @@ IntKbdNlsTranslate(
             newVk = VK_DBE_KATAKANA;
             break;
 
+        case KBDNLS_KANALOCK:
+        case KBDNLS_KANAEVENT:
+            /* Send VK_KANA. The lock bit is toggled by UpdateAsyncKeyState() on first
+               key-down, and IntGetModBits() reads it (KBDKANA). */
+            newVk = VK_KANA;
+            break;
+
+        case KBDNLS_SBCSDBCS:
+            newVk = gbNlsSendDbcs ? VK_DBE_DBCSCHAR : VK_DBE_SBCSCHAR;
+            gbNlsSendDbcs = !gbNlsSendDbcs;
+            break;
+
+        case KBDNLS_ROMAN:
+            newVk = gbNlsSendRoman ? VK_DBE_ROMAN : VK_DBE_NOROMAN;
+            gbNlsSendRoman = !gbNlsSendRoman;
+            break;
+
+        case KBDNLS_CODEINPUT:
+            newVk = gbNlsSendCodeInput ? VK_DBE_CODEINPUT : VK_DBE_NOCODEINPUT;
+            gbNlsSendCodeInput = !gbNlsSendCodeInput;
+            break;
+
+        case KBDNLS_HELP_OR_END:
+            newVk = IntNlsIsPc98Keyboard() ? VK_HELP : VK_END;
+            break;
+
+        case KBDNLS_HOME_OR_CLEAR:
+            newVk = IntNlsIsPc98Keyboard() ? VK_CLEAR : VK_HOME;
+            break;
+
+        case KBDNLS_NUMPAD:
+            /* Send the parameter VK (numpad key) only while NumLock is on */
+            if (IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
+                newVk = (BYTE)pParam->NLSFEProcParam;
+            break;
+
+        case KBDNLS_CONV_OR_NONCONV:
+            if (pParam->NLSFEProcParam == VK_CONVERT || pParam->NLSFEProcParam == VK_NONCONVERT)
+                newVk = (BYTE)pParam->NLSFEProcParam;
+            break;
+
+        case KBDNLS_NULL:
         case KBDNLS_SEND_BASE_VK:
         default:
-            break;
+            break; /* Send base VK as is */
     }
 
     if (newVk && newVk != vk)
@@ -1673,8 +1731,10 @@ UserProcessKeyboardInput(
             wVk = IntTranslateNumpadKey(wVk & 0xFF);
         }
 
-        /* VK translation by NLS (Far-East) tables. E1 (Pause/Break) key is an exception. */
-        if (!(pKbdInputData->Flags & KEY_E1) && pKl->spkf->pKbdNlsTbl)
+        /* VK translation by NLS (Far-East) tables. E1 (Pause/Break) key is an exception.
+           Always call this, even if the layout has no NLS table, so that the key-up of a key
+           translated under a previous layout is released properly. */
+        if (!(pKbdInputData->Flags & KEY_E1))
         {
             WORD wNlsVk = wVk & 0xFF;
             if (!IntKbdNlsTranslate(pKl, !(pKbdInputData->Flags & KEY_BREAK), &wNlsVk))
