@@ -69,6 +69,29 @@ VidSetScrollRegion(
     VidpCurrentY = Top;
 }
 
+/*
+ * @internal
+ *
+ * @note
+ * Windows should have exported this routine instead of the one
+ * that hardcodes specific colors.
+ */
+VOID
+DisplayStringXY(
+    _In_ PCSTR String,
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG TextColor,
+    _In_ ULONG BackColor)
+{
+    /* Loop every character and adjust the position */
+    for (; *String; ++String, Left += BOOTCHAR_WIDTH)
+    {
+        /* Display a character */
+        DisplayCharacter(*String, Left, Top, TextColor, BackColor);
+    }
+}
+
 VOID
 NTAPI
 VidDisplayStringXY(
@@ -77,20 +100,11 @@ VidDisplayStringXY(
     _In_ ULONG Top,
     _In_ BOOLEAN Transparent)
 {
-    ULONG BackColor;
-
-    /*
-     * If the caller wanted transparent, then send the special value (16),
-     * else use our default and call the helper routine.
-     */
-    BackColor = Transparent ? BV_COLOR_NONE : BV_COLOR_LIGHT_CYAN;
-
-    /* Loop every character and adjust the position */
-    for (; *String; ++String, Left += BOOTCHAR_WIDTH)
-    {
-        /* Display a character */
-        DisplayCharacter(*String, Left, Top, BV_COLOR_LIGHT_BLUE, BackColor);
-    }
+    /* Display the string at the specified location, using the
+     * hardcoded colors. If the caller wanted transparent, then
+     * send the special value (16), otherwise use our default. */
+    ULONG BackColor = Transparent ? BV_COLOR_NONE : BV_COLOR_LIGHT_CYAN;
+    DisplayStringXY(String, Left, Top, BV_COLOR_LIGHT_BLUE, BackColor);
 }
 
 VOID
