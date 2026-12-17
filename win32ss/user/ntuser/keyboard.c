@@ -20,12 +20,14 @@ DWORD gdwLanguageToggleKey = 1;
 static INT gLayoutToggleKeyState = 0;
 DWORD gdwLayoutToggleKey = 2;
 
-/* Remembering what was sent on make, per physical key (make code | 0x80 if E0 prefix).
+/* Remembering what was sent on make, per keyboard device (INPUT_DEVICE_INFO::Keyboard.NlsKeyVk)
+ * and per physical key (make code | 0x80 if E0 prefix).
  * This is independent of the current keyboard layout, so the break of a key is always
- * the counterpart of its make even if the layout was changed while the key was held.
+ * the counterpart of its make even if the layout was changed while the key was held, and
+ * keys pressed on different keyboards don't share their state.
  * 0 = the key is not down. NLS_KEY_SWALLOW = the make was swallowed (KBDNLS_NOEVENT). */
 #define NLS_KEY_SWALLOW 0xFFFF
-static WORD gawNlsKeyVk[256];
+static WORD gawNlsKeyVkNoDevice[256]; /* Fallback if no device info is given */
 /* Toggle state for KBDNLS_SBCSDBCS, KBDNLS_ROMAN and KBDNLS_CODEINPUT */
 static BOOL gbNlsSendDbcs = TRUE;      /* Next: VK_DBE_DBCSCHAR (else VK_DBE_SBCSCHAR) */
 static BOOL gbNlsSendRoman = TRUE;     /* Next: VK_DBE_ROMAN (else VK_DBE_NOROMAN) */
@@ -52,8 +54,8 @@ typedef struct _KEYBOARD_INFO
     BOOL Found;
 } KEYBOARD_INFO, *PKEYBOARD_INFO;
 
-#define KBD_TYPE_JAPANESE 7
-#define KBD_SUBTYPE_OEM_NEC 0x0d
+#define KBD_TYPE_JAPANESE   7
+#define KBD_SUBTYPE_OEM_NEC 0x0D
 
 /* FUNCTIONS *****************************************************************/
 
@@ -1659,6 +1661,7 @@ UserProcessKeyboardInput(
     PKEYBOARD_INPUT_DATA pKbdInputData)
 {
     WORD wScanCode, wVk, wNlsKey, wDownVk;
+    PWORD pawNlsKeyVk;
     BOOL bIsBreak, bReleased = FALSE;
     PKL pKl = NULL;
     PKBDTABLES pKbdTbl;
@@ -1671,7 +1674,8 @@ UserProcessKeyboardInput(
     if (pKbdInputData->Flags & KEY_E1)
         wScanCode |= 0xE100;
 
-    /* Physical key identifier for gawNlsKeyVk (make code with E0 flag) */
+    /* Physical key identifier for NLS key tracking (make code with E0 flag) */
+    pawNlsKeyVk = pDeviceInfo ? pDeviceInfo->Keyboard.NlsKeyVk : gawNlsKeyVkNoDevice;
     bIsBreak = !!(pKbdInputData->Flags & KEY_BREAK);
     wNlsKey = (pKbdInputData->MakeCode & 0x7F) | ((pKbdInputData->Flags & KEY_E0) ? 0x80 : 0);
 
@@ -1703,10 +1707,10 @@ UserProcessKeyboardInput(
     /* E1 (Pause/Break) key is an exception of NLS key translation.
        The break of a key that was pressed uses the same VK as its make, even if the keyboard
        layout was changed in the meantime (the current layout may map the key to another VK). */
-    if (bIsBreak && !(pKbdInputData->Flags & KEY_E1) && gawNlsKeyVk[wNlsKey])
+    if (bIsBreak && !(pKbdInputData->Flags & KEY_E1) && pawNlsKeyVk[wNlsKey])
     {
-        wDownVk = gawNlsKeyVk[wNlsKey];
-        gawNlsKeyVk[wNlsKey] = 0;
+        wDownVk = pawNlsKeyVk[wNlsKey];
+        pawNlsKeyVk[wNlsKey] = 0;
         if (wDownVk == NLS_KEY_SWALLOW)
             return; /* The make was swallowed (KBDNLS_NOEVENT) */
         wVk = wDownVk;
@@ -1729,7 +1733,7 @@ UserProcessKeyboardInput(
                Always done, even if the layout has no NLS table, to remember what was sent. */
             if (!bIsBreak && !(pKbdInputData->Flags & KEY_E1))
             {
-                wDownVk = gawNlsKeyVk[wNlsKey];
+                wDownVk = pawNlsKeyVk[wNlsKey];
                 if (wDownVk == NLS_KEY_SWALLOW)
                 {
                     return; /* Auto-repeat of a swallowed key */
@@ -1743,12 +1747,12 @@ UserProcessKeyboardInput(
                     WORD wNlsVk = wVk & 0xFF;
                     if (!IntKbdNlsTranslate(pKl, &wNlsVk))
                     {
-                        gawNlsKeyVk[wNlsKey] = NLS_KEY_SWALLOW;
+                        pawNlsKeyVk[wNlsKey] = NLS_KEY_SWALLOW;
                         return; /* KBDNLS_NOEVENT */
                     }
                     if (wNlsVk != (wVk & 0xFF))
                         wVk = wNlsVk;
-                    gawNlsKeyVk[wNlsKey] = wVk;
+                    pawNlsKeyVk[wNlsKey] = wVk;
                 }
             }
         }
