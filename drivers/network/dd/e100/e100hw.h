@@ -129,8 +129,8 @@
 #define FXP_SCB_CUS_SUSPENDED        1
 #define FXP_SCB_CUS_ACTIVE           2
 
-#define FXP_SCB_RUS(Value)  (((Value) >> 2) & 0x0F)
-#define FXP_SCB_CUS(Value)  (((Value) >> 6) & 0x03)
+#define FXP_SCB_RUS(Value)  (((Value) >> 2) & 0x0Fu)
+#define FXP_SCB_CUS(Value)  (((Value) >> 6) & 0x03u)
 
 /*
  * SCB STAT/ACK Byte

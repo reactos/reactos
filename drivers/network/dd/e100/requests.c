@@ -524,9 +524,7 @@ MiniportQueryInformation(
         }
 
         case OID_GEN_TRANSMIT_QUEUE_LENGTH:
-            NdisAcquireSpinLock(&Adapter->SendLock);
-            GenericInfo.Ulong = Adapter->TcbCount - Adapter->TxPending;
-            NdisReleaseSpinLock(&Adapter->SendLock);
+            GenericInfo.Ulong = Adapter->TxPending;
             break;
 
         case OID_GEN_VLAN_ID:

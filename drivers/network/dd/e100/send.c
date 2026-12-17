@@ -283,7 +283,7 @@ EeSendPackets(
     NDIS_STATUS Status;
     PNDIS_PACKET Packet;
 
-    TRACE("Send packets %lu\n", NumberOfPackets);
+    TRACE("Send packets %u\n", NumberOfPackets);
 
     FirstTxContext = Adapter->TxLast->Next;
     TxPending = Adapter->TxPending;

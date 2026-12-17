@@ -604,10 +604,6 @@ EeAllocateReceiveBuffers(
             VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, E100_BUFFER_ALIGNMENT);
             PhysicalAddress = ALIGN_UP_BY(PhysicalAddress, E100_BUFFER_ALIGNMENT);
 
-            /*
-             * NOTE: This makes the LinkAddress and RbdAddress fields
-             * to be not aligned to 4 bytes.
-             */
             VirtualAddress = (PVOID)((ULONG_PTR)VirtualAddress + E100_RECEIVE_BUFFER_SHIFT);
             PhysicalAddress += E100_RECEIVE_BUFFER_SHIFT;
         }
@@ -1008,10 +1004,10 @@ EeRecognizeHardware(
     if (i == RTL_NUMBER_OF(E100ControllerList))
         return NDIS_STATUS_NOT_RECOGNIZED;
 
-    INFO("Starting controller %04X:%04X.%02X\n",
-         PciConfig->VendorID,
-         PciConfig->DeviceID,
-         PciConfig->RevisionID);
+    INFO_VERB("Starting controller %04X:%04X.%02X\n",
+              PciConfig->VendorID,
+              PciConfig->DeviceID,
+              PciConfig->RevisionID);
 
     Adapter->DeviceID = PciConfig->DeviceID;
     Adapter->RevisionID = PciConfig->RevisionID;
@@ -1154,9 +1150,13 @@ EeFreeAdapter(
         NdisFreeBufferPool(Adapter->BufferPool);
 
     if (Adapter->SendLock.SpinLock)
+    {
         NdisFreeSpinLock(&Adapter->SendLock);
+    }
     if (Adapter->ReceiveLock.SpinLock)
+    {
         NdisFreeSpinLock(&Adapter->ReceiveLock);
+    }
 
     NdisFreeMemory(Adapter->AdapterOriginal, sizeof(*Adapter), 0);
 }
@@ -1341,7 +1341,7 @@ MiniportInitialize(
 StopHardware:
     EeSoftReset(Adapter, FALSE);
 Failure:
-    ERR("Initialization failed with status %08lx\n", Status);
+    ERR("Initialization failed with status %08lx\n", (ULONG)Status);
 
     EeFreeAdapter(Adapter);
     return Status;

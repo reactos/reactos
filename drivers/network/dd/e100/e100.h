@@ -35,10 +35,6 @@
 #define E100_RECEIVE_BLOCK_SIZE           1536
 #define E100_MAXIMUM_VLAN_ID              0xFFF
 
-/* Make RFD unaligned to align the user data after the 14-byte ethernet header */
-#define E100_RECEIVE_BUFFER_SHIFT       0xA
-#define E100_RECEIVE_BUFFER_DATA_ALIGN  8
-
 #define E100_PACKET_FILTERS ( \
     NDIS_PACKET_TYPE_DIRECTED | \
     NDIS_PACKET_TYPE_MULTICAST | \
@@ -54,6 +50,14 @@ C_ASSERT((E100_BUFFER_ALIGNMENT % FXP_BUFFER_ALIGNMENT) == 0);
 /* We make the TCB size to be a multiple of 128 bytes for performance */
 #define E100_TCB_ALIGNMENT   128
 C_ASSERT((sizeof(FXP_CB_TRANSMIT) % E100_TCB_ALIGNMENT) == 0);
+
+/*
+ * Make RFD unaligned to align the user data after the 14-byte ethernet header.
+ *
+ * NOTE: This also results in the FXP_RFD::LinkAddress and FXP_RFD::RbdAddress fields
+ * being not aligned to 4 bytes.
+ */
+#define E100_RECEIVE_BUFFER_SHIFT   10
 
 /* Pageable read-only data */
 #define E100_PAGED_DATA    DATA_SEG("PAGECONS")
@@ -108,21 +112,20 @@ C_ASSERT((sizeof(FXP_CB_TRANSMIT) % E100_TCB_ALIGNMENT) == 0);
 #define E100_FLAG_IS_ICH                   0x00000001 // ICH controller
 #define E100_FLAG_NO_UCODE                 0x00000002 // Microcode is not applicable
 #define E100_FLAG_RX_LOCKUP_BUG            0x00000004 // Has receiver lock-up errata
-#define E100_FLAG_CU_RESUME_BUG            0x00000008 // Has FXP_SCB_COMMAND_CU_RESUME errata
-#define E100_FLAG_IRQ_SHARED               0x00000010 // Shared IRQ
-#define E100_FLAG_HAS_WOL                  0x00000020 // Wake on LAN capabilities
-#define E100_FLAG_MWI_ENABLE               0x00000040 // Enable PCI MWI
-#define E100_FLAG_SAVE_BAD_PACKETS         0x00000080 // Save bad packets: bad size, CRC, etc
-#define E100_FLAG_EXT_TXCB                 0x00000100 // Enable extended TxCB mode
-#define E100_FLAG_LONG_PKT                 0x00000200 // Enable long packet reception
-#define E100_FLAG_82559_RXCSUM             0x00000400 // 82559 compatible RX checksum
-#define E100_FLAG_EXT_RFA                  0x00000800 // Extended RFDs for checksum offload
-#define E100_FLAG_HAS_FLOW_CONTROL         0x00001000 // Has flow control
-#define E100_FLAG_REDUCE_WOL_LINK_SPEED    0x00002000 // WOL link speed power saving
-#define E100_FLAG_VLAN_TAGGING             0x00004000 // 802.1Q VLAN tagging
-#define E100_FLAG_PACKET_PRIORITY          0x00008000 // 802.1Q packet priority
-#define E100_FLAG_CSUM_OFFLOAD             0x00010000 // RX/TX checksum offload
-#define E100_FLAG_LARGE_SEND_OFFLOAD       0x00020000 // Large send offload
+#define E100_FLAG_IRQ_SHARED               0x00000008 // Shared IRQ
+#define E100_FLAG_HAS_WOL                  0x00000010 // Wake on LAN capabilities
+#define E100_FLAG_MWI_ENABLE               0x00000020 // Enable PCI MWI
+#define E100_FLAG_SAVE_BAD_PACKETS         0x00000040 // Save bad packets: bad size, CRC, etc
+#define E100_FLAG_EXT_TXCB                 0x00000080 // Enable extended TxCB mode
+#define E100_FLAG_LONG_PKT                 0x00000100 // Enable long packet reception
+#define E100_FLAG_82559_RXCSUM             0x00000200 // 82559 compatible RX checksum
+#define E100_FLAG_EXT_RFA                  0x00000400 // Extended RFDs for checksum offload
+#define E100_FLAG_HAS_FLOW_CONTROL         0x00000800 // Has flow control
+#define E100_FLAG_REDUCE_WOL_LINK_SPEED    0x00001000 // WOL link speed power saving
+#define E100_FLAG_VLAN_TAGGING             0x00002000 // 802.1Q VLAN tagging
+#define E100_FLAG_PACKET_PRIORITY          0x00004000 // 802.1Q packet priority
+#define E100_FLAG_CSUM_OFFLOAD             0x00008000 // RX/TX checksum offload
+#define E100_FLAG_LARGE_SEND_OFFLOAD       0x00010000 // Large send offload
 
 typedef struct _E100_TX_CONTEXT E100_TX_CONTEXT, *PE100_TX_CONTEXT;
 
