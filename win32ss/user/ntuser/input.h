@@ -49,6 +49,7 @@ typedef struct _KEYBOARD_DEVICE_INFO
 {
     KEYBOARD_ATTRIBUTES Attributes;
     KEYBOARD_INPUT_DATA Data;
+    WORD NlsKeyVk[256]; /* VK sent on make per physical key (see keyboard.c). 0 = not down */
 } KEYBOARD_DEVICE_INFO, *PKEYBOARD_DEVICE_INFO;
 
 typedef struct _HID_DEVICE_INFO
