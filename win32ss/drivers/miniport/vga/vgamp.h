@@ -85,6 +85,12 @@ VGAQueryNumAvailModes(
    OUT PVIDEO_NUM_MODES NumberOfModes,
    OUT PSTATUS_BLOCK StatusBlock);
 
+BOOLEAN
+VGAQueryPublicAccessRanges(
+    _In_ PVOID DeviceExtension,
+    _Out_ PVIDEO_PUBLIC_ACCESS_RANGES PortAccess,
+    _Out_ PSTATUS_BLOCK StatusBlock);
+
 VOID
 VGAResetDevice(OUT PSTATUS_BLOCK StatusBlock);
 

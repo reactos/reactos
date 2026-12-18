@@ -305,6 +305,17 @@ VGAStartIO(PVOID DeviceExtension,
                              RequestPacket->StatusBlock);
       break;
 
+    case  IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES:
+      if (RequestPacket->OutputBufferLength < sizeof(VIDEO_PUBLIC_ACCESS_RANGES))
+      {
+        RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
+        return TRUE;
+      }
+      Result = VGAQueryPublicAccessRanges(DeviceExtension,
+                                          (PVIDEO_PUBLIC_ACCESS_RANGES) RequestPacket->OutputBuffer,
+                                          RequestPacket->StatusBlock);
+      break;
+
 #if 0
     case  IOCTL_VIDEO_DISABLE_CURSOR:
     case  IOCTL_VIDEO_DISABLE_POINTER:
@@ -326,12 +337,6 @@ VGAStartIO(PVOID DeviceExtension,
     case  IOCTL_VIDEO_QUERY_POINTER_ATTR:
     case  IOCTL_VIDEO_QUERY_POINTER_CAPABILITIES:
     case  IOCTL_VIDEO_QUERY_POINTER_POSITION:
-
-    case  IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES:
-      VGAQueryPublicAccessRanges((PVIDEO_PUBLIC_ACCESS_RANGES)
-                                   RequestPacket->OutputBuffer,
-                                 RequestPacket->StatusBlock);
-      break;
 
     case  IOCTL_VIDEO_RESTORE_HARDWARE_STATE:
     case  IOCTL_VIDEO_SAVE_HARDWARE_STATE:
@@ -497,6 +502,33 @@ BOOLEAN  VGAQueryNumAvailModes(OUT PVIDEO_NUM_MODES  NumberOfModes,
   NumberOfModes->ModeInformationLength = sizeof(VIDEO_MODE_INFORMATION);
   StatusBlock->Information = sizeof(VIDEO_NUM_MODES);
   return TRUE;
+}
+
+BOOLEAN
+VGAQueryPublicAccessRanges(
+    _In_ PVOID DeviceExtension,
+    _Out_ PVIDEO_PUBLIC_ACCESS_RANGES PortAccess,
+    _Out_ PSTATUS_BLOCK StatusBlock)
+{
+    ULONG PortLength = 0x3DF - 0x3B0 + 1;
+    VP_STATUS Status;
+
+    PortAccess->InIoSpace = VIDEO_MEMORY_SPACE_IO;
+    PortAccess->MappedInIoSpace = VIDEO_MEMORY_SPACE_IO;
+    PortAccess->VirtualAddress = NULL;
+
+    Status = VideoPortMapMemory(DeviceExtension,
+                                VGAAccessRange[0].RangeStart,
+                                &PortLength,
+                                &PortAccess->MappedInIoSpace,
+                                &PortAccess->VirtualAddress);
+    StatusBlock->Status = Status;
+    if (Status != NO_ERROR)
+        return FALSE;
+
+    PortAccess->VirtualAddress = (PVOID)((ULONG_PTR)PortAccess->VirtualAddress - 0x3B0);
+    StatusBlock->Information = sizeof(VIDEO_PUBLIC_ACCESS_RANGES);
+    return TRUE;
 }
 
 BOOLEAN  VGASetPaletteRegisters(IN PUSHORT  PaletteRegisters,
