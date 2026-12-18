@@ -29,16 +29,16 @@ BOOLEAN PspUseJobSchedulingClasses;
 
 CHAR PspJobSchedulingClasses[PSP_JOB_SCHEDULING_CLASSES] =
 {
-    1 * 6,
-    2 * 6,
-    3 * 6,
-    4 * 6,
-    5 * 6,
-    6 * 6,
-    7 * 6,
-    8 * 6,
-    9 * 6,
-    10 * 6
+    1 * KE_DEFAULT_THREAD_QUANTUM,
+    2 * KE_DEFAULT_THREAD_QUANTUM,
+    3 * KE_DEFAULT_THREAD_QUANTUM,
+    4 * KE_DEFAULT_THREAD_QUANTUM,
+    5 * KE_DEFAULT_THREAD_QUANTUM,
+    6 * KE_DEFAULT_THREAD_QUANTUM,
+    7 * KE_DEFAULT_THREAD_QUANTUM,
+    8 * KE_DEFAULT_THREAD_QUANTUM,
+    9 * KE_DEFAULT_THREAD_QUANTUM,
+    10 * KE_DEFAULT_THREAD_QUANTUM
 };
 
 GENERIC_MAPPING PspJobMapping =

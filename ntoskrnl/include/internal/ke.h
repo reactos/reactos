@@ -160,6 +160,8 @@ extern VOID __cdecl KiInterruptTemplate(VOID);
 
 /* MACROS *************************************************************************/
 
+#define KE_DEFAULT_THREAD_QUANTUM (2 * CLOCK_QUANTUM_DECREMENT)
+
 #define PRIORITY_MASK(Priority) (1UL << (Priority))
 
 /* Tells us if the Timer or Event is a Syncronization or Notification Object */

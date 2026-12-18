@@ -133,7 +133,7 @@ KeInitializeProcess(IN OUT PKPROCESS Process,
     /* Initialize Scheduler Data, Alignment Faults and Set the PDE */
     Process->Affinity = Affinity;
     Process->BasePriority = (CHAR)Priority;
-    Process->QuantumReset = 6;
+    Process->QuantumReset = KE_DEFAULT_THREAD_QUANTUM;
     Process->DirectoryTableBase[0] = DirectoryTableBase[0];
     Process->DirectoryTableBase[1] = DirectoryTableBase[1];
     Process->AutoAlignment = Enable;
