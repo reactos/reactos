@@ -460,6 +460,7 @@ EnumConnectionsCallback(
     HWND hDlgCtrl;
     PMIXERCONTROLDETAILS_UNSIGNED pVolumeDetails = NULL;
     PPREFERENCES_CONTEXT PrefContext = (PPREFERENCES_CONTEXT)Context;
+    BOOL fReadLineConfig, RegistryExists;
 
     if (Line->cControls == 0)
         return TRUE;
@@ -477,14 +478,26 @@ EnumConnectionsCallback(
     if (pVolumeDetails == NULL)
         goto done;
 
-    /* check if line is found in registry settings */
-    if (ReadLineConfig(PrefContext->DeviceName,
-                       LineName,
-                       Line->szName,
-                       &Flags))
+    /* See if we have a registry entry for this DeviceName, LineName, and
+     * ControlName. Line and Control names match for any main volume control. */
+    RegistryExists = ReadLineConfig(PrefContext->DeviceName,
+                                    LineName,
+                                    LineName,
+                                    &Flags);
+
+    /* Get the specific Control Name Flags. */
+    fReadLineConfig = ReadLineConfig(PrefContext->DeviceName,
+                                     LineName,
+                                     Line->szName,
+                                     &Flags);
+
+    /* Continue if no registry for all items exists yet.
+     * If one exists check the Flags to see if the Control should be displayed */
+    if ((fReadLineConfig && Flags != 0x4) || !RegistryExists)
     {
-          /* is it selected */
-          if (Flags != 0x4)
+        /* The indentation needs to be fixed below here
+         * for the next approximately 180 lines.
+         * To minimize the diff now, this will be done later. */
           {
               int dlgId;
 
@@ -963,7 +976,7 @@ UpdateMixerWindowLayout(
     MixerWindow->bUpdatingLayout = FALSE;
 }
 
-VOID
+BOOL
 LoadDialogCtrls(
     PPREFERENCES_CONTEXT PrefContext)
 {
@@ -972,6 +985,13 @@ LoadDialogCtrls(
     RECT statusRect;
     UINT i;
     LONG dy;
+    PSNDVOL_REG_LINESTATE LineStates;
+    WCHAR LineName[MIXER_LONG_NAME_CHARS];
+    WCHAR DestinationName[MIXER_LONG_NAME_CHARS] = { 0 };
+    INT Count, Index, ModifiedCount = 0;
+    DWORD Flags;
+    DWORD wID;
+    BOOL fReadLineConfig;
 
     /* set dialog count to zero */
     PrefContext->MixerWindow->DialogCount = 0;
@@ -1035,6 +1055,105 @@ LoadDialogCtrls(
     {
         ShowWindow(hDlgCtrl, SW_HIDE);
     }
+
+    /* Get line name */
+    if (GetDlgItemText(PrefContext->MixerWindow->hWnd, IDC_LINE_NAME, DestinationName, MIXER_LONG_NAME_CHARS) == 0)
+    {
+        /* Failed to retrieve LineName id */
+        DPRINT("Failed to retrieve id\n");
+        return FALSE;
+    }
+
+    /* See if we have a registry entry for this including LineState */
+    fReadLineConfig = ReadLineConfig(PrefContext->DeviceName,
+                                     DestinationName,
+                                     DestinationName,
+                                     &Flags);
+
+    /* Check if proper registry key is found in the registry.
+     * If found we have aleady saved the initial settings,
+     * so just return FALSE. */
+    if (fReadLineConfig)
+        return FALSE;
+
+    /* Now we try and save the settings to the registry */
+    /* set item count */
+    Count = PrefContext->MixerWindow->DialogCount;
+
+    /* Confirm LineNames OK for Modified Count */
+    for(Index = 0; Index < Count; Index++)
+    {
+        /* Set to empty */
+        LineName[0] = L'\0';
+
+        wID = (Index + 1) * IDC_LINE_NAME;
+
+        /* Get line name */
+        if (GetDlgItemText(PrefContext->MixerWindow->hWnd, wID, LineName, MIXER_LONG_NAME_CHARS) == 0)
+        {
+            /* Failed to retrieve id */
+            DPRINT("Failed to retrieve id\n");
+        }
+
+        /* Do not count blank LineNames */
+        if (wcslen(LineName))
+            ModifiedCount++;
+    }
+
+    Count = ModifiedCount;
+    PrefContext->MixerWindow->DialogCount = Count;
+
+    /* Allocate line states array */
+    LineStates = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(SNDVOL_REG_LINESTATE) * Count);
+    if (LineStates == NULL)
+    {
+        /* Failed to allocate line states array */
+        DPRINT("Failed to allocate line state array\n");
+        return FALSE;
+    }
+
+    for(Index = 0; Index < Count; Index++)
+    {
+        /* Set to empty */
+        LineName[0] = L'\0';
+
+        wID = (Index + 1) * IDC_LINE_NAME;
+
+        /* Get line name */
+        if (GetDlgItemText(PrefContext->MixerWindow->hWnd, wID, LineName, MIXER_LONG_NAME_CHARS) == 0)
+        {
+            /* Failed to retrieve id */
+            DPRINT("Failed to retrieve id\n");
+        }
+
+        /* Make sure it is null terminated */
+        LineName[MIXER_LONG_NAME_CHARS-1] = L'\0';
+
+        /* Show first destination (normally speaker) and 5 others as default.
+         * https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/systray-and-sndvol32 */
+        if (Index == 0 || (wcsncmp(LineName, L"Wave", 4) == 0) ||
+            wcsncmp(LineName, L"CD Audio", 7) == 0 ||
+            wcsncmp(LineName, L"SW Synth", 8) == 0 ||
+            wcsncmp(LineName, L"PC Speaker", 10) == 0 ||
+            wcsncmp(LineName, L"Line", 4) == 0) // 'Line In' or 'Line-In'
+            Flags = 0;
+        else
+            Flags = 4;
+
+        /* Copy line name */
+        wcscpy(LineStates[Index].LineName, LineName);
+
+        /* Store flags */
+        LineStates[Index].Flags = Flags;
+    }
+
+    WriteLineConfig(PrefContext->DeviceName, DestinationName, LineStates, sizeof(SNDVOL_REG_LINESTATE) * Count);
+
+    /* Free line states */
+    HeapFree(GetProcessHeap(), 0, LineStates);
+
+    /* We just initialized the registry, so return TRUE */
+    return TRUE;
 }
 
 HWND
