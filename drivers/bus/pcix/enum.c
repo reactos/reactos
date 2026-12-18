@@ -149,9 +149,11 @@ PciComputeNewCurrentSettings(IN PPCI_PDO_EXTENSION PdoExtension,
                 /* Interrupt resource */
                 case CmResourceTypeInterrupt:
 
-                    /* Make sure it's the only PCI interrupt */
-                    ASSERT(InterruptResource == NULL);
-                    InterruptResource = Partial;
+                    /* MSI-X grants one descriptor per message, a line comes alone */
+                    ASSERT((InterruptResource == NULL) ||
+                           (Partial->Flags & CM_RESOURCE_INTERRUPT_MESSAGE));
+                    if (InterruptResource == NULL)
+                        InterruptResource = Partial;
 
                     /* A message grant packs its message count into the level and
                      * has no line to report, it gets programmed at start instead */
@@ -233,17 +235,17 @@ PciComputeNewCurrentSettings(IN PPCI_PDO_EXTENSION PdoExtension,
             if (CurrentDescriptor->Type != CmResourceTypeNull)
             {
                 /* Print it */
-                DbgPrint("      Old range-\n");
+                DPRINT("      Old range-\n");
                 PciDebugPrintPartialResource(CurrentDescriptor);
             }
             else
             {
                 /* There was no range */
-                DbgPrint("      Previously unset range\n");
+                DPRINT("      Previously unset range\n");
             }
 
             /* Print new one */
-            DbgPrint("      changed to\n");
+            DPRINT("      changed to\n");
             PciDebugPrintPartialResource(Partial);
 
             /* Update to new range */
@@ -751,6 +753,277 @@ PciAddCurrentPlacementRequirement(
     return 1;
 }
 
+static
+VOID
+NTAPI
+PciFillMessageRequirement(
+    _Out_ PIO_RESOURCE_DESCRIPTOR Descriptor,
+    _In_ ULONG MessageCount,
+    _In_ BOOLEAN HasLineFallback)
+{
+    Descriptor->Type = CmResourceTypeInterrupt;
+    Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
+    Descriptor->Flags = CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE;
+
+    /* Otherwise the arbiter ranks the wired line ahead of the messages */
+    if (HasLineFallback)
+        Descriptor->Option = IO_RESOURCE_PREFERRED;
+
+    Descriptor->u.Interrupt.MinimumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - MessageCount + 1;
+    Descriptor->u.Interrupt.MaximumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN;
+}
+
+/* The second list starts right after the descriptors of the first one */
+static
+PIO_RESOURCE_REQUIREMENTS_LIST
+NTAPI
+PciAllocateTwoIoRequirementsLists(
+    _In_ ULONG FirstCount,
+    _In_ ULONG SecondCount,
+    _In_ ULONG BusNumber,
+    _In_ ULONG SlotNumber)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST RequirementsList;
+    PIO_RESOURCE_LIST Second;
+    SIZE_T Size;
+
+    Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
+           (FirstCount * sizeof(IO_RESOURCE_DESCRIPTOR)) +
+           FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors) +
+           (SecondCount * sizeof(IO_RESOURCE_DESCRIPTOR));
+
+    RequirementsList = ExAllocatePoolWithTag(PagedPool, Size, 'BicP');
+    if (!RequirementsList)
+        return NULL;
+
+    RtlZeroMemory(RequirementsList, Size);
+    RequirementsList->AlternativeLists = 2;
+    RequirementsList->BusNumber = BusNumber;
+    RequirementsList->SlotNumber = SlotNumber;
+    RequirementsList->InterfaceType = PCIBus;
+    RequirementsList->ListSize = (ULONG)Size;
+    RequirementsList->List[0].Count = FirstCount;
+    RequirementsList->List[0].Version = 1;
+    RequirementsList->List[0].Revision = 1;
+
+    Second = (PIO_RESOURCE_LIST)&RequirementsList->List[0].Descriptors[FirstCount];
+    Second->Count = SecondCount;
+    Second->Version = 1;
+    Second->Revision = 1;
+
+    return RequirementsList;
+}
+
+/* Writes the BAR requirements, or only counts them when Descriptor is NULL */
+static
+ULONG
+NTAPI
+PciAddBarRequirements(
+    _In_ PPCI_PDO_EXTENSION PdoExtension,
+    _In_ PPCI_COMMON_HEADER PciData,
+    _Out_opt_ PIO_RESOURCE_DESCRIPTOR Descriptor)
+{
+    PIO_RESOURCE_DESCRIPTOR Limit, Current, First, Next;
+    ULONG Count = 0, i;
+
+    if (!PdoExtension->Resources)
+        return 0;
+
+    Limit = PdoExtension->Resources->Limit;
+    Current = Descriptor;
+    for (i = 0; i < (PCI_TYPE0_ADDRESSES + 1); i++)
+    {
+        /* Skip unimplemented BARs and bridge windows, neither asks for a range */
+        if (!PciIsRequirementDescriptor(&Limit[i]))
+            continue;
+
+        if (!Descriptor)
+        {
+            /* A resizable BAR also asks for larger sizes, a decoding one to keep its range */
+            Count++;
+            Count += PciAddResizableBarRequirements(PdoExtension, i, &Limit[i], NULL);
+            Count += PciAddCurrentPlacementRequirement(PdoExtension, PciData->Command, i, NULL);
+            continue;
+        }
+
+        /* Larger resizable sizes, then the current placement, then the default size */
+        First = Current;
+        Current += PciAddResizableBarRequirements(PdoExtension, i, &Limit[i], Current);
+        Current += PciAddCurrentPlacementRequirement(PdoExtension, PciData->Command, i, Current);
+
+        /* A BAR decodes for one function only, so it cannot be shared */
+        *Current = Limit[i];
+        Current->ShareDisposition = CmResourceShareDeviceExclusive;
+        Current++;
+
+        /* The first choice for the BAR is preferred and every later one is its alternative */
+        First->Option |= IO_RESOURCE_PREFERRED;
+        for (Next = First + 1; Next < Current; Next++)
+            Next->Option |= IO_RESOURCE_ALTERNATIVE;
+    }
+
+    return Descriptor ? (ULONG)(Current - Descriptor) : Count;
+}
+
+/**
+ * @brief
+ * Asks the HAL which lines the interrupt pin can be routed to. A legacy HAL
+ * narrows this to the line the pin is wired to, other HALs leave every line open.
+ */
+static
+VOID
+NTAPI
+PciGetInterruptAssignment(
+    _In_ PPCI_PDO_EXTENSION PdoExtension,
+    _Out_ PULONG Minimum,
+    _Out_ PULONG Maximum)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST RequirementsList;
+    PIO_RESOURCE_DESCRIPTOR Descriptor;
+
+    *Minimum = 0;
+    *Maximum = MAXULONG;
+
+    RequirementsList = PciAllocateIoRequirementsList(1,
+                                                     PdoExtension->ParentFdoExtension->BaseBus,
+                                                     PdoExtension->Slot.u.AsULONG);
+    if (!RequirementsList)
+        return;
+
+    Descriptor = &RequirementsList->List[0].Descriptors[0];
+    Descriptor->Type = CmResourceTypeInterrupt;
+    Descriptor->ShareDisposition = CmResourceShareShared;
+    Descriptor->Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+    Descriptor->u.Interrupt.MinimumVector = *Minimum;
+    Descriptor->u.Interrupt.MaximumVector = *Maximum;
+
+    /* The HAL may hand back a different list */
+    if (NT_SUCCESS(HalAdjustResourceList(&RequirementsList)))
+    {
+        Descriptor = &RequirementsList->List[0].Descriptors[0];
+        if (Descriptor->u.Interrupt.MinimumVector <= Descriptor->u.Interrupt.MaximumVector)
+        {
+            *Minimum = Descriptor->u.Interrupt.MinimumVector;
+            *Maximum = Descriptor->u.Interrupt.MaximumVector;
+        }
+    }
+
+    ExFreePoolWithTag(RequirementsList, 0);
+}
+
+/**
+ * @brief
+ * Writes the interrupt requirements, or only counts them when Descriptor is NULL.
+ *
+ * @param[in] PdoExtension
+ * The function the requirements are for.
+ *
+ * @param[out] Descriptor
+ * The first descriptor to write, NULL to count.
+ *
+ * @param[in] Messages
+ * The number of messages to ask for, 0 for a wired line only.
+ *
+ * @param[in] PerMessage
+ * TRUE for an MSI-X run, one descriptor per message and no line fallback.
+ * Otherwise a run is a single ranged descriptor followed by its fallbacks.
+ *
+ * @param[in] HaveInterrupt
+ * TRUE if the function also has a wired line.
+ *
+ * @return
+ * The number of descriptors.
+ */
+static
+ULONG
+NTAPI
+PciAddInterruptRequirements(
+    _In_ PPCI_PDO_EXTENSION PdoExtension,
+    _Out_opt_ PIO_RESOURCE_DESCRIPTOR Descriptor,
+    _In_ ULONG Messages,
+    _In_ BOOLEAN PerMessage,
+    _In_ BOOLEAN HaveInterrupt)
+{
+    ULONG Count = 0;
+
+    if (PerMessage)
+    {
+        for (Count = 0; Count < Messages; Count++)
+        {
+            if (Descriptor)
+                PciFillMessageRequirement(&Descriptor[Count], 1, FALSE);
+        }
+
+        return Count;
+    }
+
+    /* The message count is the span below the message token */
+    if (Messages > 1)
+    {
+        if (Descriptor)
+            PciFillMessageRequirement(&Descriptor[Count], Messages, HaveInterrupt);
+        Count++;
+    }
+
+    if (Messages)
+    {
+        if (Descriptor)
+        {
+            PciFillMessageRequirement(&Descriptor[Count], 1, HaveInterrupt);
+            if (Messages > 1)
+                Descriptor[Count].Option = IO_RESOURCE_ALTERNATIVE;
+        }
+        Count++;
+    }
+
+    /* The wired line becomes the last resort once messages are offered */
+    if (HaveInterrupt)
+    {
+        if (Descriptor)
+        {
+            Descriptor[Count].Type = CmResourceTypeInterrupt;
+            Descriptor[Count].ShareDisposition = CmResourceShareShared;
+            Descriptor[Count].Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+            if (Messages)
+                Descriptor[Count].Option = IO_RESOURCE_ALTERNATIVE;
+            PciGetInterruptAssignment(PdoExtension,
+                                      &Descriptor[Count].u.Interrupt.MinimumVector,
+                                      &Descriptor[Count].u.Interrupt.MaximumVector);
+        }
+        Count++;
+    }
+
+    return Count;
+}
+
+static
+VOID
+NTAPI
+PciFillRequirementList(
+    _In_ PPCI_PDO_EXTENSION PdoExtension,
+    _In_ PPCI_COMMON_HEADER PciData,
+    _Out_ PIO_RESOURCE_LIST List,
+    _In_ ULONG Messages,
+    _In_ BOOLEAN PerMessage,
+    _In_ BOOLEAN HaveInterrupt)
+{
+    PIO_RESOURCE_DESCRIPTOR Descriptor = List->Descriptors;
+    PCI_CONFIGURATOR_CONTEXT Context;
+
+    Descriptor += PciAddBarRequirements(PdoExtension, PciData, Descriptor);
+    Descriptor += PciAddInterruptRequirements(PdoExtension, Descriptor, Messages, PerMessage, HaveInterrupt);
+
+    /* And finally any extra ranges this kind of function decodes on the side */
+    if (PdoExtension->AdditionalResourceCount)
+    {
+        RtlZeroMemory(&Context, sizeof(Context));
+        Context.PdoExtension = PdoExtension;
+        Context.Current = PciData;
+        PciConfigurators[PdoExtension->HeaderType].
+            GetAdditionalResourceDescriptors(&Context, PciData, Descriptor);
+    }
+}
+
 NTSTATUS
 NTAPI
 PciBuildRequirementsList(IN PPCI_PDO_EXTENSION PdoExtension,
@@ -758,42 +1031,25 @@ PciBuildRequirementsList(IN PPCI_PDO_EXTENSION PdoExtension,
                          OUT PIO_RESOURCE_REQUIREMENTS_LIST* Buffer)
 {
     PIO_RESOURCE_REQUIREMENTS_LIST RequirementsList;
-    PIO_RESOURCE_DESCRIPTOR Descriptor, Limit, First, Next;
-    PCI_CONFIGURATOR_CONTEXT Context;
-    ULONG Count, i;
-    BOOLEAN HaveInterrupt;
+    ULONG Count, SecondCount, Bars, Messages;
+    BOOLEAN HaveInterrupt, PerMessage;
 
     PAGED_CODE();
-
-    /* Count the BAR limits that resource discovery found for this function */
-    Count = 0;
-    if (PdoExtension->Resources)
-    {
-        for (i = 0; i < (PCI_TYPE0_ADDRESSES + 1); i++)
-        {
-            if (!PciIsRequirementDescriptor(&PdoExtension->Resources->Limit[i]))
-                continue;
-
-            /* A resizable BAR also asks for the larger sizes it can decode */
-            Count++;
-            Count += PciAddResizableBarRequirements(PdoExtension,
-                                                    i,
-                                                    &PdoExtension->Resources->Limit[i],
-                                                    NULL);
-
-            /* And a BAR that already decodes a range also asks to keep it */
-            Count += PciAddCurrentPlacementRequirement(PdoExtension, PciData->Command, i, NULL);
-        }
-    }
 
     /* A device with an interrupt pin also needs a line routed to it */
     HaveInterrupt = (PdoExtension->InterruptPin) &&
                     !(PdoExtension->HackFlags & PCI_HACK_NO_ENUM_AT_ALL);
-    if (HaveInterrupt)
-        Count++;
 
-    /* And a bridge with legacy decodes enabled needs those ranges locked down */
-    Count += PdoExtension->AdditionalResourceCount;
+    /* An MSI-X run asks for one descriptor per message in a list of its own,
+     * a second list then keeps a single message with the line as its fallback */
+    Messages = PciGetRequestableMessageCount(PdoExtension, HaveInterrupt);
+    PerMessage = (PdoExtension->MessageInfo.Type == PciMessageMsiX) && (Messages > 1);
+
+    /* The BARs, the interrupts and any legacy decodes a bridge has to lock down */
+    Bars = PciAddBarRequirements(PdoExtension, PciData, NULL);
+    Count = Bars +
+            PciAddInterruptRequirements(PdoExtension, NULL, Messages, PerMessage, HaveInterrupt) +
+            PdoExtension->AdditionalResourceCount;
 
     /* Check if the function turned out to need nothing after all */
     if (!Count)
@@ -811,66 +1067,47 @@ PciBuildRequirementsList(IN PPCI_PDO_EXTENSION PdoExtension,
         }
 
         *Buffer = RequirementsList;
-        DPRINT1("PCIX - build resource reqs - early out, 0 resources\n");
+        DPRINT("PCIX - build resource reqs - early out, 0 resources\n");
         return STATUS_SUCCESS;
     }
 
-    RequirementsList = PciAllocateIoRequirementsList(Count,
-                                                     PdoExtension->ParentFdoExtension->BaseBus,
-                                                     PdoExtension->Slot.u.AsULONG);
+    if (PerMessage)
+    {
+        SecondCount = Bars +
+                      PciAddInterruptRequirements(PdoExtension, NULL, 1, FALSE, HaveInterrupt) +
+                      PdoExtension->AdditionalResourceCount;
+
+        RequirementsList =
+            PciAllocateTwoIoRequirementsLists(Count,
+                                              SecondCount,
+                                              PdoExtension->ParentFdoExtension->BaseBus,
+                                              PdoExtension->Slot.u.AsULONG);
+    }
+    else
+    {
+        RequirementsList = PciAllocateIoRequirementsList(Count,
+                                                         PdoExtension->ParentFdoExtension->BaseBus,
+                                                         PdoExtension->Slot.u.AsULONG);
+    }
+
     if (!RequirementsList)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    Descriptor = RequirementsList->List[0].Descriptors;
+    PciFillRequirementList(PdoExtension,
+                           PciData,
+                           &RequirementsList->List[0],
+                           Messages,
+                           PerMessage,
+                           HaveInterrupt);
 
-    /* Emit the requirements of each BAR that decoded something during discovery */
-    if (PdoExtension->Resources)
+    if (PerMessage)
     {
-        Limit = PdoExtension->Resources->Limit;
-        for (i = 0; i < (PCI_TYPE0_ADDRESSES + 1); i++)
-        {
-            /* Skip unimplemented BARs and bridge windows, neither asks for a range */
-            if (!PciIsRequirementDescriptor(&Limit[i]))
-                continue;
-
-            /* Larger resizable sizes, then the current placement, then the default size */
-            First = Descriptor;
-            Descriptor += PciAddResizableBarRequirements(PdoExtension, i, &Limit[i], Descriptor);
-            Descriptor += PciAddCurrentPlacementRequirement(PdoExtension,
-                                                            PciData->Command,
-                                                            i,
-                                                            Descriptor);
-
-            /* A BAR decodes for one function only, so it cannot be shared */
-            *Descriptor = Limit[i];
-            Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
-            Descriptor++;
-
-            /* The first choice for the BAR is preferred and every later one is its alternative */
-            First->Option |= IO_RESOURCE_PREFERRED;
-            for (Next = First + 1; Next < Descriptor; Next++)
-                Next->Option |= IO_RESOURCE_ALTERNATIVE;
-        }
-    }
-
-    if (HaveInterrupt)
-    {
-        Descriptor->Type = CmResourceTypeInterrupt;
-        Descriptor->ShareDisposition = CmResourceShareShared;
-        Descriptor->Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
-        Descriptor->u.Interrupt.MinimumVector = 0;
-        Descriptor->u.Interrupt.MaximumVector = MAXULONG;
-        Descriptor++;
-    }
-
-    /* And finally any extra ranges this kind of function decodes on the side */
-    if (PdoExtension->AdditionalResourceCount)
-    {
-        RtlZeroMemory(&Context, sizeof(Context));
-        Context.PdoExtension = PdoExtension;
-        Context.Current = PciData;
-        PciConfigurators[PdoExtension->HeaderType].
-            GetAdditionalResourceDescriptors(&Context, PciData, Descriptor);
+        PciFillRequirementList(PdoExtension,
+                               PciData,
+                               (PIO_RESOURCE_LIST)&RequirementsList->List[0].Descriptors[Count],
+                               1,
+                               FALSE,
+                               HaveInterrupt);
     }
 
     *Buffer = RequirementsList;
@@ -1382,11 +1619,11 @@ PciSkipThisFunction(IN PPCI_COMMON_HEADER PciData,
                 (Slot.u.bits.DeviceNumber >= 16))
             {
                 /* It belongs to the same device, so skip it */
-                DPRINT1("    Device (Ven %04x Dev %04x (d=0x%x, f=0x%x)) is a ghost.\n",
-                        PciData->VendorID,
-                        PciData->DeviceID,
-                        Slot.u.bits.DeviceNumber,
-                        Slot.u.bits.FunctionNumber);
+                DPRINT("    Device (Ven %04x Dev %04x (d=0x%x, f=0x%x)) is a ghost.\n",
+                       PciData->VendorID,
+                       PciData->DeviceID,
+                       Slot.u.bits.DeviceNumber,
+                       Slot.u.bits.FunctionNumber);
                 break;
             }
         }
@@ -1412,9 +1649,9 @@ PciSkipThisFunction(IN PPCI_COMMON_HEADER PciData,
         else if (PciData->BaseClass == PCI_CLASS_NOT_DEFINED)
         {
             /* Undefined base class (usually a PCI BIOS/ROM bug) */
-            DPRINT1("    Vendor %04x, Device %04x has class code of PCI_CLASS_NOT_DEFINED\n",
-                    PciData->VendorID,
-                    PciData->DeviceID);
+            DPRINT("    Vendor %04x, Device %04x has class code of PCI_CLASS_NOT_DEFINED\n",
+                   PciData->VendorID,
+                   PciData->DeviceID);
 
             /*
              * The Alder has an Intel Extended Express System Support Controller
@@ -1432,7 +1669,7 @@ PciSkipThisFunction(IN PPCI_COMMON_HEADER PciData,
     } while (FALSE);
 
     /* Hit one of the known bugs/hackflags, or this is a new kind of PCI unit */
-    DPRINT1("   Device skipped (not enumerated).\n");
+    DPRINT("   Device skipped (not enumerated).\n");
     return TRUE;
 }
 
@@ -1482,7 +1719,7 @@ PciGetEnhancedCapabilities(IN PPCI_PDO_EXTENSION PdoExtension,
         }
         else
         {
-            DPRINT1("PCIX - Device has capabilities at: %lx\n", CapPtr);
+            DPRINT("PCIX - Device has capabilities at: %lx\n", CapPtr);
             PdoExtension->CapabilitiesPtr = CapPtr;
 
             /* Check for PCI-to-PCI Bridges and AGP bridges */
@@ -1502,7 +1739,7 @@ PciGetEnhancedCapabilities(IN PPCI_PDO_EXTENSION PdoExtension,
                                             sizeof(PCI_CAPABILITIES_HEADER)))
                 {
                     /* AGP target ID was found, store it */
-                    DPRINT1("PCIX - AGP ID: %lx\n", TargetAgpCapabilityId);
+                    DPRINT("PCIX - AGP ID: %lx\n", TargetAgpCapabilityId);
                     PdoExtension->TargetAgpCapabilityId = TargetAgpCapabilityId;
                 }
             }
@@ -1518,7 +1755,7 @@ PciGetEnhancedCapabilities(IN PPCI_PDO_EXTENSION PdoExtension,
                                              sizeof(PCI_PM_CAPABILITY)))
                 {
                     /* No power management, so act as if it had the hackflag set */
-                    DPRINT1("PCIX - No PM caps, disabling PM\n");
+                    DPRINT("PCIX - No PM caps, disabling PM\n");
                     PdoExtension->HackFlags |= PCI_HACK_NO_PM_CAPS;
                 }
                 else
@@ -1543,8 +1780,8 @@ PciGetEnhancedCapabilities(IN PPCI_PDO_EXTENSION PdoExtension,
 
                     /* Save all the power capabilities */
                     PdoExtension->PowerCapabilities = PowerCapabilities.PMC.Capabilities;
-                    DPRINT1("PCIX - PM Caps Found! Wake Level: %d Power State: %d\n",
-                            WakeLevel, PdoExtension->PowerState.CurrentDeviceState);
+                    DPRINT("PCIX - PM Caps Found! Wake Level: %d Power State: %d\n",
+                           WakeLevel, PdoExtension->PowerState.CurrentDeviceState);
                 }
             }
         }
@@ -1556,6 +1793,9 @@ PciGetEnhancedCapabilities(IN PPCI_PDO_EXTENSION PdoExtension,
     /* And whether any of its BARs can be resized */
     PciGetResizableBarCapability(PdoExtension);
 
+    /* And whether it can raise message interrupts instead of a wired line */
+    PciGetMessageCapabilities(PdoExtension);
+
     /* At the very end of all this, does this device not have power management? */
     if (PdoExtension->HackFlags & PCI_HACK_NO_PM_CAPS)
     {
@@ -1565,8 +1805,8 @@ PciGetEnhancedCapabilities(IN PPCI_PDO_EXTENSION PdoExtension,
                                 PCI_ENABLE_MEMORY_SPACE |
                                 PCI_ENABLE_BUS_MASTER) ?
             PowerDeviceD0: PowerDeviceD3;
-        DPRINT1("PCIX - PM is off, so assumed device is: %d based on enables\n",
-                PdoExtension->PowerState.CurrentDeviceState);
+        DPRINT("PCIX - PM is off, so assumed device is: %d based on enables\n",
+               PdoExtension->PowerState.CurrentDeviceState);
     }
 }
 
@@ -1901,8 +2141,8 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
     PPCI_CAPABILITIES_HEADER CapHeader = (PVOID)CapBuffer;
     UCHAR SecondaryBus;
     UCHAR BusNumbers[3];
-    DPRINT1("PCIX - Scan Bus: FDO Extension @ 0x%p, Base Bus = 0x%x\n",
-            DeviceExtension, DeviceExtension->BaseBus);
+    DPRINT("PCIX - Scan Bus: FDO Extension @ 0x%p, Base Bus = 0x%x\n",
+           DeviceExtension, DeviceExtension->BaseBus);
 
     /* Is this the root FDO? */
     if (!PCI_IS_ROOT_FDO(DeviceExtension))
@@ -1913,6 +2153,13 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
 
         /* Check for hack which only allows bus to have one child device */
         if (PdoExtension->HackFlags & PCI_HACK_ONE_CHILD) MaxDevice = 1;
+
+        /* A PCIe link carries only device 0, some root ports answer every other number with an alias of it */
+        if ((PdoExtension->ExpressDeviceType == PciExpressRootPort) ||
+            (PdoExtension->ExpressDeviceType == PciExpressDownstreamSwitchPort))
+        {
+            MaxDevice = 1;
+        }
 
         /* Check if the secondary bus number has changed */
         PciReadDeviceConfig(PdoExtension,
@@ -1934,15 +2181,22 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
         }
     }
 
+    DPRINT1("PCIX - Scanning bus %02x, %lu device(s)\n", DeviceExtension->BaseBus, MaxDevice);
+
     /* Loop every device on the bus */
     PciSlot.u.bits.Reserved = 0;
     i = DeviceExtension->BaseBus;
     for (j = 0; j < MaxDevice; j++)
     {
+        BOOLEAN MultiFunction = FALSE;
+
         /* Loop every function of each device */
         PciSlot.u.bits.DeviceNumber = j;
         for (k = 0; k < PCI_MAX_FUNCTION; k++)
         {
+            /* Functions 1-7 only exist when function 0 says the device has them */
+            if ((k != 0) && !MultiFunction) break;
+
             /* Build the final slot structure */
             PciSlot.u.bits.FunctionNumber = k;
 
@@ -1953,8 +2207,14 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
                               0,
                               sizeof(USHORT));
 
-            /* Skip invalid device */
-            if (PciData->VendorID == PCI_INVALID_VENDORID) continue;
+            /* Skip invalid device, some host bridges read an absent function as zero */
+            if ((PciData->VendorID == PCI_INVALID_VENDORID) ||
+                (PciData->VendorID == 0x0000))
+            {
+                /* Without function 0 there is no device in this slot */
+                if (k == 0) break;
+                continue;
+            }
 
             /* Now read the whole header */
             PciReadSlotConfig(DeviceExtension,
@@ -1969,6 +2229,9 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
                           PciSlot,
                           PCI_HACK_FIXUP_BEFORE_CONFIGURATION,
                           NULL);
+
+            /* Function 0 decides whether the other functions are scanned */
+            if (k == 0) MultiFunction = PCI_MULTIFUNCTION_DEVICE(PciData);
 
             /* Dump device that was found */
             DPRINT("PCIX - Scan Found Device 0x%x (b=0x%x, d=0x%x, f=0x%x)\n",
@@ -1997,7 +2260,7 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
                 (WdTable->PciVendorId == PciData->VendorID) &&
                 (WdTable->PciDeviceId == PciData->DeviceID))
             {
-                DPRINT1("PCIX - not enumerating the ACPI watchdog device\n");
+                DPRINT("PCIX - not enumerating the ACPI watchdog device\n");
                 continue;
             }
 
@@ -2029,7 +2292,7 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
                 /* The hack database can take a device out of its critical class */
                 if (!(HackFlags & PCI_HACK_NOT_CRITICAL_DEVICE))
                 {
-                    DPRINT1("PCIX - Not allowing PM Because device is critical\n");
+                    DPRINT("PCIX - Not allowing PM Because device is critical\n");
 
                     /* Probe it with the system held, and keep it decoding while stopped */
                     HackFlags |= PCI_HACK_CRITICAL_DEVICE | PCI_HACK_KEEP_DECODES_ON_STOP;
@@ -2047,7 +2310,7 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
                !(HackFlags & PCI_HACK_NOT_CRITICAL_DEVICE))
             {
                 /* They follow the adapter behind them, so they can still be powered down */
-                DPRINT1("PCIX - Not allowing PM because device is VGA\n");
+                DPRINT("PCIX - Not allowing PM because device is VGA\n");
                 HackFlags |= PCI_HACK_CRITICAL_DEVICE | PCI_HACK_KEEP_DECODES_ON_STOP;
             }
 
@@ -2133,7 +2396,7 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
             Status = PciGetBiosConfig(NewExtension, BiosData);
             if (NT_SUCCESS(Status))
             {
-                DPRINT1("PCIX - Have BIOS configuration!\n");
+                DPRINT("PCIX - Have BIOS configuration!\n");
 
                 /* Check if the PCI BIOS configuration has changed */
                 if (!PcipIsSameDevice(NewExtension, BiosData))
@@ -2182,6 +2445,9 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
 
             /* Now configure the BARs */
             Status = PciGetFunctionLimits(NewExtension, PciData, HackFlags);
+
+            /* With the BAR limits known, pick MSI-X or MSI */
+            PciSelectMessageType(NewExtension);
 
             /* Power up the device */
             PciSetPowerManagedDevicePowerState(NewExtension, PowerDeviceD0, FALSE);
@@ -2340,8 +2606,8 @@ PciScanBus(IN PPCI_FDO_EXTENSION DeviceExtension)
                         ((TempOffset) && (PciData->LatencyTimer == 64)))
                     {
                         /* Keep track of the fact that it needs configuration */
-                        DPRINT1("PCIX - ScanBus, PDOx %p found unconfigured\n",
-                                NewExtension);
+                        DPRINT("PCIX - ScanBus, PDOx %p found unconfigured\n",
+                               NewExtension);
                         NewExtension->NeedsHotPlugConfiguration = TRUE;
                     }
                 }
@@ -2594,10 +2860,10 @@ PciSetResources(IN PPCI_PDO_EXTENSION PdoExtension,
     if (PciData.LatencyTimer != NewLatencyTimer)
     {
         /* Debug notification */
-        DPRINT1("PCIX - pdox %p changing latency from %02x to %02x.\n",
-                PdoExtension,
-                PciData.LatencyTimer,
-                NewLatencyTimer);
+        DPRINT("PCIX - pdox %p changing latency from %02x to %02x.\n",
+               PdoExtension,
+               PciData.LatencyTimer,
+               NewLatencyTimer);
     }
 
     /* Check if the cache line changed */
@@ -2605,10 +2871,10 @@ PciSetResources(IN PPCI_PDO_EXTENSION PdoExtension,
     if (PciData.CacheLineSize != NewCacheLineSize)
     {
         /* Debug notification */
-        DPRINT1("PCIX - pdox %p changing cache line size from %02x to %02x.\n",
-                PdoExtension,
-                PciData.CacheLineSize,
-                NewCacheLineSize);
+        DPRINT("PCIX - pdox %p changing cache line size from %02x to %02x.\n",
+               PdoExtension,
+               PciData.CacheLineSize,
+               NewCacheLineSize);
     }
 
     /* Inherit data from PDO extension */

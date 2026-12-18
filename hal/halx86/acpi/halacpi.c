@@ -44,6 +44,10 @@ BOOLEAN HalDisableFirmwareMapper = TRUE;
 PWCHAR HalHardwareIdString = L"acpipic_up";
 PWCHAR HalName = L"ACPI Compatible Eisa/Isa HAL";
 
+/* PM timer handed over by the ACPI driver */
+static ULONG HalpPmTimerPort;
+static BOOLEAN HalpPmTimerValExt;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 PDESCRIPTION_HEADER
@@ -768,22 +772,25 @@ HalpAcpiTableCacheInit(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 
 VOID
 NTAPI
-HaliAcpiTimerInit(IN ULONG TimerPort,
-                  IN ULONG TimerValExt)
+HaliAcpiTimerInit(
+    _In_ ULONG TimerPort,
+    _In_ BOOLEAN TimerValExt)
 {
     PAGED_CODE();
 
-    /* Is this in the init phase? */
-    if (!TimerPort)
+    /* No port means the FADT values */
+    if (TimerPort == 0)
     {
-        /* Get the data from the FADT */
-        TimerPort = HalpFixedAcpiDescTable.pm_tmr_blk_io_port;
-        TimerValExt = HalpFixedAcpiDescTable.flags & ACPI_TMR_VAL_EXT;
-        DPRINT1("ACPI Timer at: %lXh (EXT: %lu)\n", TimerPort, TimerValExt);
+        HalpPmTimerPort = HalpFixedAcpiDescTable.pm_tmr_blk_io_port;
+        HalpPmTimerValExt = (HalpFixedAcpiDescTable.flags & ACPI_TMR_VAL_EXT) ? TRUE : FALSE;
+
+        DPRINT1("ACPI timer at 0x%lX (%u-bit)\n", HalpPmTimerPort, HalpPmTimerValExt ? 32 : 24);
+        return;
     }
 
-    /* FIXME: Now proceed to the timer initialization */
-    //HalaAcpiTimerInit(TimerPort, TimerValExt);
+    /* FIXME: timekeeping does not use the PM timer yet */
+    HalpPmTimerPort = TimerPort;
+    HalpPmTimerValExt = TimerValExt;
 }
 
 CODE_SEG("INIT")
@@ -842,8 +849,8 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
         HalpPhysicalMemoryMayAppearAbove4GB = TRUE;
     }
 
-    /* Setup the ACPI timer */
-    HaliAcpiTimerInit(0, 0);
+    /* Set up the ACPI timer from the FADT */
+    HaliAcpiTimerInit(0, FALSE);
 
     /* Do we have a low stub address yet? */
     if (!HalpLowStubPhysicalAddress.QuadPart)
@@ -867,6 +874,12 @@ HalpSetupAcpiPhase0(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 
     /* Route ISA interrupts through the translator */
     HalGetInterruptTranslator = HalpGetInterruptTranslator;
+
+    /* The power management entry exists from dispatch table version 3 on */
+    if (HalDispatchTableVersion >= 3)
+    {
+        HalInitPowerManagement = HaliInitPowerManagement;
+    }
 
     /* Don't do this again */
     HalpProcessedACPIPhase0 = TRUE;
@@ -1003,6 +1016,66 @@ HalpBuildAddressMap(VOID)
     /* ACPI is magic baby */
 }
 
+/* FADT flag and boot architecture bit the reset path looks at */
+#define HALP_FADT_RESET_REGISTER_SUPPORTED  0x00000400
+#define HALP_FADT_BOOT_ARCH_8042            0x0002
+
+/**
+ * @brief
+ * Resets the machine through the FADT reset register when the firmware
+ * provides one, then through the keyboard controller when the platform has one.
+ */
+VOID
+NTAPI
+HalpWriteResetCommand(VOID)
+{
+    PGEN_ADDR ResetRegister = &HalpFixedAcpiDescTable.reset_reg;
+    PCI_SLOT_NUMBER Slot;
+    PUCHAR Mapping;
+
+    if ((HalpFixedAcpiDescTable.Header.Revision > 1) &&
+        (HalpFixedAcpiDescTable.flags & HALP_FADT_RESET_REGISTER_SUPPORTED) &&
+        (ResetRegister->Address.QuadPart != 0))
+    {
+        switch (ResetRegister->AddressSpaceID)
+        {
+            case 0:
+                Mapping = HalpMapPhysicalMemory64(ResetRegister->Address, 1);
+                if (Mapping)
+                    WRITE_REGISTER_UCHAR(Mapping, HalpFixedAcpiDescTable.reset_val);
+                break;
+
+            case 1:
+                WRITE_PORT_UCHAR((PUCHAR)(ULONG_PTR)ResetRegister->Address.LowPart,
+                                 HalpFixedAcpiDescTable.reset_val);
+                break;
+
+            case 2:
+                /* Device in the high dword, function and offset in the low one */
+                Slot.u.AsULONG = 0;
+                Slot.u.bits.DeviceNumber = ResetRegister->Address.HighPart & 0x1F;
+                Slot.u.bits.FunctionNumber = (ResetRegister->Address.LowPart >> 16) & 0x7;
+                HalSetBusDataByOffset(PCIConfiguration,
+                                      (ULONG)ResetRegister->Address.HighPart >> 16,
+                                      Slot.u.AsULONG,
+                                      &HalpFixedAcpiDescTable.reset_val,
+                                      ResetRegister->Address.LowPart & 0xFFFF,
+                                      sizeof(UCHAR));
+                break;
+        }
+
+        KeStallExecutionProcessor(500);
+    }
+
+    /* Before revision 5 the FADT cannot say that the keyboard controller is missing */
+    if ((HalpFixedAcpiDescTable.Header.Revision < 5) ||
+        (HalpFixedAcpiDescTable.boot_arch & HALP_FADT_BOOT_ARCH_8042))
+    {
+        WRITE_PORT_UCHAR((PUCHAR)0x64, 0xFE);
+        KeStallExecutionProcessor(5000);
+    }
+}
+
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
@@ -1031,7 +1104,8 @@ NTAPI
 HalpIsAcpiDeviceVectorFree(
     _In_ ULONG Vector)
 {
-    return !(HalpIDTUsageFlags[Vector].Flags & IDT_REGISTERED);
+    return !(HalpIDTUsageFlags[Vector].Flags & IDT_REGISTERED) &&
+           HalpIsVectorGrantable(Vector);
 }
 
 VOID
@@ -1094,6 +1168,8 @@ HalpBuildAcpiResourceList(IN PIO_RESOURCE_REQUIREMENTS_LIST ResourceList)
             Descriptor->u.Interrupt.MaximumVector = Vector;
             Descriptor++;
             ResourceList->List[0].Count++;
+
+            HalpGrantVector(Vector);
         }
 
         return STATUS_SUCCESS;
