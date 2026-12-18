@@ -320,6 +320,13 @@ EngCreateBitmap(
     PSURFACE psurf;
     HBITMAP hbmp;
 
+    if (lWidth == 0xDEADBEEF)
+    {
+        /* Avoid ATI/AMD bogus value being used */
+        DPRINT("Invalid lWidth %d passed, probably the ATI/AMD driver is used\n", lWidth);
+        return NULL;
+    }
+
     /* Allocate a surface */
     psurf = SURFACE_AllocSurface(STYPE_BITMAP,
                                  sizl.cx,
