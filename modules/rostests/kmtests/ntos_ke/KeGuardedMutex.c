@@ -10,6 +10,23 @@
 #define NDEBUG
 #include <debug.h>
 
+typedef struct GUARDED_MUTEX_WAKE_CONTEXT
+{
+    KGUARDED_MUTEX Mutex;
+    KAFFINITY Affinity;
+    KPRIORITY WaitPriority;
+    KPRIORITY AcquiredPriority;
+    KPRIORITY SignalPriority;
+    KEVENT StartBoost;
+    KEVENT BoostOwner;
+} GUARDED_MUTEX_WAKE_CONTEXT, *PGUARDED_MUTEX_WAKE_CONTEXT;
+
+static
+VOID
+(NTAPI *pKeSetEventBoostPriority)(
+    _Inout_ PKEVENT Event,
+    _Out_opt_ PKTHREAD *WaitingThread);
+
 static
 _IRQL_requires_min_(PASSIVE_LEVEL)
 _IRQL_requires_max_(DISPATCH_LEVEL)
@@ -375,6 +392,323 @@ TestGuardedMutexConcurrent(
     CheckMutex(Mutex, 1L, NULL, 3LU, 0x5555, -1, 0, 0, FALSE, PASSIVE_LEVEL);
 }
 
+static
+BOOLEAN
+QueryGuardedMutexThread(
+    _In_ PKTHREAD Thread,
+    _Out_ PSYSTEM_THREAD_INFORMATION Information)
+{
+    HANDLE ThreadId = PsGetThreadId((PETHREAD)Thread);
+    ULONG BufferSize = 128 * 1024;
+    ULONG Length;
+    ULONG EntrySize;
+    ULONG ThreadCount;
+    ULONG Index;
+    PUCHAR Buffer;
+    PSYSTEM_PROCESS_INFORMATION Process;
+    PSYSTEM_THREAD_INFORMATION Threads;
+    NTSTATUS Status;
+    BOOLEAN Found = FALSE;
+
+    for (;;)
+    {
+        Buffer = ExAllocatePoolWithTag(PagedPool, BufferSize, 'mGtK');
+        if (!Buffer)
+        {
+            return FALSE;
+        }
+
+        Length = 0;
+        Status = ZwQuerySystemInformation(SystemProcessInformation,
+                                          Buffer,
+                                          BufferSize,
+                                          &Length);
+        if (NT_SUCCESS(Status))
+        {
+            break;
+        }
+
+        ExFreePoolWithTag(Buffer, 'mGtK');
+
+        if ((Status != STATUS_INFO_LENGTH_MISMATCH) || (BufferSize >= 16 * 1024 * 1024))
+        {
+            return FALSE;
+        }
+
+        BufferSize *= 2;
+    }
+
+    Length = min(Length, BufferSize);
+    Process = (PSYSTEM_PROCESS_INFORMATION)Buffer;
+    while (Length >= sizeof(*Process))
+    {
+        EntrySize = Process->NextEntryOffset ? Process->NextEntryOffset : Length;
+        if ((EntrySize < sizeof(*Process)) || (EntrySize > Length))
+        {
+            break;
+        }
+
+        Threads = (PSYSTEM_THREAD_INFORMATION)(Process + 1);
+        ThreadCount = min(Process->NumberOfThreads,
+                          (ULONG)((EntrySize - sizeof(*Process)) / sizeof(*Threads)));
+        for (Index = 0; Index < ThreadCount; Index += 1)
+        {
+            if (Threads[Index].ClientId.UniqueThread == ThreadId)
+            {
+                *Information = Threads[Index];
+                Found = TRUE;
+                goto Exit;
+            }
+        }
+
+        Length -= EntrySize;
+        Process = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Process + EntrySize);
+    }
+
+Exit:
+    ExFreePoolWithTag(Buffer, 'mGtK');
+
+    return Found;
+}
+
+static
+BOOLEAN
+IsGuardedMutexWaiterBlocked(
+    _In_ PKTHREAD Waiter,
+    _In_ PKGUARDED_MUTEX Mutex,
+    _In_ BOOLEAN IsReactOS)
+{
+    SYSTEM_THREAD_INFORMATION Information;
+
+    if (IsReactOS)
+    {
+        return (ReadUCharNoFence(&Waiter->State) == GateWait) &&
+               (Waiter->GateObject == &Mutex->Gate);
+    }
+
+    /* The worker's only wait is the mutex acquisition */
+    return QueryGuardedMutexThread(Waiter, &Information) &&
+           ((Information.ThreadState == GateWait) || (Information.ThreadState == Waiting));
+}
+
+static
+VOID
+NTAPI
+GuardedMutexWaiter(_In_ PVOID Parameter)
+{
+    PGUARDED_MUTEX_WAKE_CONTEXT Context = Parameter;
+
+    KeSetSystemAffinityThread(Context->Affinity);
+    KeSetPriorityThread(KeGetCurrentThread(), Context->WaitPriority);
+
+    pKeAcquireGuardedMutex(&Context->Mutex);
+    Context->AcquiredPriority = KeQueryPriorityThread(KeGetCurrentThread());
+    pKeReleaseGuardedMutex(&Context->Mutex);
+
+    KeRevertToUserAffinityThread();
+}
+
+static
+VOID
+NTAPI
+GuardedMutexBoostOwner(_In_ PVOID Parameter)
+{
+    PGUARDED_MUTEX_WAKE_CONTEXT Context = Parameter;
+
+    KeSetSystemAffinityThread(Context->Affinity);
+    KeSetPriorityThread(KeGetCurrentThread(), Context->SignalPriority);
+
+    KeWaitForSingleObject(&Context->StartBoost,
+                          Executive,
+                          KernelMode,
+                          FALSE,
+                          NULL);
+    pKeSetEventBoostPriority(&Context->BoostOwner, NULL);
+
+    KeRevertToUserAffinityThread();
+}
+
+static
+VOID
+TestGuardedMutexWakePriority(
+    _In_ BOOLEAN Unsafe,
+    _In_ BOOLEAN BoostOwner)
+{
+    GUARDED_MUTEX_WAKE_CONTEXT Context;
+    PKTHREAD Owner = KeGetCurrentThread();
+    PKTHREAD Waiter;
+    PKTHREAD SignalingThread = NULL;
+    KPRIORITY BasePriority;
+    KPRIORITY OldPriority;
+    KPRIORITY OwnerPriority;
+    KPRIORITY ExpectedOwnerPriority;
+    KPRIORITY ReleasedPriority;
+    SCHAR OwnerDecrement = 0;
+    SCHAR ReleasedDecrement = 0;
+    ULONG Attempt;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+    LARGE_INTEGER Delay;
+    LARGE_INTEGER Timeout;
+    SYSTEM_THREAD_INFORMATION OwnerInformation;
+    BOOLEAN CheckPriorities = FALSE;
+    BOOLEAN WaiterBlocked = FALSE;
+    BOOLEAN IsReactOS = is_reactos();
+
+    if (IsReactOS)
+    {
+        BasePriority = Owner->BasePriority;
+    }
+    else
+    {
+        if (!ok(QueryGuardedMutexThread(Owner, &OwnerInformation),
+                "Could not query the owner thread\n"))
+        {
+            return;
+        }
+
+        BasePriority = OwnerInformation.BasePriority;
+    }
+
+    if (skip(BasePriority >= 4 && BasePriority < LOW_REALTIME_PRIORITY - 3,
+             "Unexpected owner base priority %ld\n", BasePriority))
+    {
+        return;
+    }
+
+    Context.Affinity = KeQueryActiveProcessors();
+    Context.Affinity &= ~(Context.Affinity - 1);
+    Context.AcquiredPriority = 0;
+    Context.WaitPriority = BoostOwner ? BasePriority : BasePriority - 3;
+    Context.SignalPriority = BasePriority + 3;
+    KeInitializeEvent(&Context.StartBoost, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Context.BoostOwner, SynchronizationEvent, FALSE);
+    pKeInitializeGuardedMutex(&Context.Mutex);
+
+    KeSetSystemAffinityThread(Context.Affinity);
+    OldPriority = KeSetPriorityThread(Owner, BasePriority + 1);
+
+    if (Unsafe)
+    {
+        pKeEnterGuardedRegion();
+        pKeAcquireGuardedMutexUnsafe(&Context.Mutex);
+    }
+    else
+    {
+        pKeAcquireGuardedMutex(&Context.Mutex);
+    }
+
+    Waiter = KmtStartThread(GuardedMutexWaiter, &Context);
+    if (!Waiter)
+    {
+        goto ReleaseMutex;
+    }
+
+    Delay.QuadPart = -10 * 10000; /* 10 ms */
+    for (Attempt = 0; Attempt < 500; Attempt += 1)
+    {
+        WaiterBlocked = IsGuardedMutexWaiterBlocked(Waiter, &Context.Mutex, IsReactOS);
+        if (WaiterBlocked)
+        {
+            break;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+
+    if (!ok(WaiterBlocked, "Waiter did not block on the mutex\n"))
+    {
+        goto ReleaseMutex;
+    }
+
+    if (BoostOwner)
+    {
+        SignalingThread = KmtStartThread(GuardedMutexBoostOwner, &Context);
+        if (!SignalingThread)
+        {
+            goto ReleaseMutex;
+        }
+
+        Timeout.QuadPart = -5 * 10000000; /* 5 seconds */
+        KeSetPriorityThread(Owner, BasePriority);
+        KeSetEvent(&Context.StartBoost, IO_NO_INCREMENT, TRUE);
+        Status = KeWaitForSingleObject(&Context.BoostOwner,
+                                       Executive,
+                                       KernelMode,
+                                       FALSE,
+                                       &Timeout);
+        if (!ok_eq_hex(Status, STATUS_SUCCESS))
+        {
+            goto ReleaseMutex;
+        }
+    }
+
+    CheckPriorities = TRUE;
+
+ReleaseMutex:
+    KeRaiseIrql(APC_LEVEL, &OldIrql);
+
+    if (CheckPriorities && !BoostOwner)
+    {
+        /* Set the priority below base after the delay's priority adjustment */
+        KeSetPriorityThread(Owner, BasePriority - 2);
+    }
+
+    OwnerPriority = KeQueryPriorityThread(Owner);
+    if (IsReactOS)
+    {
+        OwnerDecrement = Owner->PriorityDecrement;
+    }
+
+    if (Unsafe)
+    {
+        pKeReleaseGuardedMutexUnsafe(&Context.Mutex);
+        pKeLeaveGuardedRegion();
+    }
+    else
+    {
+        pKeReleaseGuardedMutex(&Context.Mutex);
+    }
+
+    ReleasedPriority = KeQueryPriorityThread(Owner);
+    if (IsReactOS)
+    {
+        ReleasedDecrement = Owner->PriorityDecrement;
+    }
+
+    KeLowerIrql(OldIrql);
+
+    if (Waiter)
+    {
+        KmtFinishThread(Waiter, NULL);
+    }
+
+    if (SignalingThread)
+    {
+        KmtFinishThread(SignalingThread, &Context.StartBoost);
+    }
+
+    KeSetPriorityThread(Owner, OldPriority);
+    KeRevertToUserAffinityThread();
+
+    if (CheckPriorities)
+    {
+        ExpectedOwnerPriority = BoostOwner
+                                ? min(Context.SignalPriority + 1, LOW_REALTIME_PRIORITY - 3)
+                                : BasePriority - 2;
+        trace("GuardedMutex wake: owner priority %ld->%ld, waiter priority %ld\n",
+              OwnerPriority, ReleasedPriority, Context.AcquiredPriority);
+        ok_eq_long(OwnerPriority, ExpectedOwnerPriority);
+        ok_eq_long(ReleasedPriority, BoostOwner ? BasePriority : BasePriority - 2);
+        ok_eq_long(Context.AcquiredPriority, BoostOwner ? BasePriority + 1 : BasePriority - 1);
+        if (IsReactOS)
+        {
+            trace("owner priority decrement %d->%d\n", OwnerDecrement, ReleasedDecrement);
+            ok_eq_long(OwnerDecrement, BoostOwner ? OwnerPriority - BasePriority : 0);
+            ok_eq_long(ReleasedDecrement, 0);
+        }
+    }
+}
+
 START_TEST(KeGuardedMutex)
 {
     KGUARDED_MUTEX Mutex;
@@ -426,22 +760,35 @@ START_TEST(KeGuardedMutex)
     pKeReleaseGuardedMutex = KmtGetSystemRoutineAddress(L"KeReleaseGuardedMutex");
     pKeReleaseGuardedMutexUnsafe = KmtGetSystemRoutineAddress(L"KeReleaseGuardedMutexUnsafe");
     pKeTryToAcquireGuardedMutex = KmtGetSystemRoutineAddress(L"KeTryToAcquireGuardedMutex");
+    pKeSetEventBoostPriority = KmtGetSystemRoutineAddress(L"KeSetEventBoostPriority");
 
-    if (skip(pKeAreAllApcsDisabled &&
-             pKeInitializeGuardedMutex &&
+    if (skip(pKeInitializeGuardedMutex &&
              pKeAcquireGuardedMutex &&
              pKeAcquireGuardedMutexUnsafe &&
              pKeEnterGuardedRegion &&
              pKeLeaveGuardedRegion &&
              pKeReleaseGuardedMutex &&
-             pKeReleaseGuardedMutexUnsafe &&
-             pKeTryToAcquireGuardedMutex, "No guarded mutexes\n"))
+             pKeReleaseGuardedMutexUnsafe, "No guarded mutexes\n"))
     {
         return;
     }
 
+    if (!skip(pKeSetEventBoostPriority != NULL, "KeSetEventBoostPriority unavailable\n"))
+    {
+        TestGuardedMutexWakePriority(FALSE, TRUE);
+        TestGuardedMutexWakePriority(FALSE, FALSE);
+        TestGuardedMutexWakePriority(TRUE, TRUE);
+        TestGuardedMutexWakePriority(TRUE, FALSE);
+    }
+
     if (skip(GetNTVersion() < _WIN32_WINNT_VISTA, "kmtest:KeGuardedMutex is broken on Vista+.\n"))
         return;
+
+    if (skip(pKeAreAllApcsDisabled && pKeTryToAcquireGuardedMutex,
+             "Legacy GuardedMutex test routines unavailable\n"))
+    {
+        return;
+    }
 
     for (i = 0; i < sizeof TestIterations / sizeof TestIterations[0]; ++i)
     {
