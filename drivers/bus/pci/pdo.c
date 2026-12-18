@@ -680,7 +680,6 @@ PdoQueryResourceRequirements(
             Descriptor->Type = CmResourceTypeBusNumber;
             Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
 
-            ResourceList->BusNumber =
             Descriptor->u.BusNumber.MinBusNumber =
             Descriptor->u.BusNumber.MaxBusNumber = DeviceExtension->PciDevice->PciConfig.u.type1.SecondaryBus;
             Descriptor->u.BusNumber.Length = 1;
@@ -935,7 +934,6 @@ PdoQueryResources(
             Descriptor->Type = CmResourceTypeBusNumber;
             Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;
 
-            ResourceList->List[0].BusNumber =
             Descriptor->u.BusNumber.Start = DeviceExtension->PciDevice->PciConfig.u.type1.SecondaryBus;
             Descriptor->u.BusNumber.Length = 1;
             Descriptor->u.BusNumber.Reserved = 0;
