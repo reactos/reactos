@@ -1160,9 +1160,61 @@ QSI_DEF(SystemProcessInformation)
 /* Class 6 - Call Count Information */
 QSI_DEF(SystemCallCountInformation)
 {
-    /* FIXME */
-    DPRINT1("NtQuerySystemInformation - SystemCallCountInformation not implemented\n");
-    return STATUS_NOT_IMPLEMENTED;
+    PSYSTEM_CALL_COUNT_INFORMATION CallCountInfo;
+    PKSERVICE_TABLE_DESCRIPTOR Table;
+    ULONG Limits[SSDT_MAX_ENTRIES];
+    ULONG NumberOfTables = 0;
+    ULONG TotalCounts = 0;
+    ULONG RequiredSize;
+    ULONG i;
+    PULONG Data;
+
+    /* Only the shadow table has win32k in it. Capture the limits once */
+    for (i = 0; i < SSDT_MAX_ENTRIES; i++)
+    {
+        Limits[i] = KeServiceDescriptorTableShadow[i].Limit;
+        if (Limits[i] != 0)
+        {
+            NumberOfTables++;
+            TotalCounts += Limits[i];
+        }
+    }
+
+    RequiredSize = sizeof(*CallCountInfo) +
+                   (NumberOfTables + TotalCounts) * sizeof(ULONG);
+    *ReqSize = RequiredSize;
+
+    if (Size < RequiredSize)
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    CallCountInfo = (PSYSTEM_CALL_COUNT_INFORMATION)Buffer;
+    CallCountInfo->Length = RequiredSize;
+    CallCountInfo->NumberOfTables = NumberOfTables;
+
+    /* First the size of each table */
+    Data = (PULONG)(CallCountInfo + 1);
+    for (i = 0; i < SSDT_MAX_ENTRIES; i++)
+    {
+        if (Limits[i] != 0)
+            *Data++ = Limits[i];
+    }
+
+    /* Then the counts, zero if the table has none (free builds) */
+    for (i = 0; i < SSDT_MAX_ENTRIES; i++)
+    {
+        if (Limits[i] == 0)
+            continue;
+
+        Table = &KeServiceDescriptorTableShadow[i];
+        if (Table->Count)
+            RtlCopyMemory(Data, Table->Count, Limits[i] * sizeof(ULONG));
+        else
+            RtlZeroMemory(Data, Limits[i] * sizeof(ULONG));
+
+        Data += Limits[i];
+    }
+
+    return STATUS_SUCCESS;
 }
 
 /* Class 7 - Device Information */
