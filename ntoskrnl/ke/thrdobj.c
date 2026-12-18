@@ -542,6 +542,7 @@ KeStartThread(IN OUT PKTHREAD Thread)
     /* Set the Ideal Processor */
     Thread->IdealProcessor = IdealProcessor;
     Thread->UserIdealProcessor = IdealProcessor;
+    Thread->NextProcessor = IdealProcessor;
 
     /* Lock the Dispatcher Database */
     KiAcquireDispatcherLockAtSynchLevel();
@@ -1029,30 +1030,27 @@ KeRevertToUserAffinityThread(VOID)
     /* Lock the Dispatcher Database */
     OldIrql = KiAcquireDispatcherLock();
 
+    Prcb = KeGetCurrentPrcb();
+
+    /* Lock the PRCB */
+    KiAcquirePrcbLock(Prcb);
+
     /* Set the user affinity and processor and disable system affinity */
     CurrentThread->Affinity = CurrentThread->UserAffinity;
     CurrentThread->IdealProcessor = CurrentThread->UserIdealProcessor;
     CurrentThread->SystemAffinityActive = FALSE;
 
-    /* Get the current PRCB and check if it doesn't match this affinity */
-    Prcb = KeGetCurrentPrcb();
-    if (!(Prcb->SetMember & CurrentThread->Affinity))
+    /* Select a replacement if the current thread must migrate */
+    if (!(Prcb->SetMember & CurrentThread->Affinity) && !Prcb->NextThread)
     {
-        /* Lock the PRCB */
-        KiAcquirePrcbLock(Prcb);
-
-        /* Check if there's no next thread scheduled */
-        if (!Prcb->NextThread)
-        {
-            /* Select a new thread and set it on standby */
-            NextThread = KiSelectNextThread(Prcb);
-            NextThread->State = Standby;
-            Prcb->NextThread = NextThread;
-        }
-
-        /* Release the PRCB lock */
-        KiReleasePrcbLock(Prcb);
+        /* Select a new thread and set it on standby */
+        NextThread = KiSelectNextThread(Prcb);
+        NextThread->State = Standby;
+        Prcb->NextThread = NextThread;
     }
+
+    /* Release the PRCB lock */
+    KiReleasePrcbLock(Prcb);
 
     /* Unlock dispatcher database */
     KiReleaseDispatcherLock(OldIrql);
@@ -1115,7 +1113,12 @@ KeSetSystemAffinityThread(IN KAFFINITY Affinity)
     /* Lock the Dispatcher Database */
     OldIrql = KiAcquireDispatcherLock();
 
-    /* Restore the affinity and enable system affinity */
+    Prcb = KeGetCurrentPrcb();
+
+    /* Lock the PRCB */
+    KiAcquirePrcbLock(Prcb);
+
+    /* Set the effective affinity and enable system affinity */
     CurrentThread->Affinity = Affinity;
     CurrentThread->SystemAffinityActive = TRUE;
 
@@ -1125,25 +1128,17 @@ KeSetSystemAffinityThread(IN KAFFINITY Affinity)
         KiFindIdealProcessor(Affinity, CurrentThread->IdealProcessor);
 #endif
 
-    /* Get the current PRCB and check if it doesn't match this affinity */
-    Prcb = KeGetCurrentPrcb();
-    if (!(Prcb->SetMember & CurrentThread->Affinity))
+    /* Select a replacement if the current thread must migrate */
+    if (!(Prcb->SetMember & Affinity) && !Prcb->NextThread)
     {
-        /* Lock the PRCB */
-        KiAcquirePrcbLock(Prcb);
-
-        /* Check if there's no next thread scheduled */
-        if (!Prcb->NextThread)
-        {
-            /* Select a new thread and set it on standby */
-            NextThread = KiSelectNextThread(Prcb);
-            NextThread->State = Standby;
-            Prcb->NextThread = NextThread;
-        }
-
-        /* Release the PRCB lock */
-        KiReleasePrcbLock(Prcb);
+        /* Select a new thread and set it on standby */
+        NextThread = KiSelectNextThread(Prcb);
+        NextThread->State = Standby;
+        Prcb->NextThread = NextThread;
     }
+
+    /* Release the PRCB lock */
+    KiReleasePrcbLock(Prcb);
 
     /* Unlock dispatcher database */
     KiReleaseDispatcherLock(OldIrql);
