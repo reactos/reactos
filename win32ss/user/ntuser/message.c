@@ -894,7 +894,7 @@ static LRESULT handle_internal_events( PTHREADINFO pti, PWND pWnd, DWORD dwQEven
               IntActivateWindow(Target,
                                 pti,
                                 (HANDLE)pMsg->lParam,
-                                (DWORD)ExtraInfo & ~SAW_REQUIRE_FOREGROUND);
+                                (DWORD)ExtraInfo);
           }
        }
        break;

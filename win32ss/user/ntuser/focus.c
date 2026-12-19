@@ -15,6 +15,29 @@ ULONG guSFWLockCount = 0; // Rule #8, No menus are active. So should be zero.
 PTHREADINFO ptiLastInput = NULL;
 HWND ghwndOldFullscreen = NULL;
 
+typedef enum
+{
+   ActiveWindowLocal,
+   ActiveWindowForeground,
+   ActiveWindowNewForeground
+} ACTIVE_WINDOW_REQUEST;
+
+typedef struct
+{
+   PTHREADINFO Thread;
+   PUSER_MESSAGE_QUEUE Queue;
+   PDESKTOP Desktop;
+   const ULONG *ForegroundSequence;
+} ACTIVE_WINDOW_CONTEXT;
+
+static BOOL FASTCALL
+co_IntSetActiveWindow(
+   _In_ PWND Wnd,
+   _In_ BOOL bMouse,
+   _In_ BOOL bFocus,
+   _In_ BOOL Async,
+   _In_ ACTIVE_WINDOW_REQUEST Request);
+
 /*
  * Check locking of a process or one or more menus are active.
  */
@@ -112,70 +135,101 @@ UpdateShellHook(PWND Window)
 
 static
 BOOL
+IntIsForegroundRequestCurrent(
+    _In_ PUSER_MESSAGE_QUEUE Queue,
+    _In_opt_ const ULONG *Sequence)
+{
+    return !Sequence || (*Sequence == UserForegroundActivationSequence &&
+                         Queue == UserForegroundQueue);
+}
+
+static
+BOOL
+IntIsActivationCurrent(
+    _In_ const ACTIVE_WINDOW_CONTEXT *Context,
+    _In_ PWND Window)
+{
+    PUSER_MESSAGE_QUEUE Queue = Context->Queue;
+
+    return Context->Thread->MessageQueue == Queue &&
+           Queue->Desktop == Context->Desktop &&
+           Queue->spwndActive == Window &&
+           VerifyWnd(Window) &&
+           Window->head.pti->MessageQueue == Queue &&
+           IntIsForegroundRequestCurrent(Queue, Context->ForegroundSequence);
+}
+
+static
+BOOL
 co_IntRaiseForegroundWindow(
     _In_ PWND Window,
     _In_ LPARAM NcActivateParam)
 {
     HWND hWnd = UserHMGetHandle(Window);
+    PUSER_MESSAGE_QUEUE Queue = UserForegroundQueue;
+    ULONG Sequence = UserForegroundActivationSequence;
 
     co_IntSendMessage(hWnd, WM_NCACTIVATE, TRUE, NcActivateParam);
-    if (!VerifyWnd(Window) || UserGetForegroundWindow() != hWnd)
+    if (!IntIsForegroundRequestCurrent(Queue, &Sequence) ||
+        !VerifyWnd(Window) ||
+        UserGetForegroundWindow() != hWnd)
     {
         return FALSE;
     }
 
     UpdateShellHook(Window);
-    if (!VerifyWnd(Window) || UserGetForegroundWindow() != hWnd)
+    if (!IntIsForegroundRequestCurrent(Queue, &Sequence) ||
+        !VerifyWnd(Window) ||
+        UserGetForegroundWindow() != hWnd)
     {
         return FALSE;
     }
 
     /* Honor activation requests from WM_WINDOWPOSCHANGING */
     co_WinPosSetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
-    return UserGetForegroundWindow() == hWnd;
+    return IntIsForegroundRequestCurrent(Queue, &Sequence) &&
+           UserGetForegroundWindow() == hWnd;
 }
 
 static
 BOOL FASTCALL
-co_IntSendDeactivateMessages(HWND hWndPrev,
-                             HWND hWnd,
-                             BOOL Clear,
-                             PUSER_MESSAGE_QUEUE BackgroundQueue)
+co_IntSendDeactivateMessages(
+    _In_ PWND Window,
+    _In_opt_ HWND NextWindow,
+    _In_ BOOL Clear,
+    _In_ const ACTIVE_WINDOW_CONTEXT *Context)
 {
-   USER_REFERENCE_ENTRY RefPrev;
-   PWND WndPrev;
-   BOOL Ret = TRUE;
-   LPARAM lParam = hWnd ? (LPARAM)hWnd : 0;
+   USER_REFERENCE_ENTRY Ref;
+   HWND hWnd;
+   BOOL Ret;
 
-   if (hWndPrev && (WndPrev = ValidateHwndNoErr(hWndPrev)))
+   if (!IntIsActivationCurrent(Context, Window))
    {
-      UserRefObjectCo(WndPrev, &RefPrev);
-
-      if (co_IntSendMessage(hWndPrev, WM_NCACTIVATE, FALSE, lParam))
-      {
-         if (!BackgroundQueue ||
-             (!BackgroundQueue->Desktop && BackgroundQueue->spwndActive == WndPrev))
-         {
-            co_IntSendMessage(hWndPrev,
-                              WM_ACTIVATE,
-                              MAKEWPARAM(WA_INACTIVE, (WndPrev->style & WS_MINIMIZE) != 0),
-                              (LPARAM)hWnd);
-
-            if (Clear &&
-                (!BackgroundQueue || (!BackgroundQueue->Desktop && BackgroundQueue->spwndActive == WndPrev)))
-            {
-               WndPrev->state &= ~(WNDS_ACTIVEFRAME|WNDS_HASCAPTION);
-            }
-         }
-      }
-      else
-      {
-         ERR("Application is keeping itself Active to prevent the change!\n");
-         Ret = FALSE;
-      }
-
-      UserDerefObjectCo(WndPrev);
+      return FALSE;
    }
+
+   UserRefObjectCo(Window, &Ref);
+   hWnd = UserHMGetHandle(Window);
+
+   Ret = co_IntSendMessage(hWnd, WM_NCACTIVATE, FALSE, (LPARAM)NextWindow) != 0;
+   if (!Ret)
+   {
+      ERR("Application is keeping itself Active to prevent the change!\n");
+   }
+   else if (IntIsActivationCurrent(Context, Window))
+   {
+      co_IntSendMessage(hWnd,
+                        WM_ACTIVATE,
+                        MAKEWPARAM(WA_INACTIVE, (Window->style & WS_MINIMIZE) != 0),
+                        (LPARAM)NextWindow);
+
+      if (Clear && IntIsActivationCurrent(Context, Window))
+      {
+         Window->state &= ~(WNDS_ACTIVEFRAME | WNDS_HASCAPTION);
+      }
+   }
+
+   UserDerefObjectCo(Window);
    return Ret;
 }
 
@@ -232,6 +286,7 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
 {
    USER_REFERENCE_ENTRY Ref, RefPrev;
    PUSER_MESSAGE_QUEUE Queue = pti->MessageQueue;
+   const ACTIVE_WINDOW_CONTEXT Context = {pti, Queue, NULL, NULL};
    PTHREADINFO ptiPrev;
    PWND pwndPrev = NULL;
    BOOL InAAPM = FALSE;
@@ -297,7 +352,7 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
       UserRefObjectCo(pwndPrev, &RefPrev);
       ptiPrev = pwndPrev->head.pti;
 
-      Ret = co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, TRUE, Queue);
+      Ret = co_IntSendDeactivateMessages(pwndPrev, NULL, TRUE, &Context);
       if (!Ret || !IntCanDeactivateQueue(pti, Queue))
       {
          goto Cleanup;
@@ -362,7 +417,7 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
    //
    if (pwndPrev && Queue->spwndActive == pwndPrev)
    {
-      Ret = co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, FALSE, Queue);
+      Ret = co_IntSendDeactivateMessages(pwndPrev, NULL, FALSE, &Context);
       if (!Ret || !IntCanDeactivateQueue(pti, Queue))
       {
          goto Cleanup;
@@ -430,6 +485,9 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
 {
    USER_REFERENCE_ENTRY Ref;
    PUSER_MESSAGE_QUEUE pmq = pti->MessageQueue;
+   BOOL MouseActivate = (Type & ~SAW_REQUIRE_FOREGROUND) != 0;
+   ACTIVE_WINDOW_REQUEST Request = (Type & SAW_REQUIRE_FOREGROUND) ?
+                                   ActiveWindowForeground : ActiveWindowLocal;
 
    if (Wnd)
    {
@@ -442,7 +500,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
       if (!UserForegroundQueue)
       {
           // No foreground queue set.
-          co_IntSetForegroundMessageQueue( Wnd, pti, (BOOL)Type, 0);
+           co_IntSetForegroundMessageQueue(Wnd, pti, MouseActivate, 0);
       }
       else
       {
@@ -460,7 +518,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
           }
           else // Not the same, set the active Wnd.
           {
-              co_IntSetActiveWindow(Wnd,(BOOL)Type,TRUE,TRUE);
+               co_IntSetActiveWindow(Wnd, MouseActivate, TRUE, TRUE, Request);
           }
       }
       UserDerefObjectCo(Wnd);
@@ -506,18 +564,19 @@ co_IntMakeWindowActive(PWND Window)
    return FALSE;
 }
 
-BOOL FASTCALL
-co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOOL Async)
+static BOOL FASTCALL
+co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOOL Async,
+                           const ACTIVE_WINDOW_CONTEXT *Context)
 {
    USER_REFERENCE_ENTRY Ref, RefPrev, RefCall;
    HANDLE OldTID, NewTID;
    HWND hWndPrev = NULL;
-   PTHREADINFO pti, ptiOld, ptiNew;
+   PTHREADINFO pti = Context->Thread;
+   PTHREADINFO ptiOld, ptiNew;
    BOOL InAAPM = FALSE;
+   BOOL SetNoNcPaint = FALSE;
 
    //ERR("SendActivateMessages\n");
-
-   pti = PsGetCurrentThreadWin32Thread();
 
    if (Window)
    {
@@ -536,10 +595,18 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
           //co_IntPostOrSendMessage(UserHMGetHandle(Window), WM_QUERYNEWPALETTE, 0, 0))
           co_IntSendMessage(UserHMGetHandle(Window), WM_QUERYNEWPALETTE, 0, 0))
       {
+         if (!IntIsActivationCurrent(Context, Window))
+         {
+            goto Cleanup;
+         }
          UserSendNotifyMessage( HWND_BROADCAST,
                                 WM_PALETTEISCHANGING,
                                (WPARAM)UserHMGetHandle(Window),
                                 0);
+      }
+      if (!IntIsActivationCurrent(Context, Window))
+      {
+         goto Cleanup;
       }
       //// Fixes CORE-6434.
       if (!(Window->style & WS_CHILD))
@@ -559,6 +626,10 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
             }
          }
       }
+      if (!IntIsActivationCurrent(Context, Window))
+      {
+         goto Cleanup;
+      }
       ////
       //// CORE-1161 and CORE-6651
       if (Window->spwndPrev)
@@ -571,20 +642,30 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
          {
             phwndTopLevel = IntWinListChildren(pwndDesktop);
             phwndCurrent = phwndTopLevel;
-            while(*phwndCurrent)
+            while (phwndCurrent && *phwndCurrent)
             {
                 pwndCurrent = UserGetWindowObject(*phwndCurrent);
 
                 if (pwndCurrent && pwndCurrent->spwndOwner == Window )
                 {
                     co_WinPosSetWindowPos(pwndCurrent, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE);
+                    if (!IntIsActivationCurrent(Context, Window))
+                    {
+                        break;
+                    }
                 }
                 phwndCurrent++;
             }
-            ExFreePoolWithTag(phwndTopLevel, USERTAG_WINDOWLIST);
+            if (phwndTopLevel)
+            {
+                ExFreePoolWithTag(phwndTopLevel, USERTAG_WINDOWLIST);
+            }
           }
       }
-      ////
+      if (!IntIsActivationCurrent(Context, Window))
+      {
+         goto Cleanup;
+      }
    }
 
    OldTID = WindowPrev ? IntGetWndThreadId(WindowPrev) : NULL;
@@ -605,6 +686,8 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
       {
          if ( OldTID )
          {
+            BOOL SetInactiveApp = !(ptiOld->TIF_flags & TIF_INACTIVATEAPPMSG);
+
             ptiOld->TIF_flags |= TIF_INACTIVATEAPPMSG;
             // Note: Do not set pci flags, this does crash!
             for (phWnd = List; *phWnd; ++phWnd)
@@ -617,11 +700,18 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
                  UserRefObjectCo(cWindow, &RefCall);
                  co_IntSendMessage(*phWnd, WM_ACTIVATEAPP, FALSE, (LPARAM)NewTID);
                  UserDerefObjectCo(cWindow);
+                  if (Window && !IntIsActivationCurrent(Context, Window))
+                  {
+                     break;
+                  }
                }
             }
-            ptiOld->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
+            if (SetInactiveApp)
+            {
+               ptiOld->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
+            }
          }
-         if ( NewTID )
+         if (NewTID && IntIsActivationCurrent(Context, Window))
          {  //// Prevents a resource crash due to reentrance!
             InAAPM = TRUE;
             pti->TIF_flags |= TIF_INACTIVATEAPPMSG;
@@ -636,6 +726,10 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
                  UserRefObjectCo(cWindow, &RefCall);
                  co_IntSendMessage(*phWnd, WM_ACTIVATEAPP, TRUE, (LPARAM)OldTID);
                  UserDerefObjectCo(cWindow);
+                  if (!IntIsActivationCurrent(Context, Window))
+                  {
+                     break;
+                  }
                }
             }
          }
@@ -645,13 +739,16 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
 
    if (Window)
    {
-      if (WindowPrev)
-         UserDerefObjectCo(WindowPrev); // Now allow the previous window to die.
+      if (!IntIsActivationCurrent(Context, Window))
+      {
+         goto Cleanup;
+      }
 
-      if (Window->state & WNDS_ACTIVEFRAME)
+      if ((Window->state & WNDS_ACTIVEFRAME) && !(Window->state & WNDS_NONCPAINT))
       {  // If already active frame do not allow NCPaint.
          //ERR("SendActivateMessage Is Active Frame!\n");
          Window->state |= WNDS_NONCPAINT;
+         SetNoNcPaint = TRUE;
       }
 
       if (Window->style & WS_MINIMIZE)
@@ -666,16 +763,33 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
                         (WPARAM)(Window == (UserForegroundQueue ? UserForegroundQueue->spwndActive : NULL)),
                          0);
 
-      co_IntSendMessage( UserHMGetHandle(Window),
-                         WM_ACTIVATE,
-                         MAKEWPARAM(MouseActivate ? WA_CLICKACTIVE : WA_ACTIVE, (Window->style & WS_MINIMIZE) != 0),
-                         (LPARAM)hWndPrev);
+      /* A nested activation in WM_NCACTIVATE supersedes this notification */
+      if (IntIsActivationCurrent(Context, Window))
+      {
+         co_IntSendMessage( UserHMGetHandle(Window),
+                            WM_ACTIVATE,
+                            MAKEWPARAM(MouseActivate ? WA_CLICKACTIVE : WA_ACTIVE, (Window->style & WS_MINIMIZE) != 0),
+                            (LPARAM)hWndPrev);
 
-      if (Window->style & WS_VISIBLE)
-         UpdateShellHook(Window);
+         if ((Window->style & WS_VISIBLE) && IntIsActivationCurrent(Context, Window))
+         {
+            UpdateShellHook(Window);
+         }
+      }
 
-      Window->state &= ~WNDS_NONCPAINT;
+   }
 
+Cleanup:
+   if (Window)
+   {
+      if (SetNoNcPaint)
+      {
+         Window->state &= ~WNDS_NONCPAINT;
+      }
+      if (WindowPrev)
+      {
+         UserDerefObjectCo(WindowPrev);
+      }
       UserDerefObjectCo(Window);
    }
    return InAAPM;
@@ -1002,7 +1116,7 @@ co_IntSetForegroundMessageQueue(
               else
               {
                  //ERR("SFWAMQ : SAW I pti 0x%p hWnd 0x%p\n", ptiChg, Wnd ? UserHMGetHandle(Wnd) : NULL);
-                 Ret = co_IntSetActiveWindow(Wnd, MouseActivate, TRUE/*Type*/, FALSE);
+                 Ret = co_IntSetActiveWindow(Wnd, MouseActivate, TRUE, FALSE, ActiveWindowForeground);
                  //if (!Ret) ERR("SFWAMQ : ISAW : return error\n");
                  goto Cleanup;
               }
@@ -1090,14 +1204,12 @@ co_IntSetForegroundAndFocusWindow(
          //ERR("Same Window Q as foreground just do active.\n");
          if (pti->MessageQueue == PrevForegroundQueue)
          { // Same WQ and TQ go active.
-            ULONG Sequence = UserForegroundActivationSequence;
-
-            //ERR("Same WQ and TQ go active.\n");
-            Ret = IntUserSetActiveWindow(Wnd, MouseActivate, TRUE, FALSE);
-            if (Ret && Sequence == UserForegroundActivationSequence && UserGetForegroundWindow() == hWnd)
+            if ((Wnd->style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
             {
-               UserForegroundActivationSequence += 1;
+               return FALSE;
             }
+            ToggleFGActivate(pti);
+            Ret = co_IntSetActiveWindow(Wnd, MouseActivate, TRUE, FALSE, ActiveWindowNewForeground);
          }
          else if (Wnd->head.pti->MessageQueue->spwndActive == Wnd)
          { // Same WQ and it is active.
@@ -1174,12 +1286,13 @@ co_IntSetForegroundAndFocusWindow(
 //
 // Set the Active Window.
 //
-BOOL FASTCALL
+static BOOL FASTCALL
 co_IntSetActiveWindow(
    _In_ PWND Wnd,
    _In_ BOOL bMouse,
    _In_ BOOL bFocus,
-   _In_ BOOL Async )
+   _In_ BOOL Async,
+   _In_ ACTIVE_WINDOW_REQUEST Request)
 {
    PTHREADINFO pti;
    PUSER_MESSAGE_QUEUE ThreadQueue;
@@ -1188,6 +1301,8 @@ co_IntSetActiveWindow(
    HWND hWnd = 0;
    BOOL InAAPM;
    BOOL Ret = FALSE;
+   ULONG Sequence = UserForegroundActivationSequence;
+   ACTIVE_WINDOW_CONTEXT Context;
    CBTACTIVATESTRUCT cbt;
 
    //ERR("co_IntSetActiveWindow 1\n");
@@ -1195,6 +1310,14 @@ co_IntSetActiveWindow(
    pti = PsGetCurrentThreadWin32Thread();
    ThreadQueue = pti->MessageQueue;
    ASSERT(ThreadQueue != 0);
+   Context.Thread = pti;
+   Context.Queue = ThreadQueue;
+   Context.Desktop = ThreadQueue->Desktop;
+   Context.ForegroundSequence = NULL;
+   if (Request != ActiveWindowLocal || ThreadQueue == UserForegroundQueue)
+   {
+      Context.ForegroundSequence = &Sequence;
+   }
 
    pWndChg = ThreadQueue->spwndActive; // Keep to notify of a preemptive switch.
    hWndPrev = (pWndChg ? UserHMGetHandle(pWndChg) : NULL);
@@ -1227,6 +1350,10 @@ co_IntSetActiveWindow(
 
    if ( Wnd == pWndChg )
    {
+      if (Request == ActiveWindowNewForeground)
+      {
+         UserForegroundActivationSequence += 1;
+      }
       //ERR("ISAW : Nothing to do\n");
       return TRUE; // Fix CORE-8780 and CORE-11979. See CORE-11324 for breakage.
    }
@@ -1247,7 +1374,9 @@ co_IntSetActiveWindow(
    if (ThreadQueue != pti->MessageQueue ||
        ThreadQueue->spwndActive != pWndChg ||
        !VerifyWnd(Wnd) ||
-       ThreadQueue != Wnd->head.pti->MessageQueue)
+       ThreadQueue != Wnd->head.pti->MessageQueue ||
+       ThreadQueue->Desktop != Context.Desktop ||
+       !IntIsForegroundRequestCurrent(ThreadQueue, Context.ForegroundSequence))
    {
       goto Cleanup;
    }
@@ -1264,7 +1393,7 @@ co_IntSetActiveWindow(
    if (WndPrev)
    {
       if (ThreadQueue == UserForegroundQueue) UserFgSetPreviousQueue(ThreadQueue);
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE, NULL))
+      if (!co_IntSendDeactivateMessages(WndPrev, hWnd, TRUE, &Context))
       {
          goto Cleanup;
       }
@@ -1279,7 +1408,9 @@ co_IntSetActiveWindow(
         ThreadQueue->spwndActivePrev != ThreadQueue->spwndActive ||
         pWndChg != WndPrev ||
         !VerifyWnd(Wnd) ||
-        ThreadQueue != Wnd->head.pti->MessageQueue )
+        ThreadQueue != Wnd->head.pti->MessageQueue ||
+        ThreadQueue->Desktop != Context.Desktop ||
+        !IntIsForegroundRequestCurrent(ThreadQueue, Context.ForegroundSequence))
    {
       ERR("SetActiveWindow: Summary ERROR, active state changed!\n");
       goto Cleanup;
@@ -1289,16 +1420,18 @@ co_IntSetActiveWindow(
 
    /* set the current thread active window */
    ThreadQueue->spwndActive = Wnd;
+   if (Request == ActiveWindowNewForeground)
+   {
+      UserForegroundActivationSequence += 1;
+      Sequence = UserForegroundActivationSequence;
+   }
 
    // Set state flag to prevent recursions.
    Wnd->state |= WNDS_BEINGACTIVATED;
 
    IntNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, Wnd, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
 
-   if (ThreadQueue != pti->MessageQueue ||
-       ThreadQueue->spwndActive != Wnd ||
-       !VerifyWnd(Wnd) ||
-       ThreadQueue != Wnd->head.pti->MessageQueue)
+   if (!IntIsActivationCurrent(&Context, Wnd))
    {
       goto FinishActivation;
    }
@@ -1308,13 +1441,12 @@ co_IntSetActiveWindow(
 
    WndPrev = VerifyWnd(ThreadQueue->spwndActivePrev); // Now should be set but verify it again.
 
-   InAAPM = co_IntSendActivateMessages(WndPrev, Wnd, bMouse, Async);
+   InAAPM = co_IntSendActivateMessages(WndPrev, Wnd, bMouse, Async, &Context);
 
    /* now change focus if necessary */
    //// Fixes CORE-6452 allows setting focus on window.
    if (bFocus &&
-       ThreadQueue == pti->MessageQueue &&
-       ThreadQueue->spwndActive == Wnd &&
+       IntIsActivationCurrent(&Context, Wnd) &&
        !(ThreadQueue->QF_flags & QF_FOCUSNULLSINCEACTIVE))
    {
       if (Wnd != IntGetNonChildAncestor(ThreadQueue->spwndFocus))
@@ -1330,11 +1462,11 @@ co_IntSetActiveWindow(
    }
 
 FinishActivation:
-   if (ThreadQueue == pti->MessageQueue)
+   Ret = ThreadQueue == pti->MessageQueue && ThreadQueue->spwndActive == Wnd;
+   if (IntIsActivationCurrent(&Context, Wnd))
    {
       // Checked in MENU_TrackMenu
       ThreadQueue->QF_flags |= QF_ACTIVATIONCHANGE;
-      Ret = (ThreadQueue->spwndActive == Wnd);
    }
 
    //ERR("co_IntSetActiveWindow Exit\n");
@@ -1427,7 +1559,7 @@ IntUserSetActiveWindow(
       return Ret;
    }
 
-   return co_IntSetActiveWindow(Wnd, bMouse, bFocus, Async);
+   return co_IntSetActiveWindow(Wnd, bMouse, bFocus, Async, ActiveWindowLocal);
 }
 
 BOOL FASTCALL
@@ -1593,7 +1725,7 @@ co_UserSetFocus(PWND Window)
          if (pwndTop != ThreadQueue->spwndActive)
          {
             //ERR("SetFocus: Set Active! %p\n",pwndTop?UserHMGetHandle(pwndTop):0);
-            if (!co_IntSetActiveWindow(pwndTop, FALSE, FALSE, FALSE))
+            if (!co_IntSetActiveWindow(pwndTop, FALSE, FALSE, FALSE, ActiveWindowLocal))
             {
                ERR("SetFocus: Set Active Failed!\n");
                goto Cleanup;

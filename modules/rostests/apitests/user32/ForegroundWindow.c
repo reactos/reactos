@@ -7,14 +7,14 @@
 
 #include "precomp.h"
 
-#define WM_SELECT_FOREGROUND    (WM_APP + 1)
-#define WM_QUERY_ACTIVE         (WM_APP + 2)
-#define WM_PAUSE_TEST_PUMP      (WM_APP + 3)
-#define WM_FLUSH_TEST_EVENTS    (WM_APP + 4)
-#define WM_UNUSED_TEST_MESSAGE  (WM_APP + 5)
-#define WM_CREATE_FOCUS_CHILD   (WM_APP + 6)
-#define WM_CREATE_SECOND_WINDOW   (WM_APP + 7)
-#define WM_RESTORE_TEST_FOREGROUND (WM_APP + 8)
+#define WM_SELECT_FOREGROUND                (WM_APP + 1)
+#define WM_QUERY_ACTIVE                     (WM_APP + 2)
+#define WM_PAUSE_TEST_PUMP                  (WM_APP + 3)
+#define WM_FLUSH_TEST_EVENTS                (WM_APP + 4)
+#define WM_UNUSED_TEST_MESSAGE              (WM_APP + 5)
+#define WM_CREATE_FOCUS_CHILD               (WM_APP + 6)
+#define WM_CREATE_SECOND_WINDOW             (WM_APP + 7)
+#define WM_RESTORE_TEST_FOREGROUND          (WM_APP + 8)
 
 typedef struct FOREGROUND_THREAD
 {
@@ -34,7 +34,15 @@ static HWND RestoreOnNcDeactivate;
 static HWND WatchWindowPosition;
 static LONG PositionChanges;
 static HWND ReenterInActivationHook;
+static HWND ReenterOnNcActivate;
+static HWND ReenterOnNcDeactivate;
 static HWND ReenterOnActivate;
+static HWND ReenterOnWindowPosChange;
+static HWND WatchAfterWindowPosChange;
+static HWND RestoreInNcActivate;
+static HWND VetoNcDeactivate;
+static BOOL LeftForegroundInCallback;
+static BOOL RestoredForegroundInCallback;
 static HWND ReenterTarget;
 static HWND WatchDeactivation;
 static ULONG Deactivations;
@@ -99,9 +107,46 @@ ForegroundProc(
         SetForegroundWindow(Window);
     }
 
+    if (Message == WM_NCACTIVATE && !WParam && Window == ReenterOnNcDeactivate)
+    {
+        ReenterOnNcDeactivate = NULL;
+        SetForegroundWindow(ReenterTarget);
+        WatchDeactivation = Window;
+    }
+
+    if (Message == WM_NCACTIVATE && !WParam && Window == VetoNcDeactivate)
+    {
+        return FALSE;
+    }
+
+    if (Message == WM_NCACTIVATE && WParam && Window == RestoreInNcActivate)
+    {
+        RestoreInNcActivate = NULL;
+        VetoNcDeactivate = Window;
+        SetForegroundWindow(GetDesktopWindow());
+        LeftForegroundInCallback = GetForegroundWindow() == NULL;
+        SetForegroundWindow(Window);
+        RestoredForegroundInCallback = GetForegroundWindow() == Window;
+        VetoNcDeactivate = NULL;
+        QueuedTarget = Window;
+    }
+
+    if (Message == WM_NCACTIVATE && WParam && Window == ReenterOnNcActivate)
+    {
+        ReenterOnNcActivate = NULL;
+        SetForegroundWindow(ReenterTarget);
+    }
+
     if (Message == WM_WINDOWPOSCHANGING && Window == WatchWindowPosition)
     {
         InterlockedIncrement(&PositionChanges);
+    }
+
+    if (Message == WM_WINDOWPOSCHANGING && Window == ReenterOnWindowPosChange)
+    {
+        ReenterOnWindowPosChange = NULL;
+        SetForegroundWindow(ReenterTarget);
+        WatchWindowPosition = WatchAfterWindowPosChange;
     }
 
     if (Message == WM_ACTIVATE && LOWORD(WParam) != WA_INACTIVE &&
@@ -407,6 +452,18 @@ TestActivation(
     ok(WaitForForeground(Third), "Recursive activation was overwritten\n");
     ReenterOnActivate = ReenterTarget = NULL;
 
+    SetForegroundWindow(First);
+    ok(WaitForForeground(First), "Could not restore the first window\n");
+    ReenterOnNcActivate = QueuedTarget = Second;
+    ReenterTarget = Third;
+    InterlockedExchange(&QueuedTargetActivations, 0);
+    SetForegroundWindow(Second);
+    ok(ReenterOnNcActivate == NULL, "The second window did not receive WM_NCACTIVATE\n");
+    ok(WaitForForeground(Third), "WM_NCACTIVATE did not select the third window\n");
+    ok(QueuedTargetActivations == 0, "The second window received %ld WM_ACTIVATE messages\n",
+       QueuedTargetActivations);
+    ReenterOnNcActivate = ReenterTarget = QueuedTarget = NULL;
+
     Destroyed = CreateTestWindow();
     ok(Destroyed != NULL, "CreateWindow failed: %lu\n", GetLastError());
     if (Destroyed)
@@ -431,6 +488,89 @@ TestActivation(
 
     SetForegroundWindow(First);
     ok(WaitForForeground(First), "First window did not become foreground after selecting the desktop\n");
+}
+
+static VOID
+TestForegroundCallbacks(
+    _In_ HWND First,
+    _In_ HWND Second,
+    _In_ HWND Third
+)
+{
+    HWND Owned;
+
+    Owned = CreateWindowW(ClassName,
+                          L"Owned foreground test window",
+                          WS_POPUP,
+                          50,
+                          50,
+                          120,
+                          80,
+                          Second,
+                          NULL,
+                          GetModuleHandleW(NULL),
+                          NULL);
+    ok(Owned != NULL, "Could not create an owned popup\n");
+    if (Owned)
+    {
+        ShowWindow(Owned, SW_SHOWNOACTIVATE);
+        SetForegroundWindow(First);
+        if (WaitForForeground(First))
+        {
+            ReenterOnWindowPosChange = Second;
+            ReenterTarget = Third;
+            WatchAfterWindowPosChange = Owned;
+            InterlockedExchange(&PositionChanges, 0);
+            SetForegroundWindow(Second);
+            ok(ReenterOnWindowPosChange == NULL, "The second window did not receive WM_WINDOWPOSCHANGING\n");
+            ok(GetForegroundWindow() == Third, "The position callback did not select the third window\n");
+            ok(GetFocus() == Third, "The position callback's window lost focus\n");
+            ok(PositionChanges == 0, "The old activation moved its owned window %ld times\n", PositionChanges);
+            ReenterOnWindowPosChange = ReenterTarget = WatchAfterWindowPosChange = WatchWindowPosition = NULL;
+        }
+        else
+        {
+            ok(FALSE, "Could not select the first window before testing the position callback\n");
+        }
+        DestroyWindow(Owned);
+    }
+
+    SetForegroundWindow(First);
+    if (WaitForForeground(First))
+    {
+        ReenterOnNcDeactivate = First;
+        ReenterTarget = Third;
+        Deactivations = 0;
+        SetForegroundWindow(Second);
+        ok(ReenterOnNcDeactivate == NULL, "The first window did not receive WM_NCACTIVATE\n");
+        ok(GetForegroundWindow() == Third, "The deactivation callback did not select the third window\n");
+        ok(GetFocus() == Third, "The deactivation callback's window lost focus\n");
+        ok(Deactivations == 0, "The old request sent %lu WA_INACTIVE notifications after the callback\n",
+           Deactivations);
+        ReenterOnNcDeactivate = ReenterTarget = WatchDeactivation = NULL;
+    }
+    else
+    {
+        ok(FALSE, "Could not select the first window before testing the deactivation callback\n");
+    }
+
+    SetForegroundWindow(First);
+    if (!WaitForForeground(First))
+    {
+        ok(FALSE, "Could not select the first window before testing a foreground roundtrip\n");
+        return;
+    }
+
+    LeftForegroundInCallback = RestoredForegroundInCallback = FALSE;
+    RestoreInNcActivate = Second;
+    InterlockedExchange(&QueuedTargetActivations, 0);
+    SetForegroundWindow(Second);
+    ok(LeftForegroundInCallback, "The callback did not select the desktop\n");
+    ok(RestoredForegroundInCallback, "The callback did not restore the second window\n");
+    ok(GetForegroundWindow() == Second, "The restored window did not stay foreground\n");
+    ok(QueuedTargetActivations == 0, "The old request sent %ld WM_ACTIVATE messages after restoration\n",
+       QueuedTargetActivations);
+    RestoreInNcActivate = QueuedTarget = NULL;
 }
 
 static VOID
@@ -967,6 +1107,7 @@ START_TEST(ForegroundWindow)
     }
 
     TestActivation(Window[0], Window[1], Window[2]);
+    TestForegroundCallbacks(Window[0], Window[1], Window[2]);
     TestInputAttachment(Window[0]);
     TestQueuedForeground(Window[0]);
     TestQueuedDeactivation(Window[0]);
