@@ -339,6 +339,10 @@ kernel32 -
   dll/win32/kernel32/winnls/string/localeansi.c  # Synced to Wine-11.20
   dll/win32/kernel32/winnls/string/locale.c      # Synced to Wine-11.20
 
+kernelbase -
+  dll/win32/kernelbase/wine/*.c                  # Synced to Wine-10.0
+  dll/win32/kernelbase/wine/locale.c             # Synced to Wine-11.20
+
 lpk -
   dll/win32/lpk/bidi.c                           # Synced to Wine-4.9 (gdi32/bidi.c)
   dll/win32/lpk/direction.c                      # Synced to Wine-4.9 (gdi32/direction.c)
