@@ -125,6 +125,15 @@ typedef struct _CONTEXT_ENTRY
     struct _CONTEXT_ENTRY *pSubContextTail;
 } CONTEXT_ENTRY, *PCONTEXT_ENTRY;
 
+typedef struct _ALIAS_ENTRY
+{
+    struct _ALIAS_ENTRY *pPrev;
+    struct _ALIAS_ENTRY *pNext;
+
+    PWSTR pszAliasName;
+    DWORD dwAliasVector;
+    PWSTR *pAliasVector;
+} ALIAS_ENTRY, *PALIAS_ENTRY;
 
 /* GLOBAL VARIABLES ***********************************************************/
 
@@ -155,6 +164,10 @@ InitAliases(VOID);
 
 VOID
 DestroyAliases(VOID);
+
+PALIAS_ENTRY
+GetAliasEntry(
+    PWSTR pszAliasName);
 
 DWORD
 WINAPI
