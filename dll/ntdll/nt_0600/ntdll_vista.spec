@@ -1,3 +1,6 @@
+@ stdcall -stub LdrAddDllDirectory(ptr ptr)
+@ stdcall -stub LdrRemoveDllDirectory(ptr)
+@ stdcall -stub LdrSetDefaultDllDirectories(long)
 @ stdcall LdrRegisterDllNotification(long ptr ptr ptr)
 @ stdcall LdrUnregisterDllNotification(ptr)
 
@@ -57,6 +60,23 @@
 @ stdcall RtlIsNameInExpression(ptr ptr long ptr)
 @ stdcall RtlIsNormalizedString(long ptr long ptr)
 
+@ stdcall -stub RtlCopyContext(ptr long ptr)
+@ stdcall -stub RtlGetEnabledExtendedFeatures(int64)
+@ stdcall -stub RtlGetExtendedContextLength(long ptr)
+@ stdcall -stub RtlGetExtendedContextLength2(long ptr int64)
+@ stdcall -stub RtlInitializeExtendedContext(ptr long ptr)
+@ stdcall -stub RtlInitializeExtendedContext2(ptr long ptr int64)
+@ stdcall -stub RtlLocateLegacyContext(ptr ptr)
+@ stdcall -stub RtlLocateExtendedFeature(ptr long ptr)
+@ stdcall -stub RtlLocateExtendedFeature2(ptr long ptr ptr)
+@ stdcall -stub RtlGetExtendedFeaturesMask(ptr)
+@ stdcall -stub RtlSetExtendedFeaturesMask(ptr int64)
+@ stdcall -stub RtlCopyExtendedContext(ptr long ptr)
+@ stdcall -stub -arch=x86_64 RtlCopyMemoryNonTemporal(ptr ptr long)
+@ stdcall -stub -arch=x86_64 RtlWow64GetThreadContext(ptr ptr)
+@ stdcall -stub -arch=x86_64 RtlWow64SetThreadContext(long long)
+@ stdcall -stub RtlAddMandatoryAce(ptr long long long long ptr) ; not present in Win11
+
 @ stdcall RtlQueryDynamicTimeZoneInformation(ptr)
 @ stdcall RtlSetDynamicTimeZoneInformation(long)
 
@@ -95,3 +115,5 @@
 @ stdcall TpWaitForTimer(ptr long)
 @ stdcall TpWaitForWait(ptr long)
 @ stdcall TpWaitForWork(ptr long)
+@ stdcall RtlTryAcquireSRWLockShared(ptr)
+@ stdcall RtlQueryUnbiasedInterruptTime(ptr)
