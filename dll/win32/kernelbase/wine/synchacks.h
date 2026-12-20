@@ -1,5 +1,10 @@
 #pragma once
 
+extern UNICODE_STRING BaseWindowsSystemDirectory;
+extern UNICODE_STRING BaseWindowsDirectory;
+#define system_dir BaseWindowsSystemDirectory.Buffer
+#define windows_dir BaseWindowsDirectory.Buffer
+
 #ifndef RTL_CONSTANT_STRING
 #define RTL_CONSTANT_STRING(s)  { sizeof(s)-sizeof((s)[0]), sizeof(s), s }
 #endif

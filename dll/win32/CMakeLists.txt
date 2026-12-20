@@ -1,4 +1,10 @@
 
+if(DLL_EXPORT_VERSION GREATER_EQUAL 0x601)
+    set(KERNELBASE_NAME kernelbase)
+else()
+    set(KERNELBASE_NAME kernelbase_ros)
+endif()
+
 add_subdirectory(acledit)
 add_subdirectory(aclui)
 add_subdirectory(activeds)
