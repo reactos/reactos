@@ -33,7 +33,7 @@ add_library(wbemprox MODULE
 set_module_type(wbemprox win32dll)
 add_idl_reg_scripts(wbemprox registry wbemprox.idl)
 target_link_libraries(wbemprox uuid wine wine_dll_register wine_dll_canunload oldnames)
-add_importlibs(wbemprox iphlpapi oleaut32 ole32 advapi32 advapi32_vista user32 gdi32 version winspool ws2_32 rpcrt4 setupapi msvcrt kernel32 kernel32_vista ntdll)
+add_importlibs(wbemprox iphlpapi oleaut32 ole32 advapi32 advapi32_vista user32 gdi32 version winspool ws2_32 rpcrt4 setupapi msvcrt kernelbase ntdll)
 if(DLL_EXPORT_VERSION GREATER_EQUAL 0x600)
     add_importlibs(wbemprox dxgi)
 endif()
