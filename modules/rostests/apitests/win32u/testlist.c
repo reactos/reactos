@@ -16,6 +16,7 @@ extern void func_NtGdiCreateCompatibleDC(void);
 extern void func_NtGdiCreateDIBSection(void);
 extern void func_NtGdiDeleteObjectApp(void);
 extern void func_NtGdiDoPalette(void);
+extern void func_NtGdiEngCreateBitmap(void);
 extern void func_NtGdiEngCreatePalette(void);
 extern void func_NtGdiEnumFontOpen(void);
 extern void func_NtGdiExcludeClipRect(void);
@@ -89,6 +90,7 @@ const struct test winetest_testlist[] =
     { "NtGdiCreateDIBSection", func_NtGdiCreateDIBSection },
     { "NtGdiDeleteObjectApp", func_NtGdiDeleteObjectApp },
     { "NtGdiDoPalette", func_NtGdiDoPalette },
+    { "NtGdiEngCreateBitmap", func_NtGdiEngCreateBitmap },
     { "NtGdiEngCreatePalette", func_NtGdiEngCreatePalette },
     { "NtGdiEnumFontOpen", func_NtGdiEnumFontOpen },
     { "NtGdiExcludeClipRect", func_NtGdiExcludeClipRect },

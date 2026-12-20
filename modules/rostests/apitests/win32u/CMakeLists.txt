@@ -20,6 +20,7 @@ list(APPEND SOURCE
     ntgdi/NtGdiCreateDIBSection.c
     ntgdi/NtGdiDeleteObjectApp.c
     ntgdi/NtGdiDoPalette.c
+    ntgdi/NtGdiEngCreateBitmap.c
     ntgdi/NtGdiEngCreatePalette.c
     ntgdi/NtGdiEnumFontOpen.c
     ntgdi/NtGdiExcludeClipRect.c
