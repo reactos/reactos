@@ -1532,9 +1532,11 @@ CreateRestrictedToken(
 
 _Ret_maybenull_ HANDLE WINAPI CreateSemaphoreA(_In_opt_ LPSECURITY_ATTRIBUTES, _In_ LONG, _In_ LONG, _In_opt_ LPCSTR);
 _Ret_maybenull_ HANDLE WINAPI CreateSemaphoreW(_In_opt_ LPSECURITY_ATTRIBUTES, _In_ LONG, _In_ LONG, _In_opt_ LPCWSTR);
-#if (_WIN32_WINNT >= 0x0600)
+#if (_WIN32_WINNT >= 0x0600) || defined(__REACTOS__)
 _Ret_maybenull_ HANDLE WINAPI CreateSemaphoreExA(_In_opt_ LPSECURITY_ATTRIBUTES, _In_ LONG, _In_ LONG, _In_opt_ LPCSTR, _Reserved_ DWORD, _In_ DWORD);
 HANDLE WINAPI CreateSemaphoreExW(LPSECURITY_ATTRIBUTES,LONG,LONG,LPCWSTR,DWORD,DWORD);
+BOOLEAN WINAPI CreateSymbolicLinkA(_In_ LPCSTR, _In_ LPCSTR, _In_ DWORD);
+BOOLEAN WINAPI CreateSymbolicLinkW(_In_ LPCWSTR, _In_ LPCWSTR, _In_ DWORD);
 #endif
 DWORD WINAPI CreateTapePartition(_In_ HANDLE, _In_ DWORD, _In_ DWORD, _In_ DWORD);
 
@@ -2110,6 +2112,7 @@ BOOL WINAPI GetProcessTimes(HANDLE,LPFILETIME,LPFILETIME,LPFILETIME,LPFILETIME);
 DWORD WINAPI GetProcessVersion(DWORD);
 HWINSTA WINAPI GetProcessWindowStation(void);
 BOOL WINAPI GetProcessWorkingSetSize(_In_ HANDLE, _Out_ PSIZE_T, _Out_ PSIZE_T);
+BOOL WINAPI GetProcessWorkingSetSizeEx(_In_ HANDLE, _Out_ PSIZE_T, _Out_ PSIZE_T, _Out_ PDWORD);
 UINT WINAPI GetProfileIntA(_In_ LPCSTR, _In_ LPCSTR, _In_ INT);
 UINT WINAPI GetProfileIntW(_In_ LPCWSTR, _In_ LPCWSTR, _In_ INT);
 
@@ -3061,6 +3064,7 @@ BOOL WINAPI SetProcessDEPPolicy(_In_ DWORD);
 BOOL WINAPI SetProcessPriorityBoost(_In_ HANDLE, _In_ BOOL);
 BOOL WINAPI SetProcessShutdownParameters(DWORD,DWORD);
 BOOL WINAPI SetProcessWorkingSetSize(_In_ HANDLE, _In_ SIZE_T, _In_ SIZE_T);
+BOOL WINAPI SetProcessWorkingSetSizeEx(_In_ HANDLE, _In_ SIZE_T, _In_ SIZE_T, _In_ DWORD);
 BOOL WINAPI SetSearchPathMode(_In_ DWORD);
 #if (_WIN32_WINNT >= 0x0600)
 VOID WINAPI SetSecurityAccessMask(SECURITY_INFORMATION,LPDWORD);
@@ -3295,6 +3299,7 @@ typedef PCACTCTXW PCACTCTX;
 #define CreateProcess CreateProcessW
 #define CreateProcessAsUser CreateProcessAsUserW
 #define CreateSemaphore CreateSemaphoreW
+#define CreateSymbolicLink CreateSymbolicLinkW
 #define CreateWaitableTimer CreateWaitableTimerW
 #define DecryptFile DecryptFileW
 #define DefineDosDevice DefineDosDeviceW
@@ -3502,6 +3507,7 @@ typedef ENUMRESTYPEPROCA ENUMRESTYPEPROC;
 #define CreateProcess CreateProcessA
 #define CreateProcessAsUser CreateProcessAsUserA
 #define CreateSemaphore CreateSemaphoreA
+#define CreateSymbolicLink CreateSymbolicLinkA
 #define CreateWaitableTimer CreateWaitableTimerA
 #define DecryptFile DecryptFileA
 #define DefineDosDevice DefineDosDeviceA
