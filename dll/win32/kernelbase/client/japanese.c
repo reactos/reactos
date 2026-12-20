@@ -4,10 +4,7 @@
  * PURPOSE:     Japanese era support
  * COPYRIGHT:   Copyright 2019 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
  */
-#include <windows.h>
-#include <strsafe.h>
-#include <winternl.h>
-#define ASSERT(x) /* TODO */
+#include <k32.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -203,10 +200,10 @@ static PCJAPANESE_ERA JapaneseEra_Load(DWORD *pdwCount)
         *pch4++ = UNICODE_NULL;
 
         /* store */
-        StringCchCopyW(pEntry->szEraName, sizeof(pEntry->szEraName), pch1);
-        StringCchCopyW(pEntry->szEraAbbrev, sizeof(pEntry->szEraAbbrev), pch2);
-        StringCchCopyW(pEntry->szEnglishEraName, sizeof(pEntry->szEnglishEraName), pch3);
-        StringCchCopyW(pEntry->szEnglishEraAbbrev, sizeof(pEntry->szEnglishEraAbbrev), pch4);
+        RtlStringCbCopyW(pEntry->szEraName, sizeof(pEntry->szEraName), pch1);
+        RtlStringCbCopyW(pEntry->szEraAbbrev, sizeof(pEntry->szEraAbbrev), pch2);
+        RtlStringCbCopyW(pEntry->szEnglishEraName, sizeof(pEntry->szEnglishEraName), pch3);
+        RtlStringCbCopyW(pEntry->szEnglishEraAbbrev, sizeof(pEntry->szEnglishEraAbbrev), pch4);
     }
 
     /* close key */
