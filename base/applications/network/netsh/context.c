@@ -149,6 +149,48 @@ AddContextCommand(
 }
 
 
+BOOL
+IsRootContextCommand(
+    _In_ LPCWSTR pwszCmdToken)
+{
+    PCOMMAND_ENTRY pCommandEntry;
+    PCOMMAND_GROUP pGroupEntry;
+    PCONTEXT_ENTRY pContextEntry;
+
+    if (pRootContext == NULL)
+        return FALSE;
+
+    pCommandEntry = pRootContext->pCommandListHead;
+    while (pCommandEntry)
+    {
+        if (_wcsicmp(pCommandEntry->pwszCmdToken, pwszCmdToken) == 0)
+            return TRUE;
+
+        pCommandEntry = pCommandEntry->pNext;
+    }
+
+    pGroupEntry = pRootContext->pGroupListHead;
+    while (pGroupEntry)
+    {
+        if (_wcsicmp(pGroupEntry->pwszCmdGroupToken, pwszCmdToken) == 0)
+            return TRUE;
+
+        pGroupEntry = pGroupEntry->pNext;
+    }
+
+    pContextEntry = pRootContext->pSubContextHead;
+    while (pContextEntry)
+    {
+        if (_wcsicmp(pContextEntry->pszContextName, pwszCmdToken) == 0)
+            return TRUE;
+
+        pContextEntry = pContextEntry->pNext;
+    }
+
+    return FALSE;
+}
+
+
 PCOMMAND_GROUP
 AddCommandGroup(
     PCONTEXT_ENTRY pContext,

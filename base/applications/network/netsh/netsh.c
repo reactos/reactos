@@ -95,7 +95,9 @@ wmain(
     LPCWSTR pszScriptFileName = NULL;
     LPCWSTR pszAliasFileName = NULL;
     LPCWSTR pszContext = NULL;
-    LPWSTR pszCommand = NULL;
+    LPWSTR *ppCommandArgv = NULL;
+    DWORD dwCommandArgc = 0;
+    BOOL bDone = FALSE;
     int index;
     DWORD dwError = ERROR_SUCCESS;
 
@@ -207,16 +209,12 @@ wmain(
                 dwError = ERROR_INVALID_SYNTAX;
                 goto done;
             }
-            else if (pszCommand == NULL)
+            else if (ppCommandArgv == NULL)
             {
-                pszCommand = MergeStrings((LPWSTR*)&argv[index], argc - index);
-                if (pszCommand == NULL)
-                {
-                    dwError = ERROR_NOT_ENOUGH_MEMORY;
-                    PrintError(g_hModule, dwError);
-                    goto done;
-                }
-
+                /* Use the CRT's argv; joining and resplitting the line
+                 * drops the quotes around values with spaces. */
+                ppCommandArgv = (LPWSTR *)&argv[index];
+                dwCommandArgc = argc - index;
                 break;
             }
         }
@@ -243,9 +241,9 @@ wmain(
     {
         dwError = RunScript(pszScriptFileName);
     }
-    else if (pszCommand != NULL)
+    else if (ppCommandArgv != NULL)
     {
-        dwError = InterpretLine(pszCommand);
+        dwError = InterpretCommand(ppCommandArgv, dwCommandArgc, &bDone);
     }
     else
     {
@@ -256,9 +254,6 @@ done:
     /* FIXME: Cleanup code goes here */
     if (g_pszMachine != NULL)
         HeapFree(GetProcessHeap(), 0, g_pszMachine);
-
-    if (pszCommand != NULL)
-        HeapFree(GetProcessHeap(), 0, pszCommand);
 
     CleanupContext();
     UnloadHelpers();
@@ -460,10 +455,10 @@ MatchToken(
 }
 
 DWORD
-WINAPI 
+WINAPI
 NsGetFriendlyNameFromIfName(
     _In_ DWORD dwUnknown1,
-    _In_ PWSTR pszIfName, 
+    _In_ PWSTR pszIfName,
     _Inout_ PWSTR pszFriendlyName,
     _Inout_ PDWORD pdwFriendlyName)
 {
@@ -500,7 +495,7 @@ DWORD
 WINAPI
 NsGetIfNameFromFriendlyName(
     _In_ DWORD dwUnknown1,
-    _In_ PWSTR pszFriendlyName, 
+    _In_ PWSTR pszFriendlyName,
     _Inout_ PWSTR pszIfName,
     _Inout_ PDWORD pdwIfName)
 {

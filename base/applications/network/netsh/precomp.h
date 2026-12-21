@@ -125,6 +125,15 @@ typedef struct _CONTEXT_ENTRY
     struct _CONTEXT_ENTRY *pSubContextTail;
 } CONTEXT_ENTRY, *PCONTEXT_ENTRY;
 
+typedef struct _ALIAS_ENTRY
+{
+    struct _ALIAS_ENTRY *pPrev;
+    struct _ALIAS_ENTRY *pNext;
+
+    PWSTR pszAliasName;
+    DWORD dwAliasVector;
+    PWSTR *pAliasVector;
+} ALIAS_ENTRY, *PALIAS_ENTRY;
 
 /* GLOBAL VARIABLES ***********************************************************/
 
@@ -155,6 +164,10 @@ InitAliases(VOID);
 
 VOID
 DestroyAliases(VOID);
+
+PALIAS_ENTRY
+GetAliasEntry(
+    PWSTR pszAliasName);
 
 DWORD
 WINAPI
@@ -200,6 +213,10 @@ CleanupContext(VOID);
 PCONTEXT_ENTRY
 FindContextByGuid(
     _In_ const GUID *pGuid);
+
+BOOL
+IsRootContextCommand(
+    _In_ LPCWSTR pwszCmdToken);
 
 /* help.c */
 
@@ -269,6 +286,12 @@ ShowHelperCommand(
     BOOL *pbDone);
 
 /* interpreter.c */
+
+DWORD
+InterpretCommand(
+    _In_ LPWSTR *argv,
+    _In_ DWORD argc,
+    _Inout_ PBOOL bDone);
 
 DWORD
 InterpretLine(

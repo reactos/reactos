@@ -261,8 +261,24 @@ ListPartition(
                 PartOffset = PartEntry->StartSector.QuadPart * CurrentDisk->BytesPerSector;
                 PrintSize(PartOffset, szOffsetBuffer, ARRAYSIZE(szOffsetBuffer));
 
+                if (IsContainerPartition(PartEntry->Mbr.PartitionType))
+                {
+                    nPartitionType = IDS_PARTITION_TYPE_EXTENDED;
+                }
+                else
+                {
+                    if (PartEntry->Mbr.PartitionType == PARTITION_MSFT_RECOVERY)
+                    {
+                        nPartitionType = IDS_PARTITION_TYPE_RECOVERY;
+                    }
+                    else
+                    {
+                        nPartitionType = IDS_PARTITION_TYPE_PRIMARY;
+                    }
+                }
+
                 LoadStringW(GetModuleHandle(NULL),
-                            IsContainerPartition(PartEntry->Mbr.PartitionType) ? IDS_PARTITION_TYPE_EXTENDED : IDS_PARTITION_TYPE_PRIMARY,
+                            nPartitionType,
                             szPartitionTypeBuffer, ARRAYSIZE(szPartitionTypeBuffer));
 
                 ConResPrintf(StdOut, IDS_LIST_PARTITION_FORMAT,
@@ -434,7 +450,7 @@ PrintVolume(
     ConResPrintf(StdOut, IDS_LIST_VOLUME_FORMAT,
                  (CurrentVolume == VolumeEntry) ? L'*' : L' ',
                  VolumeEntry->VolumeNumber,
-                 VolumeEntry->DriveLetter,
+                 (VolumeEntry->DriveLetter != UNICODE_NULL) ? VolumeEntry->DriveLetter : L' ',
                  (VolumeEntry->pszLabel) ? VolumeEntry->pszLabel : L"",
                  (VolumeEntry->pszFilesystem) ? VolumeEntry->pszFilesystem : L"",
                  szVolumeTypeBuffer,

@@ -14,15 +14,6 @@
 
 /* GLOBALS ********************************************************************/
 
-typedef struct _ALIAS_ENTRY
-{
-    struct _ALIAS_ENTRY *pPrev;
-    struct _ALIAS_ENTRY *pNext;
-
-    PWSTR pszAliasName;
-    PWSTR pszAlias;
-} ALIAS_ENTRY, *PALIAS_ENTRY;
-
 PALIAS_ENTRY AliasListHead = NULL;
 PALIAS_ENTRY AliasListTail = NULL;
 
@@ -31,16 +22,52 @@ PALIAS_ENTRY AliasListTail = NULL;
 
 static
 VOID
+DeleteAliasEntry(
+    PALIAS_ENTRY pAliasEntry)
+{
+    DWORD i;
+
+    for (i = 0; i < pAliasEntry->dwAliasVector; i++)
+        HeapFree(GetProcessHeap(), 0, pAliasEntry->pAliasVector[i]);
+    HeapFree(GetProcessHeap(), 0, pAliasEntry->pAliasVector);
+    HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAliasName);
+    HeapFree(GetProcessHeap(), 0, pAliasEntry);
+}
+
+
+static
+VOID
+UnlinkAliasEntry(
+    PALIAS_ENTRY pAliasEntry)
+{
+    if (pAliasEntry->pNext != NULL)
+        pAliasEntry->pNext->pPrev = pAliasEntry->pPrev;
+    else
+        AliasListTail = pAliasEntry->pPrev;
+
+    if (pAliasEntry->pPrev != NULL)
+        pAliasEntry->pPrev->pNext = pAliasEntry->pNext;
+    else
+        AliasListHead = pAliasEntry->pNext;
+}
+
+
+static
+VOID
 ShowAliases(VOID)
 {
     PALIAS_ENTRY pAliasEntry = NULL;
+    DWORD i;
 
     DPRINT1("ShowAliases()\n");
 
     pAliasEntry = AliasListHead;
     while (pAliasEntry)
     {
-        ConPrintf(StdOut, L"%s :  %s\n", pAliasEntry->pszAliasName, pAliasEntry->pszAlias);
+        ConPrintf(StdOut, L"%s\t", pAliasEntry->pszAliasName);
+        for (i = 0; i < pAliasEntry->dwAliasVector; i++)
+            ConPrintf(StdOut, L"%s ", pAliasEntry->pAliasVector[i]);
+        ConPrintf(StdOut, L"\n");
         pAliasEntry = pAliasEntry->pNext;
     }
 }
@@ -52,6 +79,7 @@ ShowAlias(
     PWSTR pszAliasName)
 {
     PALIAS_ENTRY pAliasEntry = NULL;
+    DWORD i;
 
     DPRINT1("ShowAlias(%S)\n", pszAliasName);
 
@@ -60,7 +88,9 @@ ShowAlias(
     {
         if (wcscmp(pAliasEntry->pszAliasName, pszAliasName) == 0)
         {
-            ConPrintf(StdOut, L"%s\n", pAliasEntry->pszAlias);
+            for (i = 0; i < pAliasEntry->dwAliasVector; i++)
+                ConPrintf(StdOut, L"%s ", pAliasEntry->pAliasVector[i]);
+            ConPrintf(StdOut, L"\n");
             return;
         }
 
@@ -71,7 +101,6 @@ ShowAlias(
 }
 
 
-static
 PALIAS_ENTRY
 GetAliasEntry(
     PWSTR pszAliasName)
@@ -109,9 +138,7 @@ DestroyAliases(VOID)
         pAliasEntry = AliasListHead;
         AliasListHead = AliasListHead->pNext;
 
-        HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAliasName);
-        HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAlias);
-        HeapFree(GetProcessHeap(), 0, pAliasEntry);
+        DeleteAliasEntry(pAliasEntry);
     }
 
     AliasListTail = NULL;
@@ -130,7 +157,8 @@ AliasCommand(
     BOOL *pbDone)
 {
     PALIAS_ENTRY pAliasEntry = NULL;
-    PWSTR pszAlias;
+    DWORD i;
+    DWORD dwError = ERROR_OKAY;
 
     DPRINT("AliasCommand(dwCurrentIndex %lu dwArgCount %lu)\n",
            dwCurrentIndex, dwArgCount);
@@ -148,22 +176,25 @@ AliasCommand(
         return ERROR_SUCCESS;
     }
 
-
-    /* TODO: Check builtin commands */
-
+    /* Check builtin commands */
+    if (IsRootContextCommand(argv[dwCurrentIndex]))
+    {
+        ConResPrintf(StdOut, IDS_ALIAS_NO_BUILTIN);
+        return ERROR_SUPPRESS_OUTPUT;
+    }
 
     pAliasEntry = GetAliasEntry(argv[dwCurrentIndex]);
     if (pAliasEntry)
     {
-        pszAlias = MergeStrings(&argv[dwCurrentIndex + 1], dwArgCount - dwCurrentIndex - 1);
-        DPRINT("Alias: %S\n", pszAlias);
-        if (pszAlias == NULL)
-            return ERROR_NOT_ENOUGH_MEMORY;
+        if (pAliasEntry->pAliasVector)
+        {
+            for (i = 0; i < pAliasEntry->dwAliasVector; i++)
+                HeapFree(GetProcessHeap(), 0, pAliasEntry->pAliasVector[i]);
 
-        if (pAliasEntry->pszAlias)
-            HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAlias);
-
-        pAliasEntry->pszAlias = pszAlias;
+            HeapFree(GetProcessHeap(), 0, pAliasEntry->pAliasVector);
+            pAliasEntry->dwAliasVector = 0;
+            pAliasEntry->pAliasVector = NULL;
+        }
     }
     else
     {
@@ -182,15 +213,6 @@ AliasCommand(
         wcscpy(pAliasEntry->pszAliasName, argv[dwCurrentIndex]);
         DPRINT("AliasName: %S\n", pAliasEntry->pszAliasName);
 
-        pAliasEntry->pszAlias = MergeStrings(&argv[dwCurrentIndex + 1], dwArgCount - dwCurrentIndex - 1);
-        DPRINT("Alias: %S\n", pAliasEntry->pszAlias);
-        if (pAliasEntry->pszAlias == NULL)
-        {
-            HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAliasName);
-            HeapFree(GetProcessHeap(), 0, pAliasEntry);
-            return ERROR_NOT_ENOUGH_MEMORY;
-        }
-
         if (AliasListHead == NULL)
         {
             AliasListHead = pAliasEntry;
@@ -204,9 +226,41 @@ AliasCommand(
         }
     }
 
-    DPRINT("Done\n");
+    pAliasEntry->dwAliasVector = dwArgCount - dwCurrentIndex - 1;
+    pAliasEntry->pAliasVector = HeapAlloc(GetProcessHeap(),
+                                          HEAP_ZERO_MEMORY,
+                                          pAliasEntry->dwAliasVector * sizeof(PWSTR));
+    if (pAliasEntry->pAliasVector == NULL)
+    {
+        UnlinkAliasEntry(pAliasEntry);
+        DeleteAliasEntry(pAliasEntry);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
 
-    return ERROR_OKAY;
+    for (i = 0; i < pAliasEntry->dwAliasVector; i++)
+    {
+        DWORD dwIndex = dwCurrentIndex + 1 + i;
+        pAliasEntry->pAliasVector[i] = HeapAlloc(GetProcessHeap(),
+                                                 0,
+                                                 (wcslen(argv[dwIndex]) + 1) * sizeof(WCHAR));
+        if (pAliasEntry->pAliasVector[i] == NULL)
+        {
+            dwError = ERROR_NOT_ENOUGH_MEMORY;
+            break;
+        }
+
+        wcscpy(pAliasEntry->pAliasVector[i], argv[dwIndex]);
+    }
+
+    if (dwError != ERROR_OKAY)
+    {
+        UnlinkAliasEntry(pAliasEntry);
+        DeleteAliasEntry(pAliasEntry);
+    }
+
+    DPRINT("Done %lu\n", dwError);
+
+    return dwError;
 }
 
 
@@ -256,21 +310,10 @@ UnaliasCommand(
         {
             DPRINT("Alias found %S\n", argv[dwCurrentIndex]);
 
-            if (pAliasEntry->pNext != NULL)
-                pAliasEntry->pNext->pPrev = pAliasEntry->pPrev;
-            else
-                AliasListTail = pAliasEntry->pPrev;
+            UnlinkAliasEntry(pAliasEntry);
+            DeleteAliasEntry(pAliasEntry);
 
-            if (pAliasEntry->pPrev != NULL)
-                pAliasEntry->pPrev->pNext = pAliasEntry->pNext;
-            else
-                AliasListHead = pAliasEntry->pNext;
-
-            HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAliasName);
-            HeapFree(GetProcessHeap(), 0, pAliasEntry->pszAlias);
-            HeapFree(GetProcessHeap(), 0, pAliasEntry);
-
-            return ERROR_SUCCESS;
+            return ERROR_OKAY;
         }
 
         pAliasEntry = pAliasEntry->pNext;

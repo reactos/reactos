@@ -44,9 +44,11 @@ BitBlt(
     _In_ ULONG Top,
     _In_ ULONG Width,
     _In_ ULONG Height,
-    _In_reads_bytes_(Height * Stride) PUCHAR Buffer,
+    _When_(lStride >= 0, _In_reads_bytes_(Height * lStride))
+    _When_(lStride <  0, _In_reads_bytes_(Height * (-lStride)))
+         PUCHAR Buffer,
     _In_ ULONG BitsPerPixel,
-    _In_ ULONG Stride)
+    _In_ LONG lStride)
 {
     ULONG X, Y;
     PUCHAR InputBuffer;
@@ -61,16 +63,16 @@ BitBlt(
         /* FIXME: TODO */
 #if DBG
         DbgPrint("Unhandled BitBlt\n"
-                 "%lux%lu @ (%lu|%lu)\n"
+                 "%lux%lu @ (%lu,%lu)\n"
                  "Bits Per Pixel %lu\n"
-                 "Buffer: %p. Stride: %lu\n",
+                 "Buffer: 0x%p, lStride: %ld\n",
                  Width,
                  Height,
                  Left,
                  Top,
                  BitsPerPixel,
                  Buffer,
-                 Stride);
+                 lStride);
 #endif
         return;
     }
@@ -100,7 +102,7 @@ BitBlt(
             SetPixel(X, Y, Color);
         }
 
-        Buffer += Stride;
+        Buffer += lStride;
     }
 }
 
@@ -313,7 +315,7 @@ VidBufferToScreenBlt(
     _In_ ULONG Stride)
 {
     /* Invoke the helper function, expecting a 4bpp format buffer */
-    BitBlt(Left, Top, Width, Height, Buffer, 4, Stride);
+    BitBlt(Left, Top, Width, Height, Buffer, 4, (LONG)Stride);
 }
 
 VOID
@@ -324,11 +326,11 @@ VidBitBlt(
     _In_ ULONG Top)
 {
     PBITMAPINFOHEADER BitmapInfoHeader;
-    LONG Stride;
     PUCHAR BitmapOffset;
     ULONG PaletteCount;
+    LONG lStride;
 
-    /* Get the Bitmap Header */
+    /* Get the bitmap header */
     BitmapInfoHeader = (PBITMAPINFOHEADER)Buffer;
 
     /* Initialize the palette */
@@ -340,13 +342,9 @@ VidBitBlt(
     /* Make sure we can support this bitmap */
     ASSERT((BitmapInfoHeader->biBitCount * BitmapInfoHeader->biPlanes) <= 4);
 
-    /*
-     * Calculate the stride and align it on 32-bytes, then calculate
-     * the actual start of the bitmap data.
-     */
-    Stride = (BitmapInfoHeader->biBitCount * BitmapInfoHeader->biWidth) + 31;
-    Stride >>= 3;
-    Stride &= ~3;
+    /* Calculate the signed stride in bytes, aligned up to 32 bits,
+     * and retrieve the actual start of the bitmap data. */
+    lStride = (LONG)ALIGN_UP_BY(BitmapInfoHeader->biBitCount * BitmapInfoHeader->biWidth, 32) >> 3;
     BitmapOffset = Buffer + sizeof(BITMAPINFOHEADER) + PaletteCount * sizeof(ULONG);
 
     /* Check the compression of the bitmap */
@@ -368,8 +366,8 @@ VidBitBlt(
         else
         {
             /* Bottom-up DIB */
-            BitmapOffset += ((BitmapInfoHeader->biHeight - 1) * Stride);
-            Stride *= -1;
+            BitmapOffset += ((BitmapInfoHeader->biHeight - 1) * lStride);
+            lStride *= -1;
         }
 
         BitBlt(Left,
@@ -378,6 +376,6 @@ VidBitBlt(
                BitmapInfoHeader->biHeight,
                BitmapOffset,
                BitmapInfoHeader->biBitCount,
-               Stride);
+               lStride);
     }
 }

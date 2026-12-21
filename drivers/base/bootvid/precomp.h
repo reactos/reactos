@@ -53,10 +53,10 @@ typedef ULONG RGBQUAD;
 /*
  * So that:
  * TEXT_WIDTH == (SCREEN_WIDTH / BOOTCHAR_WIDTH) == 80
- * TEXT_HEIGHT == (SCREEN_HEIGHT / BOOTCHAR_HEIGHT) == 25
+ * TEXT_HEIGHT == (SCREEN_HEIGHT / (BOOTCHAR_HEIGHT + 1)) == 25
  */
 #ifndef BOOTCHAR_HEIGHT
-#define BOOTCHAR_HEIGHT 19
+#define BOOTCHAR_HEIGHT 18
 #endif
 #ifndef BOOTCHAR_WIDTH
 #define BOOTCHAR_WIDTH  8
@@ -119,6 +119,14 @@ DoScroll(
 VOID
 DisplayCharacter(
     _In_ CHAR Character,
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG TextColor,
+    _In_ ULONG BackColor);
+
+VOID
+DisplayStringXY(
+    _In_ PCSTR String,
     _In_ ULONG Left,
     _In_ ULONG Top,
     _In_ ULONG TextColor,

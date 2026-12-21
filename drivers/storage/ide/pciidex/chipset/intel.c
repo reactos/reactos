@@ -220,9 +220,9 @@
 /* Cable Reporting for drives 0-1 */
 #define PIIX_CONFIG_CR(Channel)                   (0x0030 << ((Channel) * 2))
 /* 66 MHz Clock */
-#define PIIX_CONFIG_CLOCK_UDMA66(Channel, Drive)  (0x0001 << (((Channel) * 2) + Drive))
+#define PIIX_CONFIG_CLOCK_UDMA66(Channel, Drive)  (0x0001 << (((Channel) * 2) + (Drive)))
 /* 100 MHz Clock */
-#define PIIX_CONFIG_CLOCK_UDMA100(Channel, Drive) (0x1000 << (((Channel) * 2) + Drive))
+#define PIIX_CONFIG_CLOCK_UDMA100(Channel, Drive) (0x1000 << (((Channel) * 2) + (Drive)))
 /* PIO Ping-Pong enable */
 #define PIIX_CONFIG_WR_PING_PONG                  0x0400
 

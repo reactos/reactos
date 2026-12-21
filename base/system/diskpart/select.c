@@ -250,7 +250,7 @@ SelectVolume(
 
     if (argc == 2)
     {
-        if (CurrentDisk == NULL)
+        if (CurrentVolume == NULL)
             ConResPuts(StdOut, IDS_SELECT_NO_VOLUME);
         else
             ConResPrintf(StdOut, IDS_SELECT_VOLUME, CurrentVolume->VolumeNumber);

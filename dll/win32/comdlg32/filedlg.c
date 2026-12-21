@@ -4900,7 +4900,11 @@ short WINAPI GetFileTitleW(LPCWSTR lpFile, LPWSTR lpTitle, WORD cbBuf)
 
 	for(i = len; i >= 0; i--)
 	{
+#ifdef __REACTOS__
+        if (lpFile[i] == '/' || lpFile[i] == '\\' || (i == 1 && lpFile[i] == ':' && PathGetDriveNumberW(lpFile) >= 0))
+#else
 		if (lpFile[i] == '/' ||  lpFile[i] == '\\' ||  lpFile[i] == ':')
+#endif
 		{
 			i++;
 			break;

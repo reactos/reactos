@@ -16,6 +16,7 @@ BEGIN
     IDS_THIS_COMMANDS    "\nCommands in this context:\n"
     IDS_CONTEXT_COMMANDS "\nCommands in the %s-context:\n"
     IDS_ALIAS_NOT_FOUND  "The following alias was not found: %s.\n"
+    IDS_ALIAS_NO_BUILTIN "Cannot redefine a built-in command.\n"
 END
 
 STRINGTABLE

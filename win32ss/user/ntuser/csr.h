@@ -36,7 +36,7 @@ CsrClientCallServer(IN OUT PCSR_API_MESSAGE ApiMessage,
 #define ST_DESKTOP_THREAD   (1<<1)
 #define ST_GHOST_THREAD     (1<<2)
 
-DWORD UserSystemThreadProc(BOOL bRemoteProcess);
+DWORD UserSystemThreadProc(_In_ BOOL bRemoteProcess);
 BOOL UserCreateSystemThread(DWORD Type);
 
 /* EOF */
