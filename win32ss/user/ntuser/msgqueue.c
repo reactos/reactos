@@ -1013,10 +1013,10 @@ co_MsqDispatchOneSentMessage(
    // Clear busy signal.
    Message->flags &= ~SMF_RECEIVERBUSY;
 
-   /* Notify the sender. */
+   /* Wake the sender waiting for the result */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, IO_NO_INCREMENT, FALSE);
+      KeSetEvent(Message->pkCompletionEvent, GUI_QUEUE_WAKE_INCREMENT, FALSE);
    }
 
    /* free the message */
