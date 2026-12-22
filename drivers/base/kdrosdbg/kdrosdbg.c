@@ -82,6 +82,8 @@ KdRestore(
     return STATUS_SUCCESS;
 }
 
+#include "../kddll/kddllcompat.c"
+
 /*
  * @unimplemented
  */

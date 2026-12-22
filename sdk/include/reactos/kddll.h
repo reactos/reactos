@@ -61,4 +61,36 @@ KdD3Transition(
     VOID
 );
 
+
+#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+
+VOID
+NTAPI
+KdSetHiberRange(
+#if (NTDDI_VERSION >= NTDDI_WIN10) || defined(__REACTOS__)
+    _Inout_opt_ PKD_CONTEXT Context
+#endif
+);
+
+#endif // (NTDDI_VERSION >= NTDDI_WIN8) || __REACTOS__
+
+#if (NTDDI_VERSION >= NTDDI_WIN10) || defined(__REACTOS__)
+
+NTSTATUS
+NTAPI
+KdPower(
+    _In_ ULONG State,
+    _Inout_opt_ PKD_CONTEXT Context
+);
+
+NTSTATUS
+NTAPI
+KdInitialize(
+    _In_ ULONG Phase,
+    _Inout_opt_ PVOID Buffer,
+    _Inout_opt_ PKD_CONTEXT Context
+);
+
+#endif // (NTDDI_VERSION >= NTDDI_WIN10) || __REACTOS__
+
 #endif

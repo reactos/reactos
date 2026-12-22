@@ -344,6 +344,8 @@ KdDebuggerInitialize1(
     return STATUS_SUCCESS;
 }
 
+#include "../kddll/kddllcompat.c"
+
 VOID
 NTAPI
 KdSendPacket(
@@ -442,7 +444,6 @@ KdSendPacket(
 
     KDDBGPRINT("KdSendPacket: Success!\n");
 }
-
 
 KDP_STATUS
 NTAPI
@@ -558,4 +559,3 @@ KdReceivePacket(
     KDDBGPRINT("KdReceivePacket: returning status %u\n", RecvPktResult->KdStatus);
     return RecvPktResult->KdStatus;
 }
-

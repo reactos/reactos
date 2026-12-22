@@ -1,5 +1,5 @@
 
-spec2def(kdgdb.dll kdgdb.spec)
+spec2def(kdgdb.dll ../kddll/kddll.spec)
 
 list(APPEND SOURCE
     gdb_input.c

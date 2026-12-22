@@ -238,6 +238,8 @@ KdDebuggerInitialize1(IN PLOADER_PARAMETER_BLOCK LoaderBlock OPTIONAL)
     return STATUS_SUCCESS;
 }
 
+#include "../kddll/kddllcompat.c"
+
 
 VOID
 NTAPI

@@ -1,5 +1,5 @@
 
-spec2def(kdcom.dll kdcom.spec ADD_IMPORTLIB)
+spec2def(kdcom.dll ../kddll/kddll.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     kdcom.c
