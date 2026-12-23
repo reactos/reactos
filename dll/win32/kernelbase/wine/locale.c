@@ -5237,8 +5237,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExEx( DATEFMT_ENUMPROCEXEX proc, co
 /******************************************************************************
  *	EnumDynamicTimeZoneInformation   (kernelbase.@)
  */
+#ifdef __REACTOS__
+DWORD WINAPI DECLSPEC_HOTPATCH EnumDynamicTimeZoneInformation( const DWORD index,
+                                                               DYNAMIC_TIME_ZONE_INFORMATION *info )
+#else
 DWORD WINAPI DECLSPEC_HOTPATCH EnumDynamicTimeZoneInformation( DWORD index,
                                                                DYNAMIC_TIME_ZONE_INFORMATION *info )
+#endif
 {
     DYNAMIC_TIME_ZONE_INFORMATION tz;
     LSTATUS ret;
