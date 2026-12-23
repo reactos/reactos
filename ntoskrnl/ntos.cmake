@@ -81,6 +81,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/init.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/interlocked.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/keyedevt.c
+    ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/license.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/locale.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/lookas.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/mutant.c

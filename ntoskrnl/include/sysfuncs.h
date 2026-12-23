@@ -304,4 +304,5 @@
     SVC_(InitializeNlsFiles, 4)
     SVC_(GetNlsSectionPtr, 5)
     SVC_(CancelIoFileEx, 3)
+    SVC_(QueryLicenseValue, 5)
 #endif
