@@ -294,6 +294,7 @@ GetClassInfoExA(
   LPWNDCLASSEXA lpwcx)
 {
     UNICODE_STRING ClassName = {0};
+    UNICODE_STRING ClassVersion;
     LPCSTR pszMenuName;
     HMODULE hLibModule = NULL;
     DWORD dwLastError;
@@ -324,12 +325,7 @@ GetClassInfoExA(
         return FALSE;
     }
 
-    lpszClsVersion = ClassNameToVersion(lpszClass, NULL, &lpLibFileName, &pCtx, TRUE);
-    if (lpszClsVersion)
-    {
-        RtlInitUnicodeString(&ClassName, lpszClsVersion);
-    }
-    else if (IS_ATOM(lpszClass))
+    if (IS_ATOM(lpszClass))
     {
         ClassName.Buffer = (PWSTR)((ULONG_PTR)lpszClass);
     }
@@ -343,6 +339,11 @@ GetClassInfoExA(
         }
     }
 
+    /* The class provider registers the original name under the active context. */
+    lpszClsVersion = ClassNameToVersion(ClassName.Buffer, NULL, &lpLibFileName, &pCtx, FALSE);
+    if (lpszClsVersion)
+        RtlInitUnicodeString(&ClassVersion, lpszClsVersion);
+
     if (!RegisterDefaultClasses)
     {
         TRACE("RegisterSystemControls\n");
@@ -352,7 +353,7 @@ GetClassInfoExA(
     for(;;)
     {
         Ret = NtUserGetClassInfo(hInstance,
-                                 &ClassName,
+                                 lpszClsVersion ? &ClassVersion : &ClassName,
                                  (LPWNDCLASSEXW)lpwcx,
                                  (LPWSTR *)&pszMenuName,
                                  TRUE);
@@ -472,7 +473,7 @@ GetClassInfoExW(
             if ( dwLastError == ERROR_CANNOT_FIND_WND_CLASS ||
                  dwLastError == ERROR_CLASS_DOES_NOT_EXIST )
             {
-                ClassFound = VersionRegisterClass(ClassName.Buffer, lpLibFileName, pCtx, &hLibModule);
+                ClassFound = VersionRegisterClass(lpszClass, lpLibFileName, pCtx, &hLibModule);
                 if (ClassFound) continue;
             }
         }
