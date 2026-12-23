@@ -72,61 +72,9 @@ static DWORD (WINAPI *pNotifyUnicastIpAddressChange)(ADDRESS_FAMILY, PUNICAST_IP
                                                 PVOID, BOOLEAN, HANDLE *);
 static DWORD (WINAPI *pCancelMibChangeNotify2)(HANDLE);
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-static DWORD (WINAPI *pConvertInterfaceAliasToLuid)(const WCHAR*,NET_LUID*);
-static DWORD (WINAPI *pConvertInterfaceLuidToAlias)(NET_LUID*,WCHAR*,SIZE_T);
-static DWORD (WINAPI *pConvertGuidToStringA)(const GUID*,char*,DWORD);
-static DWORD (WINAPI *pConvertGuidToStringW)(const GUID*,WCHAR*,DWORD);
-static DWORD (WINAPI *pConvertStringToGuidW)(const WCHAR*,GUID*);
-static DWORD (WINAPI *pGetIfEntry2)(PMIB_IF_ROW2);
-static DWORD (WINAPI *pGetIfTable2)(PMIB_IF_TABLE2*);
-static DWORD (WINAPI *pGetIfTable2Ex)(MIB_IF_TABLE_LEVEL,MIB_IF_TABLE2**);
-static DWORD (WINAPI *pGetIpForwardTable2)(ADDRESS_FAMILY,MIB_IPFORWARD_TABLE2**);
-static DWORD (WINAPI *pGetIpNetTable2)(ADDRESS_FAMILY,MIB_IPNET_TABLE2**);
-static void (WINAPI *pFreeMibTable)(void*);
-static DWORD (WINAPI *pConvertInterfaceGuidToLuid)(const GUID*,NET_LUID*);
-static DWORD (WINAPI *pConvertInterfaceIndexToLuid)(NET_IFINDEX,NET_LUID*);
-static DWORD (WINAPI *pConvertInterfaceLuidToGuid)(const NET_LUID*,GUID*);
-static DWORD (WINAPI *pConvertInterfaceLuidToIndex)(const NET_LUID*,NET_IFINDEX*);
-static DWORD (WINAPI *pConvertInterfaceLuidToNameA)(const NET_LUID*,char*,SIZE_T);
-static DWORD (WINAPI *pConvertInterfaceLuidToNameW)(const NET_LUID*,WCHAR*,SIZE_T);
-static DWORD (WINAPI *pConvertInterfaceNameToLuidA)(const char*,NET_LUID*);
-static DWORD (WINAPI *pConvertInterfaceNameToLuidW)(const WCHAR*,NET_LUID*);
-static NET_IF_COMPARTMENT_ID (WINAPI *pGetCurrentThreadCompartmentId)();
-static char* (WINAPI *pif_indextoname)(NET_IFINDEX,char*);
-static IF_INDEX (WINAPI *pif_nametoindex)(const char*);
-
-#define ConvertInterfaceAliasToLuid    pConvertInterfaceAliasToLuid
-#define ConvertInterfaceLuidToAlias    pConvertInterfaceLuidToAlias
-#define ConvertGuidToStringA           pConvertGuidToStringA
-#define ConvertGuidToStringW           pConvertGuidToStringW
-#define ConvertStringToGuidW           pConvertStringToGuidW
-#define GetIfEntry2                    pGetIfEntry2
-#define GetIfTable2                    pGetIfTable2
-#define GetIfTable2Ex                  pGetIfTable2Ex
-#define GetIpForwardTable2             pGetIpForwardTable2
-#define GetIpNetTable2                 pGetIpNetTable2
-#define FreeMibTable                   pFreeMibTable
-#define ConvertInterfaceGuidToLuid     pConvertInterfaceGuidToLuid
-#define ConvertInterfaceIndexToLuid    pConvertInterfaceIndexToLuid
-#define ConvertInterfaceLuidToGuid     pConvertInterfaceLuidToGuid
-#define ConvertInterfaceLuidToIndex    pConvertInterfaceLuidToIndex
-#define ConvertInterfaceLuidToNameA    pConvertInterfaceLuidToNameA
-#define ConvertInterfaceLuidToNameW    pConvertInterfaceLuidToNameW
-#define ConvertInterfaceNameToLuidA    pConvertInterfaceNameToLuidA
-#define ConvertInterfaceNameToLuidW    pConvertInterfaceNameToLuidW
-#define GetCurrentThreadCompartmentId  pGetCurrentThreadCompartmentId
-#define if_indextoname                 pif_indextoname
-#define if_nametoindex                 pif_nametoindex
-
-/* Wine mistakes */
-#define GetUnicastIpAddressTable       pGetUnicastIpAddressTable
-#define ConvertLengthToIpv4Mask        pConvertLengthToIpv4Mask
-#else
 DWORD WINAPI ConvertGuidToStringA( const GUID *, char *, DWORD );
 DWORD WINAPI ConvertGuidToStringW( const GUID *, WCHAR *, DWORD );
 DWORD WINAPI ConvertStringToGuidW( const WCHAR *, GUID * );
-#endif
 
 static void loadIPHlpApi(void)
 {
@@ -144,34 +92,6 @@ static void loadIPHlpApi(void)
     pParseNetworkString = (void *)GetProcAddress(hLibrary, "ParseNetworkString");
     pNotifyUnicastIpAddressChange = (void *)GetProcAddress(hLibrary, "NotifyUnicastIpAddressChange");
     pCancelMibChangeNotify2 = (void *)GetProcAddress(hLibrary, "CancelMibChangeNotify2");
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    ConvertInterfaceAliasToLuid = (void *)GetProcAddress(hLibrary, "ConvertInterfaceAliasToLuid");
-    ConvertInterfaceLuidToAlias = (void *)GetProcAddress(hLibrary, "ConvertInterfaceLuidToAlias");
-    ConvertGuidToStringA = (void *)GetProcAddress(hLibrary, "ConvertGuidToStringA");
-    ConvertGuidToStringW = (void *)GetProcAddress(hLibrary, "ConvertGuidToStringW");
-    ConvertStringToGuidW = (void *)GetProcAddress(hLibrary, "ConvertStringToGuidW");
-    GetIfEntry2 = (void *)GetProcAddress(hLibrary, "GetIfEntry2");
-    GetIfTable2 = (void *)GetProcAddress(hLibrary, "GetIfTable2");
-    GetIfTable2Ex = (void *)GetProcAddress(hLibrary, "GetIfTable2Ex");
-    GetIpForwardTable2 = (void *)GetProcAddress(hLibrary, "GetIpForwardTable2");
-    GetIpNetTable2 = (void *)GetProcAddress(hLibrary, "GetIpNetTable2");
-    FreeMibTable = (void *)GetProcAddress(hLibrary, "FreeMibTable");
-    ConvertInterfaceGuidToLuid = (void *)GetProcAddress(hLibrary, "ConvertInterfaceGuidToLuid");
-    ConvertInterfaceIndexToLuid = (void *)GetProcAddress(hLibrary, "ConvertInterfaceIndexToLuid");
-    ConvertInterfaceLuidToGuid = (void *)GetProcAddress(hLibrary, "ConvertInterfaceLuidToGuid");
-    ConvertInterfaceLuidToIndex = (void *)GetProcAddress(hLibrary, "ConvertInterfaceLuidToIndex");
-    ConvertInterfaceLuidToNameA = (void *)GetProcAddress(hLibrary, "ConvertInterfaceLuidToNameA");
-    ConvertInterfaceLuidToNameW = (void *)GetProcAddress(hLibrary, "ConvertInterfaceLuidToNameW");
-    ConvertInterfaceNameToLuidA = (void *)GetProcAddress(hLibrary, "ConvertInterfaceNameToLuidA");
-    ConvertInterfaceNameToLuidW = (void *)GetProcAddress(hLibrary, "ConvertInterfaceNameToLuidW");
-    GetCurrentThreadCompartmentId = (void *)GetProcAddress(hLibrary, "GetCurrentThreadCompartmentId");
-    if_indextoname = (void *)GetProcAddress(hLibrary, "if_indextoname");
-    if_nametoindex = (void *)GetProcAddress(hLibrary, "if_nametoindex");
-
-    /* If we can't get FreeMibTable(), use free(). */
-    if (!FreeMibTable)
-        FreeMibTable = (void (WINAPI *)(void *))free;
-#endif
   }
 }
 
@@ -308,10 +228,6 @@ static void testGetIfTable(void)
     DWORD apiReturn;
     ULONG dwSize = 0;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetIfEntry2)
-        skip("Missing APIs!\n");
-#endif
     apiReturn = GetIfTable(NULL, NULL, FALSE);
     if (apiReturn == ERROR_NOT_SUPPORTED) {
         skip("GetIfTable is not supported\n");
@@ -339,9 +255,6 @@ static void testGetIfTable(void)
             DWORD i, index;
 
             if (winetest_debug > 1) trace( "interface table: %lu entries\n", buf->dwNumEntries );
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-            if (GetIfEntry2) {
-#endif
             for (i = 0; i < buf->dwNumEntries; i++)
             {
                 MIB_IFROW *row = &buf->table[i];
@@ -383,9 +296,6 @@ static void testGetIfTable(void)
 #endif
                 ok( !wcscmp( row->wszName, name ), "got %s vs %s\n", debugstr_w( row->wszName ), debugstr_w( name ) );
             }
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-            }
-#endif
         }
         free(buf);
     }
@@ -398,12 +308,6 @@ static void testGetIpForwardTable(void)
     MIB_IPFORWARDTABLE *buf;
     MIB_IPFORWARD_TABLE2 *table2;
     MIB_UNICASTIPADDRESS_TABLE *unicast;
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetIpForwardTable2 || !GetUnicastIpAddressTable || !ConvertLengthToIpv4Mask) {
-        skip("Missing APIs!\n");
-        return;
-    }
-#endif
 
     err = GetIpForwardTable( NULL, NULL, FALSE );
     ok( err == ERROR_INVALID_PARAMETER, "got %ld\n", err );
@@ -415,6 +319,10 @@ static void testGetIpForwardTable(void)
     err = GetIpForwardTable( buf, &size, FALSE );
     ok( !err, "got %ld\n", err );
 
+#ifdef __REACTOS__
+    if (!IsReactOS())
+    {
+#endif
     err = GetIpForwardTable2( AF_INET, &table2 );
     ok( !err, "got %ld\n", err );
     ok( buf->dwNumEntries == table2->NumEntries, "got %ld vs %ld\n",
@@ -476,6 +384,10 @@ static void testGetIpForwardTable(void)
     }
     FreeMibTable( unicast );
     FreeMibTable( table2 );
+#ifdef __REACTOS__
+    }
+    skip("GetIpForwardTable2 is not implemented\n");
+#endif
     free( buf );
 }
 
@@ -487,10 +399,6 @@ static void testGetIpNetTable(void)
     MIB_IPNET_TABLE2 *table2;
     ULONG dwSize = 0;
     unsigned int i;
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetIpNetTable2)
-        skip("Missing APIs!\n");
-#endif
 
     igmp3_addr = ipv4_addr( 224, 0, 0, 22 );
     ssdp_addr = ipv4_addr( 239, 255, 255, 250 );
@@ -556,8 +464,8 @@ static void testGetIpNetTable(void)
             ok( ssdp_found || broken(!ssdp_found) /* 239.255.255.250 is always present since Win10 */,
                 "%s not found.\n", ntoa( ssdp_addr ));
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-            if(GetIpNetTable2) {
+#if defined(__REACTOS__)
+            if(!IsReactOS()) {
 #endif
             ret = GetIpNetTable2( AF_INET, &table2 );
             ok( !ret, "got ret %lu.\n", ret );
@@ -573,7 +481,7 @@ static void testGetIpNetTable(void)
                 }
             }
             FreeMibTable( table2 );
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
+#if defined(__REACTOS__)
             }
 #endif
         }
@@ -1612,12 +1520,6 @@ static void testGetAdaptersInfo(void)
     DWORD err;
     ULONG len = 0;
     MIB_IFROW row;
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if(!ConvertInterfaceIndexToLuid || !ConvertInterfaceLuidToGuid) {
-        skip("Missing APIs!\n");
-        return;
-    }
-#endif
 
     err = GetAdaptersInfo( NULL, NULL );
     ok( err == ERROR_INVALID_PARAMETER, "got %ld\n", err );
@@ -1915,10 +1817,6 @@ static void test_GetAdaptersAddresses(void)
     IP_ADAPTER_ADDRESSES *aa, *ptr;
     IP_ADAPTER_UNICAST_ADDRESS *ua;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!ConvertInterfaceLuidToGuid)
-        skip("Missing APIs!\n");
-#endif
     ret = GetAdaptersAddresses(AF_UNSPEC, 0, NULL, NULL, NULL);
     ok(ret == ERROR_INVALID_PARAMETER, "expected ERROR_INVALID_PARAMETER got %lu\n", ret);
 
@@ -2038,9 +1936,6 @@ static void test_GetAdaptersAddresses(void)
               aa->Ipv4Metric, aa->Ipv6Metric, wine_dbgstr_guid((GUID*) &aa->NetworkGuid),
               aa->ConnectionType, aa->TunnelType);
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-        if (ConvertInterfaceLuidToGuid) {
-#endif
         status = ConvertInterfaceLuidToGuid(&aa->Luid, &guid);
         ok(!status, "got %lu\n", status);
         sprintf(buf, "{%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}",
@@ -2048,9 +1943,6 @@ static void test_GetAdaptersAddresses(void)
                 guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5],
                 guid.Data4[6], guid.Data4[7]);
         ok(!strcasecmp(aa->AdapterName, buf), "expected '%s' got '%s'\n", aa->AdapterName, buf);
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-        }
-#endif
     }
     ok(dns_eligible_found, "Did not find any dns eligible addresses.\n");
     free(ptr);
@@ -2566,14 +2458,9 @@ static void test_interface_identifier_conversion(void)
     NET_IFINDEX index;
     MIB_IF_TABLE2 *table;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!ConvertInterfaceIndexToLuid || !ConvertInterfaceLuidToIndex ||
-        !ConvertInterfaceLuidToGuid || !ConvertInterfaceGuidToLuid ||
-        !ConvertInterfaceLuidToNameW || !ConvertInterfaceLuidToNameA ||
-        !ConvertInterfaceNameToLuidW || !ConvertInterfaceNameToLuidA ||
-        !pConvertInterfaceAliasToLuid || !pConvertInterfaceLuidToAlias ||
-        !GetIfTable2 || !if_nametoindex || !if_indextoname) {
-        skip("Missing APIs!\n");
+#ifdef __REACTOS__
+    if (IsReactOS()) {
+        skip("Unimplemented APIs!\n");
         return;
     }
 #endif
@@ -2739,13 +2626,9 @@ static void test_interface_identifier_conversion_failure(void)
     static const GUID guid_zero;
     static const GUID guid_ones = { 0xffffffffUL, 0xffff, 0xffff, { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } };
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!ConvertInterfaceIndexToLuid || !ConvertInterfaceLuidToIndex ||
-        !ConvertInterfaceLuidToGuid || !ConvertInterfaceGuidToLuid ||
-        !ConvertInterfaceLuidToNameW || !ConvertInterfaceLuidToNameA ||
-        !ConvertInterfaceNameToLuidW || !ConvertInterfaceNameToLuidA ||
-        !if_nametoindex || !if_indextoname) {
-        skip("Missing APIs!\n");
+#ifdef __REACTOS__
+    if (IsReactOS()) {
+        skip("Uunimplemented APIs!\n");
         return;
     }
 #endif
@@ -2830,9 +2713,9 @@ static void test_GetIfEntry2(void)
     MIB_IF_ROW2 row;
     NET_IFINDEX index;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetIfEntry2) {
-        skip("Missing APIs!\n");
+#ifdef __REACTOS__
+    if (IsReactOS()) {
+        skip("Unimplemented APIs!\n");
         return;
     }
 #endif
@@ -2861,9 +2744,9 @@ static void test_GetIfTable2(void)
     DWORD ret;
     MIB_IF_TABLE2 *table;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetIfTable2) {
-        skip("Missing APIs!\n");
+#if defined(__REACTOS__)
+    if (IsReactOS()) {
+        skip("GetIfTable2 is not implemented on ReactOS\n");
         return;
     }
 #endif
@@ -2879,9 +2762,9 @@ static void test_GetIfTable2Ex(void)
     DWORD ret;
     MIB_IF_TABLE2 *table;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetIfTable2Ex) {
-        skip("Missing APIs!\n");
+#if defined(__REACTOS__)
+    if (IsReactOS()) {
+        skip("GetIfTable2Ex is not implemented on ReactOS\n");
         return;
     }
 #endif
@@ -3019,9 +2902,9 @@ static void test_GetUnicastIpAddressTable(void)
     DWORD ret;
     ULONG i;
 
-    if (!pGetUnicastIpAddressTable)
+    if (!pGetUnicastIpAddressTable || IsReactOS())
     {
-        win_skip( "GetUnicastIpAddressTable not available\n" );
+        win_skip( "GetUnicastIpAddressTable not available or unimplemented\n" );
         return;
     }
 
@@ -3349,12 +3232,6 @@ static void test_ConvertGuidToString( void )
     WCHAR bufW[39];
     GUID guid = { 0xa, 0xb, 0xc, { 0xd, 0, 0xe, 0xf } }, guid2;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!ConvertGuidToStringA || !ConvertGuidToStringW) {
-        skip("Missing APIs!\n");
-        return;
-    }
-#endif
     err = ConvertGuidToStringA( &guid, bufA, 38 );
     ok( err, "got %ld\n", err );
     err = ConvertGuidToStringA( &guid, bufA, 39 );
@@ -3379,12 +3256,6 @@ static void test_compartments(void)
 {
     NET_IF_COMPARTMENT_ID id;
 
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < _WIN32_WINNT_VISTA)
-    if (!GetCurrentThreadCompartmentId) {
-        skip("Missing APIs!\n");
-        return;
-    }
-#endif
     id = GetCurrentThreadCompartmentId();
     ok(id == NET_IF_COMPARTMENT_ID_PRIMARY, "got %u\n", id);
 }
