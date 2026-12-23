@@ -23,8 +23,8 @@ DWORD gdwLayoutToggleKey = 2;
 /* Remembering what was sent on make, per keyboard device (INPUT_DEVICE_INFO::Keyboard.NlsKeyVk)
  * and per physical key (make code | 0x80 if E0 prefix).
  * This is independent of the current keyboard layout, so the break of a key is always
- * the counterpart of its make even if the layout was changed while the key was held, and
- * keys pressed on different keyboards don't share their state.
+ * the counterpart of its make even if the layout was changed while the key was held,
+ * and keys pressed on different keyboards don't share their state.
  * 0 = the key is not down. NLS_KEY_SWALLOW = the make was swallowed (KBDNLS_NOEVENT). */
 #define NLS_KEY_SWALLOW 0xFFFF
 static WORD gawNlsKeyVkNoDevice[256]; /* Fallback if no device info is given */
@@ -143,8 +143,8 @@ IntKbdNlsTranslate(
 
         case KBDNLS_KANALOCK:
         case KBDNLS_KANAEVENT:
-            /* Send VK_KANA. The lock bit is toggled by UpdateAsyncKeyState() on first
-               key-down, and IntGetModBits() reads it (KBDKANA). */
+            /* Send VK_KANA. The lock bit is toggled by UpdateAsyncKeyState()
+             * on first key-down, and IntGetModBits() reads it (KBDKANA). */
             newVk = VK_KANA;
             break;
 
@@ -481,10 +481,11 @@ IntTranslateNumpadKey(WORD wVk)
     }
 }
 
-/*
+/**
+ * @brief
  * Gets layout specific modification bits, for example KBDSHIFT, KBDCTRL, KBDALT, KBDKANA.
  * VK_KANA is a lock key (like Caps Lock), so its modifier bit is taken from the lock state.
- */
+ **/
 static DWORD
 IntGetModBits(
     _In_ PKBDTABLES pKbdTbl,
@@ -1705,8 +1706,8 @@ UserProcessKeyboardInput(
         UserRawInputProcessKeyboardInput(pDeviceInfo, pKbdInputData, wScanCode, wVk);
 
     /* E1 (Pause/Break) key is an exception of NLS key translation.
-       The break of a key that was pressed uses the same VK as its make, even if the keyboard
-       layout was changed in the meantime (the current layout may map the key to another VK). */
+     * The break of a key that was pressed uses the same VK as its make, even if the keyboard
+     * layout was changed in the meantime (the current layout may map the key to another VK). */
     if (bIsBreak && !(pKbdInputData->Flags & KEY_E1) && pawNlsKeyVk[wNlsKey])
     {
         wDownVk = pawNlsKeyVk[wNlsKey];
@@ -1725,12 +1726,10 @@ UserProcessKeyboardInput(
         {
             /* Support numlock */
             if ((wVk & KBDNUMPAD) && IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
-            {
                 wVk = IntTranslateNumpadKey(wVk & 0xFF);
-            }
 
             /* VK translation by NLS (Far-East) tables on make.
-               Always done, even if the layout has no NLS table, to remember what was sent. */
+             * Always done, even if the layout has no NLS table, to remember what was sent. */
             if (!bIsBreak && !(pKbdInputData->Flags & KEY_E1))
             {
                 wDownVk = pawNlsKeyVk[wNlsKey];
