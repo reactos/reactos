@@ -4443,6 +4443,7 @@ NtQueryVirtualMemory(IN HANDLE ProcessHandle,
         case MemoryBasicVlmInformation:
         default:
             DPRINT1("Unhandled memory information class %d\n", MemoryInformationClass);
+            Status = STATUS_INVALID_INFO_CLASS;
             break;
     }
 
