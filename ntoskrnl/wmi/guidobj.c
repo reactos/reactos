@@ -260,6 +260,37 @@ WmipOpenGuid(
 
 NTSTATUS
 NTAPI
+WmipGuidFromObjectName(
+    _In_ PCUNICODE_STRING ObjectName,
+    _Out_ PGUID Guid)
+{
+    static UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\WmiGuid\\");
+    UNICODE_STRING GuidString;
+    NTSTATUS Status;
+    PAGED_CODE();
+
+    /* Check if we have the expected prefix */
+    if (!RtlPrefixUnicodeString(&Prefix, ObjectName, FALSE))
+    {
+        DPRINT1("WMI: Invalid prefix for guid object '%wZ'\n", ObjectName);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Extract the GUID string */
+    GuidString = *ObjectName;
+    GuidString.Buffer += Prefix.Length / sizeof(WCHAR);
+    GuidString.Length -= Prefix.Length;
+
+    /* Convert the string into a GUID structure */
+    Status = WmipGUIDFromString(&GuidString, Guid);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("WMI: Invalid uuid format for guid '%wZ'\n", &GuidString);
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 WmipOpenGuidByName(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ACCESS_MASK DesiredAccess,
@@ -267,32 +298,13 @@ WmipOpenGuidByName(
     _Out_ PHANDLE OutGuidObjectHandle,
     _Outptr_ PVOID *OutGuidObject)
 {
-    static UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\WmiGuid\\");
-    UNICODE_STRING GuidString;
     NTSTATUS Status;
     GUID Guid;
     PAGED_CODE();
 
-    /* Check if we have the expected prefix */
-    if (!RtlPrefixUnicodeString(&Prefix, ObjectAttributes->ObjectName, FALSE))
-    {
-        DPRINT1("WMI: Invalid prefix for guid object '%wZ'\n",
-                ObjectAttributes->ObjectName);
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Extract the GUID string */
-    GuidString = *ObjectAttributes->ObjectName;
-    GuidString.Buffer += Prefix.Length / sizeof(WCHAR);
-    GuidString.Length -= Prefix.Length;
-
-    /* Convert the string into a GUID structure */
-    Status = WmipGUIDFromString(&GuidString, &Guid);
+    Status = WmipGuidFromObjectName(ObjectAttributes->ObjectName, &Guid);
     if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("WMI: Invalid uuid format for guid '%wZ'\n", &GuidString);
         return Status;
-    }
 
     return WmipOpenGuid(&Guid,
                         DesiredAccess,

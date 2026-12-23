@@ -244,24 +244,20 @@ WmipQueryRawSMBiosTables(
         {
             DPRINT1("Buffer too small. Got %lu, need %lu\n",
                     *InOutBufferSize, ResultSize);
+            *InOutBufferSize = ResultSize;
+            ExFreePoolWithTag(TableData, 'BTMS');
             return STATUS_BUFFER_TOO_SMALL;
         }
 
-        /// FIXME: most of this is fubar
+        /* FIXME: Report the provider id and the instance name */
         AllData = OutBuffer;
+        RtlZeroMemory(AllData, sizeof(*AllData));
         AllData->WnodeHeader.BufferSize = ResultSize;
-        AllData->WnodeHeader.ProviderId = 0;
-        AllData->WnodeHeader.Version = 0;
-        AllData->WnodeHeader.Linkage = 0; // last entry
-        //AllData->WnodeHeader.CountLost;
-        AllData->WnodeHeader.KernelHandle = NULL;
-        //AllData->WnodeHeader.TimeStamp;
+        KeQuerySystemTime(&AllData->WnodeHeader.TimeStamp);
         AllData->WnodeHeader.Guid = MSSmBios_RawSMBiosTables_GUID;
-        //AllData->WnodeHeader.ClientContext;
-        AllData->WnodeHeader.Flags = WNODE_FLAG_FIXED_INSTANCE_SIZE;
+        AllData->WnodeHeader.Flags = WNODE_FLAG_ALL_DATA | WNODE_FLAG_FIXED_INSTANCE_SIZE;
         AllData->DataBlockOffset = sizeof(WNODE_ALL_DATA);
         AllData->InstanceCount = 1;
-        //AllData->OffsetInstanceNameOffsets;
         AllData->FixedInstanceSize = TableSize;
 
         RtlCopyMemory(AllData + 1, TableData, TableSize);

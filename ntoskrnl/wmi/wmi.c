@@ -132,6 +132,17 @@ IoWMIWriteEvent(_Inout_ PVOID WnodeEventItem)
     return STATUS_SUCCESS;
 }
 
+/**
+ * @brief Tells if anything answers queries for a data block, so far only the SMBIOS tables.
+ */
+BOOLEAN
+NTAPI
+WmipIsDataBlockServed(
+    _In_ LPCGUID Guid)
+{
+    return IsEqualGUID(Guid, &MSSmBios_RawSMBiosTables_GUID);
+}
+
 /*
  * @unimplemented
  */
@@ -193,7 +204,7 @@ IoWMIQueryAllData(
     }
     else
     {
-        Status = STATUS_NOT_SUPPORTED;
+        Status = STATUS_WMI_GUID_DISCONNECTED;
     }
 
     ObDereferenceObject(DataBlockObject);
