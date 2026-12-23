@@ -1369,6 +1369,9 @@ NTSTATUS WINAPI RtlLocaleNameToLcid( const WCHAR *name, LCID *lcid, ULONG flags 
     const NLS_LOCALE_LCNAME_INDEX *entry = find_lcname_entry( locale_table, name );
 
     if (!entry) return STATUS_INVALID_PARAMETER_1;
+#ifdef __REACTOS__
+    if (!lcid) return STATUS_INVALID_PARAMETER_2;
+#endif
     /* reject neutral locale unless flag 2 is set */
     if (!(flags & 2) && !get_locale_data( locale_table, entry->idx )->inotneutral)
         return STATUS_INVALID_PARAMETER_1;
