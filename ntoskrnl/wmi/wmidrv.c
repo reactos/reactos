@@ -128,7 +128,7 @@ WmipCaptureGuidObjectAttributes(
         /* GUID objects take no caller security, and the name must have the expected length */
         if (CapuredObjectAttributes->SecurityDescriptor ||
             CapuredObjectAttributes->SecurityQualityOfService ||
-            (CapturedObjectName->Length != 45 * sizeof(WCHAR)))
+            (CapturedObjectName->Length != WMI_GUID_OBJECT_NAME_LENGTH * sizeof(WCHAR)))
         {
             _SEH2_YIELD(return STATUS_INVALID_PARAMETER);
         }
@@ -140,7 +140,7 @@ WmipCaptureGuidObjectAttributes(
         RtlCopyMemory(ObjectNameBuffer,
                       CapturedObjectName->Buffer,
                       CapturedObjectName->Length);
-        ObjectNameBuffer[45] = UNICODE_NULL;
+        ObjectNameBuffer[WMI_GUID_OBJECT_NAME_LENGTH] = UNICODE_NULL;
 
         /* Fix pointers */
         CapturedObjectName->Buffer = ObjectNameBuffer;
@@ -168,7 +168,7 @@ WmipRegisterGuids(
     PWMIP_RESULT Result = (PWMIP_RESULT)Buffer;
     OBJECT_ATTRIBUTES LocalObjectAttributes;
     UNICODE_STRING LocalObjectName;
-    WCHAR LocalObjectNameBuffer[45 + 1];
+    WCHAR LocalObjectNameBuffer[WMI_GUID_OBJECT_NAME_LENGTH + 1];
     KPROCESSOR_MODE PreviousMode;
     HANDLE GuidObjectHandle;
     PVOID GuidObject;
@@ -376,7 +376,7 @@ WmipOpenGuidForEvents(
     PWMIP_RESULT2 Result = (PWMIP_RESULT2)Buffer;
     OBJECT_ATTRIBUTES LocalObjectAttributes;
     UNICODE_STRING LocalObjectName;
-    WCHAR LocalObjectNameBuffer[45 + 1];
+    WCHAR LocalObjectNameBuffer[WMI_GUID_OBJECT_NAME_LENGTH + 1];
     KPROCESSOR_MODE PreviousMode;
     HANDLE GuidObjectHandle;
     PVOID GuidObject;
