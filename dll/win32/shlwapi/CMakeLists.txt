@@ -10,7 +10,8 @@ add_definitions(
     -Dwcsicmp=strcmpiW
 )
 
-spec2def(shlwapi.dll shlwapi.spec ADD_IMPORTLIB)
+configure_file(shlwapi.spec shlwapi.spec @ONLY)
+spec2def(shlwapi.dll ${CMAKE_CURRENT_BINARY_DIR}/shlwapi.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     appcompat.c
