@@ -71,6 +71,7 @@ NICRecognizeHardware(
 {
     UINT i;
     ULONG AdditionalFrameSize = sizeof(ETH_HEADER);
+    ULONG Value;
 
     ASSERT(Adapter->PciState.DeviceID != 0);
 
@@ -131,6 +132,16 @@ NICRecognizeHardware(
 
     /* Send producer rings */
     Adapter->SendProducer[0].Count = NUM_TX_BUFFER_DESCRIPTORS;
+
+    if (!Adapter->PciState.ExpressCapabilityPtr)
+    {
+        Value = B57XXReadPciConfig32(Adapter, B57XX_REG_PCI_STATE);
+
+        if (!(Value & B57XX_PCI_STATE_BUSMODE))
+        {
+            Adapter->PciXMode = TRUE;
+        }
+    }
 
     NDIS_MinDbgPrint("Starting controller %04X:%04X.%02X-%04X.%04X \n",
                      Adapter->PciState.VendorID,

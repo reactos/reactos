@@ -24,6 +24,9 @@
 
 #define B57XX_BUFFER_ALIGNMENT  SYSTEM_CACHE_ALIGNMENT_SIZE
 
+/* Make RX buffers unaligned to align the user data after the 14-byte ethernet header */
+#define B57XX_RECEIVE_BUFFER_SHIFT   10
+
 #define B57XX_LIST_ENTRY_FROM_PACKET(Packet) \
     ((PLIST_ENTRY)(&(Packet)->MiniportReservedEx[0]))
 
@@ -127,6 +130,7 @@ typedef struct _B57XX_ADAPTER
     BOOLEAN B5705Plus;
     BOOLEAN B5721Plus;
     BOOLEAN IsSerDes;
+    BOOLEAN PciXMode;
 
     struct _B57XX_PCI_STATE
     {
@@ -137,6 +141,8 @@ typedef struct _B57XX_ADAPTER
         USHORT SubSystemID;
         UCHAR RevisionID;
         UCHAR CacheLineSize;
+        UCHAR CapabilitiesPtr;
+        UCHAR ExpressCapabilityPtr;
     } PciState;
 
     struct _B57XX_INTERRUPT

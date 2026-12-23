@@ -156,7 +156,7 @@ AllocateReceiveBuffers(
     NDIS_STATUS Status;
     PVOID VirtualAddress;
     NDIS_PHYSICAL_ADDRESS PhysicalAddress;
-    ULONG i, BuffersPerPage = 0;
+    ULONG i, BufferShift, BuffersPerPage = 0;
 
     NdisAllocatePacketPool(&Status,
                            &Adapter->PacketPool,
@@ -204,6 +204,15 @@ AllocateReceiveBuffers(
 
     B57XXConvertAddress(&StandardProducer->RingControlBlock.HostRingAddress, &PhysicalAddress);
 
+    /*
+     * Errata: The B5701 in PCI-X bus mode can corrupt the packet header
+     * when doing DMA to unaligned addresses.
+     */
+    if ((Adapter->DeviceID == B5701) && Adapter->PciXMode)
+        BufferShift = 0;
+    else
+        BufferShift = B57XX_RECEIVE_BUFFER_SHIFT;
+
     /* Allocate host receive buffers */
     for (i = 0; i < StandardProducer->Count; i++)
     {
@@ -214,7 +223,7 @@ AllocateReceiveBuffers(
             /* Allocate a chunk of memory */
             Status = InitAllocateSharedMemory(Adapter,
                                               Adapter->MaxFrameSize,
-                                              0,
+                                              BufferShift,
                                               TRUE, /* Cached */
                                               &BuffersPerPage,
                                               (PVOID*)&VirtualAddress,
@@ -229,9 +238,12 @@ AllocateReceiveBuffers(
             VirtualAddress = ALIGN_UP_POINTER_BY(VirtualAddress, B57XX_BUFFER_ALIGNMENT);
             PhysicalAddress.QuadPart =
                 ALIGN_UP_BY(PhysicalAddress.QuadPart, B57XX_BUFFER_ALIGNMENT);
+
+            VirtualAddress = (PVOID)((ULONG_PTR)VirtualAddress + BufferShift);
+            PhysicalAddress.QuadPart += BufferShift;
         }
 
-        ASSERT((PhysicalAddress.QuadPart % B57XX_BUFFER_ALIGNMENT) == 0);
+        ASSERT(((PhysicalAddress.QuadPart - BufferShift) % B57XX_BUFFER_ALIGNMENT) == 0);
 
         RxContext->VirtualAddress = VirtualAddress;
         RxContext->PhysicalAddress.QuadPart = PhysicalAddress.QuadPart;
@@ -524,11 +536,39 @@ Cleanup:
 }
 
 static
+UCHAR
+GetPCICapability(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Offset,
+    _In_ ULONG CapabilityID)
+{
+    ULONG Limit;
+
+    Offset &= 0xFC;
+
+    for (Limit = 0; Limit < 48; Limit++)
+    {
+        ULONG CapabilityHeader;
+
+        if ((Offset == 0) || (Offset >= (256 - sizeof(CapabilityHeader))))
+            return 0;
+
+        CapabilityHeader = B57XXReadPciConfig32(Adapter, Offset);
+        if ((CapabilityHeader & 0xFF) == CapabilityID)
+            return Offset;
+
+        Offset = (CapabilityHeader >> 8) & 0xFC;
+    }
+
+    return Offset;
+}
+
+static
 NDIS_STATUS
 GetPCIConfiguration(
     _In_ PB57XX_ADAPTER Adapter)
 {
-    UCHAR Buffer[RTL_SIZEOF_THROUGH_FIELD(PCI_COMMON_CONFIG, u.type0.SubSystemID)];
+    UCHAR Buffer[RTL_SIZEOF_THROUGH_FIELD(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr)];
     PPCI_COMMON_CONFIG PCIConfig = (PPCI_COMMON_CONFIG)Buffer; // Partial PCI header
     ULONG BytesRead;
 
@@ -547,6 +587,15 @@ GetPCIConfiguration(
     Adapter->PciState.RevisionID = PCIConfig->RevisionID;
     Adapter->PciState.SubVendorID = PCIConfig->u.type0.SubVendorID;
     Adapter->PciState.SubSystemID = PCIConfig->u.type0.SubSystemID;
+
+    if (PCIConfig->Status & PCI_STATUS_CAPABILITIES_LIST)
+    {
+        Adapter->PciState.CapabilitiesPtr = PCIConfig->u.type0.CapabilitiesPtr;
+        Adapter->PciState.ExpressCapabilityPtr =
+            GetPCICapability(Adapter,
+                             Adapter->PciState.CapabilitiesPtr,
+                             PCI_CAPABILITY_ID_PCI_EXPRESS);
+    }
 
     return NDIS_STATUS_SUCCESS;
 }
