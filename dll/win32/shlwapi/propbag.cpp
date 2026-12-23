@@ -373,7 +373,7 @@ CRegPropertyBag::_ReadBinary(
     DWORD uBytes)
 {
     HRESULT hr = E_FAIL;
-    if (vt != VT_UNKNOWN || uBytes < sizeof(GUID))
+    if (uBytes < sizeof(GUID))
         return hr;
 
     LPBYTE pbData = (LPBYTE)::LocalAlloc(LMEM_ZEROINIT, uBytes);
