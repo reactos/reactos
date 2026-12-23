@@ -27,6 +27,8 @@ typedef struct _USER_SENT_MESSAGE
   DWORD flags;
   PTHREADINFO ptiSender;
   PTHREADINFO ptiReceiver;
+  struct _USER_SENT_MESSAGE *PreviousSend;
+  PETHREAD ReceiverThread;
   SENDASYNCPROC CompletionCallback;
   PTHREADINFO ptiCallBackSender;
   ULONG_PTR CompletionCallbackContext;
@@ -35,8 +37,6 @@ typedef struct _USER_SENT_MESSAGE
   KEVENT CompletionEvent;
 } USER_SENT_MESSAGE, *PUSER_SENT_MESSAGE;
 
-#define SMF_RECEIVERDIED    0x00000002
-#define SMF_SENDERDIED      0x00000004
 #define SMF_RECEIVERFREE    0x00000008
 #define SMF_RECEIVEDMESSAGE 0x00000010
 #define SMF_RECEIVERBUSY    0x00004000

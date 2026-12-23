@@ -812,11 +812,75 @@ FreeUserMessage(PUSER_SENT_MESSAGE Message)
 {
    Message->pkCompletionEvent = NULL;
 
-   /* Remove it from the list */
-   RemoveEntryList(&Message->ListEntry);
+   /* A completed synchronous receive has already unlinked the message */
+   if (!IsListEmpty(&Message->ListEntry))
+   {
+      RemoveEntryList(&Message->ListEntry);
+   }
 
+   if (Message->ReceiverThread)
+   {
+      ObDereferenceObject(Message->ReceiverThread);
+   }
    ExFreeToNPagedLookasideList(pgSendMsgLookasideList, Message);
    SendMsgCount--;
+}
+
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+MsqFinishSynchronousReceive(
+    _Inout_ PUSER_SENT_MESSAGE Message,
+    _In_ KPRIORITY Increment)
+{
+    RemoveEntryList(&Message->ListEntry);
+    InitializeListHead(&Message->ListEntry);
+    Message->ptiReceiver = NULL;
+
+    if (Message->ptiSender)
+    {
+        KeSetEvent(Message->pkCompletionEvent, Increment, FALSE);
+    }
+    else
+    {
+        FreeUserMessage(Message);
+    }
+}
+
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+MsqFinishSynchronousSend(_Inout_ PUSER_SENT_MESSAGE Message)
+{
+    PTHREADINFO Sender = Message->ptiSender;
+    PTHREADINFO Receiver = Message->ptiReceiver;
+
+    ASSERT(Sender->pusmSent == Message);
+    Sender->pusmSent = Message->PreviousSend;
+    Message->ptiSender = NULL;
+
+    if (!Receiver)
+    {
+        FreeUserMessage(Message);
+    }
+    else if (!(Message->flags & SMF_RECEIVEDMESSAGE))
+    {
+        /* Cancel a send that the receiver has yet to dispatch */
+        ClearMsgBitsMask(Receiver, Message->QS_Flags);
+        FreeUserMessage(Message);
+    }
+}
+
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+MsqCancelSynchronousReceive(_Inout_ PUSER_SENT_MESSAGE Message)
+{
+    if (!KeReadStateEvent(Message->pkCompletionEvent))
+    {
+        Message->lResult = 0;
+    }
+    MsqFinishSynchronousReceive(Message, IO_NO_INCREMENT);
 }
 
 VOID APIENTRY
@@ -1013,14 +1077,11 @@ co_MsqDispatchOneSentMessage(
    // Clear busy signal.
    Message->flags &= ~SMF_RECEIVERBUSY;
 
-   /* Wake the sender waiting for the result */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, GUI_QUEUE_WAKE_INCREMENT, FALSE);
+      MsqFinishSynchronousReceive(Message, GUI_QUEUE_WAKE_INCREMENT);
    }
-
-   /* free the message */
-   if (Message->flags & SMF_RECEIVERFREE)
+   else if (Message->flags & SMF_RECEIVERFREE)
    {
       TRACE("Receiver Freeing Message %p\n",Message);
       FreeUserMessage(Message);
@@ -1089,10 +1150,9 @@ co_MsqSendMessage(PTHREADINFO ptirec,
                   ULONG_PTR *uResult)
 {
    PTHREADINFO pti;
-   PUSER_SENT_MESSAGE SaveMsg, Message;
+   PUSER_SENT_MESSAGE Message;
    NTSTATUS WaitStatus;
    LARGE_INTEGER Timeout;
-   PLIST_ENTRY Entry;
    PWND pWnd;
    BOOLEAN SwapStateEnabled;
    LRESULT Result = 0;   //// Result could be trashed. ////
@@ -1179,10 +1239,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    Message->Msg.lParam = lParam;
    Message->ptiReceiver = ptirec;
    Message->ptiSender = pti;
+   Message->ReceiverThread = ptirec->pEThread;
+   ObReferenceObject(Message->ReceiverThread);
    Message->HookMessage = HookMessage;
    Message->QS_Flags = QS_SENDMESSAGE;
 
-   SaveMsg = pti->pusmSent;
+   Message->PreviousSend = pti->pusmSent;
    pti->pusmSent = Message;
 
    /* Queue it in the destination's message queue */
@@ -1202,7 +1264,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
       PVOID WaitObjects[2];
 
       WaitObjects[0] = Message->pkCompletionEvent; // Wait 0
-      WaitObjects[1] = ptirec->pEThread;           // Wait 1
+      WaitObjects[1] = Message->ReceiverThread;    // Wait 1
 
       UserLeaveCo();
 
@@ -1216,36 +1278,6 @@ co_MsqSendMessage(PTHREADINFO ptirec,
                                              NULL );
 
       UserEnterCo();
-
-      if (WaitStatus == STATUS_TIMEOUT)
-      {
-         /* Look up if the message has not yet dispatched, if so
-            make sure it can't pass a result and it must not set the completion event anymore */
-         Entry = ptirec->SentMessagesListHead.Flink;
-         while (Entry != &ptirec->SentMessagesListHead)
-         {
-            if (CONTAINING_RECORD(Entry, USER_SENT_MESSAGE, ListEntry) == Message)
-            {
-               Message->pkCompletionEvent = NULL;
-               RemoveEntryList(&Message->ListEntry);
-               ClearMsgBitsMask(ptirec, Message->QS_Flags);
-               InsertTailList(&usmList, &Message->ListEntry);
-               break;
-            }
-            Entry = Entry->Flink;
-         }
-
-         ERR("MsqSendMessage (blocked) timed out 1 Status %lx\n", WaitStatus);
-      }
-      // Receiving thread passed on and left us hanging with issues still pending.
-      else if (WaitStatus == STATUS_WAIT_1)
-      {
-         ERR("Bk Receiving Thread woken up dead!\n");
-         Message->flags |= SMF_RECEIVERDIED;
-      }
-
-      while (co_MsqDispatchOneSentMessage(pti))
-         ;
    }
    else
    {
@@ -1253,7 +1285,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
       WaitObjects[0] = Message->pkCompletionEvent; // Wait 0
       WaitObjects[1] = pti->pEventQueueServer;     // Wait 1
-      WaitObjects[2] = ptirec->pEThread;           // Wait 2
+      WaitObjects[2] = Message->ReceiverThread;   // Wait 2
 
       do
       {
@@ -1270,40 +1302,21 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
          UserEnterCo();
 
-         if (WaitStatus == STATUS_TIMEOUT)
+         if (WaitStatus == STATUS_WAIT_1)
          {
-            /* Look up if the message has not yet been dispatched, if so
-               make sure it can't pass a result and it must not set the completion event anymore */
-            Entry = ptirec->SentMessagesListHead.Flink;
-            while (Entry != &ptirec->SentMessagesListHead)
-            {
-               if (CONTAINING_RECORD(Entry, USER_SENT_MESSAGE, ListEntry) == Message)
-               {
-                  Message->pkCompletionEvent = NULL;
-                  RemoveEntryList(&Message->ListEntry);
-                  ClearMsgBitsMask(ptirec, Message->QS_Flags);
-                  InsertTailList(&usmList, &Message->ListEntry);
-                  break;
-               }
-               Entry = Entry->Flink;
-            }
-
-            WARN("MsqSendMessage timed out 2 Status %lx\n", WaitStatus);
-            break;
+            while (co_MsqDispatchOneSentMessage(pti))
+               ;
          }
-         // Receiving thread passed on and left us hanging with issues still pending.
-         else if (WaitStatus == STATUS_WAIT_2)
-         {
-            ERR("NB Receiving Thread woken up dead!\n");
-            Message->flags |= SMF_RECEIVERDIED;
-            break;
-         }
-
-         if (WaitStatus == STATUS_USER_APC) break;
-
-         while (co_MsqDispatchOneSentMessage(pti))
-            ;
       } while (WaitStatus == STATUS_WAIT_1);
+   }
+
+   Result = Message->lResult;
+   MsqFinishSynchronousSend(Message);
+
+   if (WaitStatus == STATUS_WAIT_0 || (Block && WaitStatus != STATUS_USER_APC))
+   {
+      while (co_MsqDispatchOneSentMessage(pti))
+         ;
    }
 
    // Count is nil, restore swapping of the stack.
@@ -1318,32 +1331,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
      // The current thread is dying!
      TRACE("User APC\n");
 
-     // The Message will be on the Trouble list until Thread cleanup.
-     Message->flags |= SMF_SENDERDIED;
-
      co_IntDeliverUserAPC();
      ERR("User APC Returned\n"); // Should not see this message.
    }
 
    // Force this thread to wake up for the next go around.
    KeSetEvent(pti->pEventQueueServer, IO_NO_INCREMENT, FALSE);
-
-   Result = Message->lResult;
-
-   // Determine whether this message is being processed or not.
-   if ((Message->flags & (SMF_RECEIVERBUSY|SMF_RECEIVEDMESSAGE)) != SMF_RECEIVEDMESSAGE)
-   {
-      Message->flags |= SMF_RECEIVERFREE;
-   }
-
-   if (!(Message->flags & SMF_RECEIVERFREE))
-   {
-      TRACE("Sender Freeing Message %p ptirec %p bit %d list empty %d\n",Message,ptirec,!!(ptirec->pcti->fsChangeBits & QS_SENDMESSAGE),IsListEmpty(&ptirec->SentMessagesListHead));
-      // Make it to this point, the message was received.
-      FreeUserMessage(Message);
-   }
-
-   pti->pusmSent = SaveMsg;
 
    TRACE("MSM Allocation Count %d Status %lx Result %d\n",SendMsgCount,WaitStatus,Result);
 
@@ -2320,6 +2313,11 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
 
    TRACE("MsqCleanupThreadMsgs %p\n",pti);
 
+   while (pti->pusmSent)
+   {
+      MsqFinishSynchronousSend(pti->pusmSent);
+   }
+
    // Clear it all out.
    if (pti->pcti)
    {
@@ -2359,10 +2357,10 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
 
       ERR("Thread Cleanup Sent Messages %p\n",CurrentSentMessage);
 
-      /* wake the sender's thread */
       if (CurrentSentMessage->pkCompletionEvent != NULL)
       {
-         KeSetEvent(CurrentSentMessage->pkCompletionEvent, IO_NO_INCREMENT, FALSE);
+         MsqCancelSynchronousReceive(CurrentSentMessage);
+         continue;
       }
 
       if (CurrentSentMessage->HasPackedLParam)
@@ -2388,6 +2386,12 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
 
          if ( pti == CurrentSentMessage->ptiReceiver )
          {
+            if (CurrentSentMessage->pkCompletionEvent != NULL)
+            {
+               MsqCancelSynchronousReceive(CurrentSentMessage);
+               continue;
+            }
+
             if (CurrentSentMessage->HasPackedLParam)
             {
                if (CurrentSentMessage->Msg.lParam)
