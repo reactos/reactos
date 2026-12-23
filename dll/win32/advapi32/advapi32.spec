@@ -683,7 +683,7 @@
 @ stdcall -version=0x502 UpdateTraceW(double wstr ptr) ntdll.EtwUpdateTraceW
 @ stdcall -version=0x600+ UpdateTraceW(double wstr ptr) EtwUpdateTraceW
 @ stub WdmWmiServiceMain
-@ stub WmiCloseBlock
+@ stdcall WmiCloseBlock(ptr)
 @ stub WmiCloseTraceWithCursor
 @ stub WmiConvertTimestamp
 @ stub WmiDevInstToInstanceNameA
@@ -703,13 +703,13 @@
 @ stdcall -stub -version=0x600+ WmiNotificationRegistrationA(ptr long ptr long long) # EtwNotificationRegistrationA
 @ stdcall -version=0x502 WmiNotificationRegistrationW(ptr long ptr long long) ntdll.EtwNotificationRegistrationW
 @ stdcall -stub -version=0x600+ WmiNotificationRegistrationW(ptr long ptr long long) # EtwNotificationRegistrationW
-@ stub WmiOpenBlock
+@ stdcall WmiOpenBlock(ptr long ptr)
 @ stub WmiOpenTraceWithCursor
 @ stub WmiParseTraceEvent
-@ stub WmiQueryAllDataA
+@ stdcall WmiQueryAllDataA(ptr ptr ptr)
 @ stub WmiQueryAllDataMultipleA
 @ stub WmiQueryAllDataMultipleW
-@ stub WmiQueryAllDataW
+@ stdcall WmiQueryAllDataW(ptr ptr ptr)
 @ stub WmiQueryGuidInformation
 @ stub WmiQuerySingleInstanceA
 @ stub WmiQuerySingleInstanceMultipleA

@@ -35,3 +35,20 @@
 #define IOCTL_WMI_58 CTL_CODE(FILE_DEVICE_UNKNOWN, 0x58, METHOD_BUFFERED, FILE_READ_ACCESS) // 0x224160
 #define IOCTL_WMI_59 CTL_CODE(FILE_DEVICE_UNKNOWN, 0x59, METHOD_BUFFERED, FILE_READ_ACCESS) // 0x224164
 #define IOCTL_WMI_5a CTL_CODE(FILE_DEVICE_UNKNOWN, 0x5a, METHOD_BUFFERED, FILE_WRITE_ACCESS) // 0x228168
+
+/* Shared by the three open IOCTLs, the output replaces the access mask with the handle */
+typedef struct _WMI_OPEN_DATA_BLOCK_REQUEST
+{
+    POBJECT_ATTRIBUTES ObjectAttributes;
+    ACCESS_MASK DesiredAccess;
+    union
+    {
+        HANDLE Handle;
+        ULONG64 Handle64;
+    };
+} WMI_OPEN_DATA_BLOCK_REQUEST, *PWMI_OPEN_DATA_BLOCK_REQUEST;
+
+/* Windows wants room for one OFFSETINSTANCEDATAANDLENGTH, even for fixed size instances */
+#define WMIP_MIN_ALL_DATA_SIZE \
+    ALIGN_UP_BY(FIELD_OFFSET(WNODE_ALL_DATA, OffsetInstanceDataAndLength) + \
+                sizeof(OFFSETINSTANCEDATAANDLENGTH), sizeof(ULONG64))
