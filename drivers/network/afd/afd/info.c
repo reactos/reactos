@@ -265,11 +265,7 @@ AfdGetSockName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                                                 : FCB->AddressFile.Object,
                                               TDI_QUERY_ADDRESS_INFO,
                                               Mdl );
-        }
-
-        /* Check if MmProbeAndLockPages or TdiQueryInformation failed and
-         * clean up Mdl */
-        if (!NT_SUCCESS(Status) && Irp->MdlAddress != Mdl)
+        } else
             IoFreeMdl(Mdl);
     } else
         Status = STATUS_INSUFFICIENT_RESOURCES;
