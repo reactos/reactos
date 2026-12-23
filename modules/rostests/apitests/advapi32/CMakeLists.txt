@@ -19,7 +19,8 @@ list(APPEND SOURCE
     ServiceArgs.c
     ServiceEnv.c
     ServiceNetwork.c
-    svchlp.c)
+    svchlp.c
+    WmiDataBlock.c)
 
 list(APPEND PCH_SKIP_SOURCE
     testlist.c)
