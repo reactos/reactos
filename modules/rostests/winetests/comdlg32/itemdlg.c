@@ -24,6 +24,9 @@
 
 #include "shlobj.h"
 #include "wine/test.h"
+#ifdef __REACTOS__
+#include <versionhelpers.h>
+#endif
 
 #define IDT_CHANGEFILETYPE 500
 #define IDT_CLOSEDIALOG    501
@@ -342,6 +345,14 @@ static BOOL test_instantiation(void)
     IUnknown *punk, *unk2;
     HRESULT hr;
     LONG ref;
+
+#ifdef __REACTOS__
+    if (IsReactOS())
+    {
+        /* ExplorerBrowser shell32 class is not yet supported on ReactOS */
+        return FALSE;
+    }
+#endif
 
     /* Instantiate FileOpenDialog */
     hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,

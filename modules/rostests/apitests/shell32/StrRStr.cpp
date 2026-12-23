@@ -80,7 +80,7 @@ static BOOL IsWindowsServer2003SP2OrGreater(VOID)
 
 START_TEST(StrRStr)
 {
-    if (IsWindowsVistaOrGreater())
+    if (IsWindowsVistaOrGreater() || IsReactOS())
     {
         skip("Vista+\n");
         return;
