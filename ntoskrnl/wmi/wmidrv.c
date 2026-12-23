@@ -135,14 +135,21 @@ WmipCaptureGuidObjectAttributes(
                      sizeof(PVOID));
         *CapuredObjectAttributes = *GuidObjectAttributes;
 
+        if (!CapuredObjectAttributes->ObjectName)
+        {
+            _SEH2_YIELD(return STATUS_INVALID_PARAMETER);
+        }
+
         /* Probe and copy the object name UNICODE_STRING */
         ProbeForRead(CapuredObjectAttributes->ObjectName,
                      sizeof(UNICODE_STRING),
                      sizeof(PVOID));
         *CapturedObjectName = *CapuredObjectAttributes->ObjectName;
 
-        /* Check if the object name has the expected length */
-        if (CapturedObjectName->Length != 45 * sizeof(WCHAR))
+        /* GUID objects take no caller security, and the name must have the expected length */
+        if (CapuredObjectAttributes->SecurityDescriptor ||
+            CapuredObjectAttributes->SecurityQualityOfService ||
+            (CapturedObjectName->Length != 45 * sizeof(WCHAR)))
         {
             _SEH2_YIELD(return STATUS_INVALID_PARAMETER);
         }
@@ -154,6 +161,7 @@ WmipCaptureGuidObjectAttributes(
         RtlCopyMemory(ObjectNameBuffer,
                       CapturedObjectName->Buffer,
                       CapturedObjectName->Length);
+        ObjectNameBuffer[45] = UNICODE_NULL;
 
         /* Fix pointers */
         CapturedObjectName->Buffer = ObjectNameBuffer;
