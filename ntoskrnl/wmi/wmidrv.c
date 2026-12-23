@@ -71,7 +71,6 @@ typedef struct _WMI_SET_MARK
 
 PDEVICE_OBJECT WmipServiceDeviceObject;
 PDEVICE_OBJECT WmipAdminDeviceObject;
-FAST_IO_DISPATCH WmipFastIoDispatch;
 
 
 /* FUNCTIONS *****************************************************************/
@@ -93,26 +92,6 @@ WmipOpenCloseCleanup(
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-WmiTraceEvent(
-    PVOID InputBuffer,
-    KPROCESSOR_MODE PreviousMode)
-{
-    UNIMPLEMENTED_DBGBREAK();
-    return STATUS_SUCCESS;
-}
-
-static
-NTSTATUS
-WmiTraceUserMessage(
-    PVOID InputBuffer,
-    ULONG InputBufferLength)
-{
-    UNIMPLEMENTED_DBGBREAK();
     return STATUS_SUCCESS;
 }
 
@@ -564,50 +543,6 @@ WmipShutdown(
     return STATUS_SUCCESS;
 }
 
-_Function_class_(FAST_IO_DEVICE_CONTROL)
-_IRQL_requires_same_
-BOOLEAN
-NTAPI
-WmipFastIoDeviceControl(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ BOOLEAN Wait,
-    _In_opt_ PVOID InputBuffer,
-    _In_ ULONG InputBufferLength,
-    _Out_opt_ PVOID OutputBuffer,
-    _In_ ULONG OutputBufferLength,
-    _In_ ULONG IoControlCode,
-    _Out_ PIO_STATUS_BLOCK IoStatus,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    PAGED_CODE();
-
-    if (IoControlCode == IOCTL_WMI_TRACE_EVENT)
-    {
-        if (InputBufferLength < 0x30)
-        {
-            DPRINT1("Buffer too small\n");
-            return FALSE;
-        }
-
-        IoStatus->Status = WmiTraceEvent(InputBuffer, ExGetPreviousMode());
-        return TRUE;
-    }
-    else if (IoControlCode == IOCTL_WMI_TRACE_USER_MESSAGE)
-    {
-        if (InputBufferLength < 0x30)
-        {
-            DPRINT1("Buffer too small\n");
-            return FALSE;
-        }
-
-        IoStatus->Status = WmiTraceUserMessage(InputBuffer, InputBufferLength);
-        return TRUE;
-    }
-
-    DPRINT1("Invalid io control code for fast dispatch: 0x%lx\n", IoControlCode);
-    return FALSE;
-}
-
 NTSTATUS
 NTAPI
 WmipDockUndockEventCallback(
@@ -690,12 +625,6 @@ WmipDriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = WmipOpenCloseCleanup;
     DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipSystemControl;
     DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdown;
-
-    /* Initialize fast dispatch */
-    RtlZeroMemory(&WmipFastIoDispatch, sizeof(WmipFastIoDispatch));
-    WmipFastIoDispatch.SizeOfFastIoDispatch = sizeof(WmipFastIoDispatch);
-    WmipFastIoDispatch.FastIoDeviceControl = WmipFastIoDeviceControl;
-    DriverObject->FastIoDispatch = &WmipFastIoDispatch;
 
     /* Register the WMI service device */
     IoWMIRegistrationControl(WmipServiceDeviceObject, WMIREG_ACTION_REGISTER);
