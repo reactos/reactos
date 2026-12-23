@@ -56,6 +56,26 @@ WINE_DEFAULT_DEBUG_CHANNEL(globalmem);
  *	Handle of heap: Success
  *	NULL: Failure
  */
+#ifdef __REACTOS__
+HANDLE
+WINAPI
+HeapCreate(
+    _In_ DWORD Flags,
+    _In_ SIZE_T InitialSize,
+    _In_ SIZE_T MaximumSize)
+{
+    HANDLE Heap;
+
+    if (MaximumSize == 0)
+        Flags |= HEAP_GROWABLE;
+
+    Heap = RtlCreateHeap(Flags, NULL, MaximumSize, InitialSize, NULL, NULL);
+    if (!Heap)
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+
+    return Heap;
+}
+#else
 HANDLE WINAPI HeapCreate(
                 DWORD flags,       /* [in] Heap allocation flag */
                 SIZE_T initialSize, /* [in] Initial heap size */
@@ -67,6 +87,7 @@ HANDLE WINAPI HeapCreate(
     if (!ret) SetLastError( ERROR_NOT_ENOUGH_MEMORY );
     return ret;
 }
+#endif
 
 
 /***********************************************************************
