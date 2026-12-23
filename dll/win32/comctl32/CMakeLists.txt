@@ -8,7 +8,8 @@ add_definitions(
 remove_definitions(-D_WIN32_WINNT=0x502 -DWINVER=0x502)
 add_definitions(-D_WIN32_WINNT=0x600 -DWINVER=0x600)
 
-spec2def(comctl32.dll comctl32.spec ADD_IMPORTLIB)
+configure_file(comctl32.spec comctl32.spec @ONLY)
+spec2def(comctl32.dll ${CMAKE_CURRENT_BINARY_DIR}/comctl32.spec ADD_IMPORTLIB)
 
 if(MSVC)
 
@@ -63,7 +64,7 @@ endif()
 set_module_type(comctl32 win32dll UNICODE)
 target_link_libraries(comctl32 uuid wine wine_dll_version ${PSEH_LIB} oldnames)
 add_delay_importlibs(comctl32 winmm)
-add_importlibs(comctl32 user32 gdi32 advapi32 usp10 imm32 msvcrt kernelbase_ros kernel32_vista ntdll)
+add_importlibs(comctl32 user32 gdi32 advapi32 usp10 imm32 msvcrt kernelbase ntdll)
 add_pch(comctl32 precomp.h "${PCH_SKIP_SOURCE}")
 add_cd_file(TARGET comctl32 DESTINATION reactos/system32 FOR all)
 

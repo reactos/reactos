@@ -8,7 +8,8 @@ add_definitions(
 remove_definitions(-D_WIN32_WINNT=0x502 -DWINVER=0x502)
 add_definitions(-D_WIN32_WINNT=0x600 -DWINVER=0x600 -D__WINE_COMCTL32_VERSION=6)
 
-spec2def(comctl32_v6.dll comctl32_v6.spec ADD_IMPORTLIB)
+configure_file(comctl32_v6.spec comctl32_v6.spec @ONLY)
+spec2def(comctl32_v6.dll ${CMAKE_CURRENT_BINARY_DIR}/comctl32_v6.spec ADD_IMPORTLIB)
 
 include_directories(${REACTOS_SOURCE_DIR}/dll/win32/comctl32)
 
@@ -72,7 +73,7 @@ endif()
 set_module_type(comctl32_v6 win32dll UNICODE)
 target_link_libraries(comctl32_v6 uuid wine wine_dll_version ${PSEH_LIB} oldnames)
 add_delay_importlibs(comctl32_v6 oleacc oleaut32 winmm uxtheme uxtheme_ros)
-add_importlibs(comctl32_v6 user32 gdi32 advapi32 usp10 imm32 msvcrt kernelbase_ros kernel32_vista ntdll)
+add_importlibs(comctl32_v6 user32 gdi32 advapi32 usp10 imm32 msvcrt kernelbase ntdll)
 set_target_properties(comctl32_v6 PROPERTIES OUTPUT_NAME "comctl32" PDB_NAME "comctl32_v6" COMPILE_PDB_NAME "comctl32_v6")
 add_pch(comctl32_v6 precomp.h "${PCH_SKIP_SOURCE}")
 
