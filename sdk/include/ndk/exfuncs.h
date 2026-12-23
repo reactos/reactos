@@ -382,6 +382,17 @@ NtQueryInstallUILanguage(
 NTSYSCALLAPI
 NTSTATUS
 NTAPI
+NtQueryLicenseValue(
+    _In_ PCUNICODE_STRING ValueName,
+    _Out_opt_ PULONG Type,
+    _Out_writes_bytes_to_opt_(DataSize, *ResultDataSize) PVOID Data,
+    _In_ ULONG DataSize,
+    _Out_ PULONG ResultDataSize
+);
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
 NtQueryMutant(
     _In_ HANDLE MutantHandle,
     _In_ MUTANT_INFORMATION_CLASS MutantInformationClass,
