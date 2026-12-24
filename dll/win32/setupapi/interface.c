@@ -20,6 +20,7 @@
  */
 
 #include "setupapi_private.h"
+#undef CreateSymbolicLink
 
 /* Unicode constants */
 static const WCHAR AddInterface[]  = {'A','d','d','I','n','t','e','r','f','a','c','e',0};
