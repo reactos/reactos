@@ -34,9 +34,6 @@ static BOOLEAN LastCloseNotify = FALSE;
 
 extern BOOL WINAPI IsDebuggerPresent(VOID);
 
-/* Console Input facilities */
-HANDLE InputWaitHandle = INVALID_HANDLE_VALUE;
-
 #define EXENAME_LENGTH (255 + 1)
 static RTL_CRITICAL_SECTION ExeNameLock;
 static BOOLEAN ExeNameInitialized;
@@ -653,7 +650,7 @@ HANDLE
 WINAPI
 GetConsoleInputWaitHandle(VOID)
 {
-    return InputWaitHandle;
+    return KernelBaseGetGlobalData()->ConsoleWaitHandle;
 }
 
 
@@ -1393,7 +1390,7 @@ AllocConsole(VOID)
     {
         /* Set up the handles */
         SetUpHandles(&ConsoleStartInfo);
-        InputWaitHandle = ConsoleStartInfo.InputWaitHandle;
+        KernelBaseGetGlobalData()->ConsoleWaitHandle = ConsoleStartInfo.InputWaitHandle;
 
         /* Initialize Console Ctrl Handling */
         InitializeCtrlHandling();
@@ -1452,8 +1449,8 @@ FreeConsole(VOID)
     NtCurrentPeb()->ProcessParameters->ConsoleHandle = NULL;
 
     /* Close the associated input handle */
-    CloseHandle(InputWaitHandle);
-    InputWaitHandle = INVALID_HANDLE_VALUE;
+    CloseHandle(KernelBaseGetGlobalData()->ConsoleWaitHandle);
+    KernelBaseGetGlobalData()->ConsoleWaitHandle = INVALID_HANDLE_VALUE;
 
 Quit:
     RtlLeaveCriticalSection(&ConsoleLock);
@@ -2678,7 +2675,7 @@ AttachConsole(DWORD dwProcessId)
     {
         /* Set up the handles */
         SetUpHandles(&ConsoleStartInfo);
-        InputWaitHandle = ConsoleStartInfo.InputWaitHandle;
+        KernelBaseGetGlobalData()->ConsoleWaitHandle = ConsoleStartInfo.InputWaitHandle;
 
         /* Initialize Console Ctrl Handling */
         InitializeCtrlHandling();

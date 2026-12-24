@@ -248,7 +248,7 @@ HANDLE
 WINAPI
 GetConsoleInputWaitHandle(VOID)
 {
-    return GetStdHandle(STD_INPUT_HANDLE);
+    return kernelbase_global_data->ConsoleWaitHandle;
 }
 
 /*

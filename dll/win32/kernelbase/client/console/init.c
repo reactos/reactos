@@ -23,7 +23,6 @@
 
 RTL_CRITICAL_SECTION ConsoleLock;
 BOOLEAN ConsoleInitialized = FALSE;
-extern HANDLE InputWaitHandle;
 static volatile LONG g_bConsoleIMEStartingUp = FALSE; // We use interlock, so LONG
 
 static const PWSTR DefaultConsoleTitle = L"ReactOS Console";
@@ -731,7 +730,7 @@ ConDllInitialize(IN ULONG Reason,
         if (Parameters->ConsoleHandle == NULL)
             SetUpHandles(&ConnectInfo.ConsoleStartInfo);
 
-        InputWaitHandle = ConnectInfo.ConsoleStartInfo.InputWaitHandle;
+        KernelBaseGetGlobalData()->ConsoleWaitHandle = ConnectInfo.ConsoleStartInfo.InputWaitHandle;
 
         /* Sync the current thread's LangId with the console's one */
         SetTEBLangID();

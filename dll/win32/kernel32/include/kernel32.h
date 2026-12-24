@@ -37,6 +37,7 @@
 
 #include "wine/unicode.h"
 #include "baseheap.h"
+#include "../../kernelbase/include/shared.h"
 
 #define MAGIC(c1,c2,c3,c4)  ((c1) + ((c2)<<8) + ((c3)<<16) + ((c4)<<24))
 
@@ -152,15 +153,6 @@ extern BOOLEAN BaseRunningInServerProcess;
 VOID
 NTAPI
 BaseDllInitializeMemoryManager(VOID);
-
-/* not compatible with windows, copied from wine */
-struct kernelbase_global_data
-{
-    struct mem_entry *mem_entries;
-    struct mem_entry *mem_entries_end;
-};
-
-void *WINAPI KernelBaseGetGlobalData(void);
 
 extern struct kernelbase_global_data *kernelbase_global_data;
 extern SYSTEM_INFO SystemInfo;

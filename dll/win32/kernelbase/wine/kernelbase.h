@@ -26,6 +26,7 @@
 
 #ifdef __REACTOS__
 #include "synchacks.h"
+#include "../include/shared.h"
 #endif
 
 
