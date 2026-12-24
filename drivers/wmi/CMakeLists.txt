@@ -8,5 +8,6 @@ list(APPEND SOURCE
 
 add_library(wmilib MODULE ${SOURCE})
 set_module_type(wmilib kernelmodedriver ENTRYPOINT 0)
-add_importlibs(wmilib ntoskrnl)
+target_link_libraries(wmilib memcmp)
+add_importlibs(wmilib ntoskrnl hal)
 add_cd_file(TARGET wmilib DESTINATION reactos/system32/drivers NO_CAB FOR all)
