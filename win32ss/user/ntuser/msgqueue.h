@@ -39,6 +39,7 @@ typedef struct _USER_SENT_MESSAGE
 
 #define SMF_RECEIVERFREE    0x00000008
 #define SMF_RECEIVEDMESSAGE 0x00000010
+#define SMF_ALLOWEARLYREPLY 0x00000020
 #define SMF_RECEIVERBUSY    0x00004000
 
 typedef struct _USER_MESSAGE_QUEUE
@@ -142,7 +143,7 @@ BOOL FASTCALL MsqIsHung(PTHREADINFO pti, DWORD TimeOut);
 VOID CALLBACK HungAppSysTimerProc(HWND,UINT,UINT_PTR,DWORD);
 NTSTATUS FASTCALL co_MsqSendMessage(PTHREADINFO ptirec,
            HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam,
-           UINT uTimeout, BOOL Block, INT HookMessage, ULONG_PTR *uResult);
+           UINT uTimeout, BOOL Block, INT HookMessage, BOOLEAN AllowEarlyReply, ULONG_PTR *uResult);
 PUSER_MESSAGE FASTCALL
 MsqPrepareMessage(
     _In_ PTHREADINFO Thread,
@@ -197,13 +198,14 @@ VOID FASTCALL MsqDecPaintCountQueue(PTHREADINFO);
 LRESULT FASTCALL co_IntSendMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
 LRESULT FASTCALL co_IntPostOrSendMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
 LRESULT FASTCALL
-co_IntSendMessageTimeout(HWND hWnd,
-                      UINT Msg,
-                      WPARAM wParam,
-                      LPARAM lParam,
-                      UINT uFlags,
-                      UINT uTimeout,
-                      ULONG_PTR *uResult);
+co_IntSendMessageTimeout(
+    _In_ HWND hWnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT uFlags,
+    _In_ UINT uTimeout,
+    _Out_opt_ ULONG_PTR *uResult);
 
 BOOL FASTCALL UserSendNotifyMessage( HWND hWnd,UINT Msg,WPARAM wParam,LPARAM lParam );
 LRESULT FASTCALL co_IntSendMessageNoWait(HWND hWnd,

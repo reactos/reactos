@@ -284,7 +284,7 @@ NtUserGetThreadState(
            ret = ISMEX_NOSEND;
            if (Message)
            {
-             if (Message->ptiSender)
+             if (Message->pkCompletionEvent)
                 ret = ISMEX_SEND;
              else
              {

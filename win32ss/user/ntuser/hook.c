@@ -302,7 +302,8 @@ co_IntCallLowLevelHook(PHOOK Hook,
                                 uTimeout,
                                 Block,
                                 MSQ_ISHOOK,
-                               &uResult);
+                                FALSE,
+                                &uResult);
     if (!NT_SUCCESS(Status))
     {
        ERR("Error Hook Call SendMsg. %d Status: 0x%x\n", Hook->HookId, Status);

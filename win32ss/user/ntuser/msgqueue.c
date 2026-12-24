@@ -1147,6 +1147,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
                   UINT uTimeout,
                   BOOL Block,
                   INT HookMessage,
+                  BOOLEAN AllowEarlyReply,
                   ULONG_PTR *uResult)
 {
    PTHREADINFO pti;
@@ -1243,6 +1244,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    ObReferenceObject(Message->ReceiverThread);
    Message->HookMessage = HookMessage;
    Message->QS_Flags = QS_SENDMESSAGE;
+   if (AllowEarlyReply)
+   {
+      Message->flags |= SMF_ALLOWEARLYREPLY;
+   }
 
    Message->PreviousSend = pti->pusmSent;
    pti->pusmSent = Message;
@@ -2822,11 +2827,14 @@ co_MsqReplyMessage( LRESULT lResult )
    if (Message->QS_Flags & QS_SMRESULT) return FALSE;
 
    //     SendMessageXxx  || Callback msg and not a notify msg
-   if (Message->ptiSender || Message->CompletionCallback)
+   if (Message->pkCompletionEvent || Message->CompletionCallback)
    {
       Message->lResult = lResult;
       Message->QS_Flags |= QS_SMRESULT;
-   // See co_MsqDispatchOneSentMessage, change bits already accounted for and cleared and this msg is going away..
+      if ((Message->flags & SMF_ALLOWEARLYREPLY) && Message->ptiSender)
+      {
+         KeSetEvent(Message->pkCompletionEvent, GUI_QUEUE_WAKE_INCREMENT, FALSE);
+      }
    }
    return TRUE;
 }

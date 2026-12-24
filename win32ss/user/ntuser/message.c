@@ -1541,7 +1541,8 @@ co_IntSendMessageTimeoutSingle( HWND hWnd,
                                 LPARAM lParam,
                                 UINT uFlags,
                                 UINT uTimeout,
-                                ULONG_PTR *uResult )
+                                ULONG_PTR *uResult,
+                                BOOLEAN AllowEarlyReply )
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PWND Window;
@@ -1694,6 +1695,7 @@ co_IntSendMessageTimeoutSingle( HWND hWnd,
                                     uTimeout,
                                     (uFlags & SMTO_BLOCK),
                                     MSQ_NORMAL,
+                                    AllowEarlyReply,
                                     uResult );
     }
     while ((Status == STATUS_TIMEOUT) &&
@@ -1731,14 +1733,17 @@ Cleanup:
     return Ret;
 }
 
-LRESULT FASTCALL
-co_IntSendMessageTimeout( HWND hWnd,
-                          UINT Msg,
-                          WPARAM wParam,
-                          LPARAM lParam,
-                          UINT uFlags,
-                          UINT uTimeout,
-                          ULONG_PTR *uResult )
+static
+LRESULT
+co_IntSendMessageTimeoutInternal(
+    _In_ HWND hWnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT uFlags,
+    _In_ UINT uTimeout,
+    _Out_opt_ ULONG_PTR *uResult,
+    _In_ BOOLEAN AllowEarlyReply)
 {
     PWND DesktopWindow;
     HWND *Children;
@@ -1746,7 +1751,7 @@ co_IntSendMessageTimeout( HWND hWnd,
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
-        return co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult);
+        return co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult, AllowEarlyReply);
     }
 
     if (!is_message_broadcastable(Msg)) return TRUE;
@@ -1761,7 +1766,7 @@ co_IntSendMessageTimeout( HWND hWnd,
     if (hWnd != HWND_TOPMOST)
     {
        /* Send message to the desktop window too! */
-       co_IntSendMessageTimeoutSingle(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam, uFlags, uTimeout, uResult);
+       co_IntSendMessageTimeoutSingle(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam, uFlags, uTimeout, uResult, FALSE);
     }
 
     Children = IntWinListChildren(DesktopWindow);
@@ -1779,12 +1784,25 @@ co_IntSendMessageTimeout( HWND hWnd,
              pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
            continue;
 
-        co_IntSendMessageTimeoutSingle(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult);
+        co_IntSendMessageTimeoutSingle(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult, FALSE);
     }
 
     ExFreePoolWithTag(Children, USERTAG_WINDOWLIST);
 
     return (LRESULT) TRUE;
+}
+
+LRESULT FASTCALL
+co_IntSendMessageTimeout(
+    _In_ HWND hWnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT uFlags,
+    _In_ UINT uTimeout,
+    _Out_opt_ ULONG_PTR *uResult)
+{
+    return co_IntSendMessageTimeoutInternal(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult, FALSE);
 }
 
 LRESULT FASTCALL
@@ -2018,7 +2036,7 @@ co_IntPostOrSendMessage( HWND hWnd,
     }
     else
     {
-        if ( !co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, SMTO_NORMAL, 0, &Result) )
+        if ( !co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, SMTO_NORMAL, 0, &Result, FALSE) )
         {
             Result = 0;
         }
@@ -2041,6 +2059,7 @@ co_IntDoSendMessage( HWND hWnd,
     MSG UserModeMsg, KernelModeMsg;
     PMSGMEMORY MsgMemoryEntry;
     PTHREADINFO ptiSendTo;
+    BOOLEAN AllowEarlyReply = FALSE;
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
@@ -2074,6 +2093,9 @@ co_IntDoSendMessage( HWND hWnd,
           EngSetLastError(ERROR_INVALID_PARAMETER);
           return (dsm ? 0 : -1);
        }
+
+       /* Until Win32k finishes copying message parameters */
+       AllowEarlyReply = Window && Msg >= WM_USER && Msg <= WM_MAXIMUM && !MsgMemoryEntry;
     }
     else
     {
@@ -2085,20 +2107,29 @@ co_IntDoSendMessage( HWND hWnd,
 
     if (!dsm)
     {
-       Result = co_IntSendMessage( KernelModeMsg.hwnd,
-                                   KernelModeMsg.message,
-                                   KernelModeMsg.wParam,
-                                   KernelModeMsg.lParam );
+       ULONG_PTR MessageResult = 0;
+       LRESULT Sent;
+
+       Sent = co_IntSendMessageTimeoutInternal(KernelModeMsg.hwnd,
+                                               KernelModeMsg.message,
+                                               KernelModeMsg.wParam,
+                                               KernelModeMsg.lParam,
+                                               SMTO_NORMAL,
+                                               0,
+                                               &MessageResult,
+                                               AllowEarlyReply);
+       Result = Sent ? (LRESULT)MessageResult : 0;
     }
     else
     {
-       Result = co_IntSendMessageTimeout( KernelModeMsg.hwnd,
-                                          KernelModeMsg.message,
-                                          KernelModeMsg.wParam,
-                                          KernelModeMsg.lParam,
-                                          dsm->uFlags,
-                                          dsm->uTimeout,
-                                         &dsm->Result );
+       Result = co_IntSendMessageTimeoutInternal(KernelModeMsg.hwnd,
+                                                 KernelModeMsg.message,
+                                                 KernelModeMsg.wParam,
+                                                 KernelModeMsg.lParam,
+                                                 dsm->uFlags,
+                                                 dsm->uTimeout,
+                                                 &dsm->Result,
+                                                 AllowEarlyReply);
     }
 
     if (!Window || ptiSendTo )
