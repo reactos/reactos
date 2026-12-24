@@ -1751,18 +1751,6 @@ UacpiNtIrqPreprocessEntry(
     if (!State->Entry || !State->Entry->PhysicalDeviceObject)
         return STATUS_SUCCESS;
 
-    /* Tag the triggering so UacpiNtIrqShareableRange can tell the two apart */
-    State->RangeAttributes &= ~(UACPINT_RANGE_LEVEL | UACPINT_RANGE_LATCHED);
-    if (State->Alternatives &&
-        (State->Alternatives->Descriptor->Flags & CM_RESOURCE_INTERRUPT_LATCHED))
-    {
-        State->RangeAttributes |= UACPINT_RANGE_LATCHED;
-    }
-    else
-    {
-        State->RangeAttributes |= UACPINT_RANGE_LEVEL;
-    }
-
     if (State->Flags & ARBITER_STATE_FLAG_BOOT)
         return STATUS_SUCCESS;
 
@@ -2044,6 +2032,13 @@ UacpiNtIrqAddAllocation(
     _In_ PARBITER_INSTANCE Arbiter,
     _Inout_ PARBITER_ALLOCATION_STATE State)
 {
+    /* The placed alternative decides, a latched message can fall back to a level line */
+    State->RangeAttributes &= ~(UACPINT_RANGE_LEVEL | UACPINT_RANGE_LATCHED);
+    if (State->CurrentAlternative->Descriptor->Flags & CM_RESOURCE_INTERRUPT_LATCHED)
+        State->RangeAttributes |= UACPINT_RANGE_LATCHED;
+    else
+        State->RangeAttributes |= UACPINT_RANGE_LEVEL;
+
     if ((State->Flags & ARBITER_STATE_FLAG_BOOT) &&
         State->Entry &&
         State->Entry->PhysicalDeviceObject &&
