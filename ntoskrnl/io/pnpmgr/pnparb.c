@@ -4520,8 +4520,9 @@ IopAssignResourcesToSubtree(
             ExFreePoolWithTag(Requests, TAG_IO_ARBITER);
         }
 
+        /* Filled in under the device tree spinlock */
         Capacity = Count;
-        Requests = ExAllocatePoolZero(PagedPool, Capacity * sizeof(*Requests), TAG_IO_ARBITER);
+        Requests = ExAllocatePoolZero(NonPagedPool, Capacity * sizeof(*Requests), TAG_IO_ARBITER);
         if (Requests == NULL)
             return;
     }
