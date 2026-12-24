@@ -206,4 +206,193 @@ HANDLE WINAPI CreateActCtxW(PCACTCTXW pActCtx)
     return hActCtx;
 }
 
+/*
+ * @implemented
+ */
+BOOL
+WINAPI
+QueryActCtxW(IN DWORD dwFlags,
+             IN HANDLE hActCtx,
+             IN PVOID pvSubInstance,
+             IN ULONG ulInfoClass,
+             IN PVOID pvBuffer,
+             IN SIZE_T cbBuffer,
+             IN OUT SIZE_T *pcbWrittenOrRequired OPTIONAL)
+{
+    ULONG NativeFlags = 0;
+    NTSTATUS Status;
+
+    /* Assume failure */
+    if (pcbWrittenOrRequired) *pcbWrittenOrRequired = 0;
+
+    /* Check if native flags were passed in to the Win32 function */
+    switch (dwFlags & 3)
+    {
+        case RTL_QUERY_ACTIVATION_CONTEXT_FLAG_USE_ACTIVE_ACTIVATION_CONTEXT:
+            dwFlags |= QUERY_ACTCTX_FLAG_USE_ACTIVE_ACTCTX;
+            break;
+        case RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_HMODULE:
+            dwFlags |= QUERY_ACTCTX_FLAG_ACTCTX_IS_HMODULE;
+            break;
+        case (RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_ADDRESS - 1): // Yep, not sure why
+            dwFlags |= QUERY_ACTCTX_FLAG_ACTCTX_IS_ADDRESS;
+            break;
+    }
+
+    /* Now mask out the native flags */
+    dwFlags &= ~3;
+
+    /* Check if any invalid flags are left */
+    if (dwFlags & ~QUERY_ACTCTX_FLAG_VALID)
+    {
+        /* Yep, bail out */
+        DPRINT1("SXS: %s() bad flags(passed: 0x%lx, allowed: 0x%lx, bad: 0x%lx)\n",
+                __FUNCTION__,
+                dwFlags,
+                QUERY_ACTCTX_FLAG_VALID,
+                dwFlags & ~QUERY_ACTCTX_FLAG_VALID);
+        BaseSetLastNTError(STATUS_INVALID_PARAMETER_1);
+        return FALSE;
+    }
+
+    /* See if additional parameters are required */
+    switch (ulInfoClass)
+    {
+        case ActivationContextBasicInformation:
+        case ActivationContextDetailedInformation:
+        case CompatibilityInformationInActivationContext:
+        case RunlevelInformationInActivationContext:
+
+            /* Nothing to check */
+            break;
+
+        case AssemblyDetailedInformationInActivationContext:
+        case FileInformationInAssemblyOfAssemblyInActivationContext:
+
+            /* We need a subinstance for these queries*/
+            if (!pvSubInstance)
+            {
+                /* None present, bail out */
+                DPRINT1("SXS: %s() InfoClass 0x%lx requires SubInstance != NULL\n",
+                        __FUNCTION__,
+                        ulInfoClass);
+                BaseSetLastNTError(STATUS_INVALID_PARAMETER_3);
+                return FALSE;
+            }
+            break;
+
+        default:
+
+            /* Invalid class, bail out */
+            DPRINT1("SXS: %s() bad InfoClass(0x%lx)\n",
+                    __FUNCTION__,
+                    ulInfoClass);
+            BaseSetLastNTError(STATUS_INVALID_PARAMETER_2);
+            return FALSE;
+    }
+
+    /* Check if no buffer was passed in*/
+    if (!pvBuffer)
+    {
+        /* But a non-zero length was? */
+        if (cbBuffer)
+        {
+            /* This is bogus... */
+            DPRINT1("SXS: %s() (pvBuffer == NULL) && ((cbBuffer=0x%lu) != 0)\n",
+                    __FUNCTION__,
+                     cbBuffer);
+            BaseSetLastNTError(STATUS_INVALID_PARAMETER_4);
+            return FALSE;
+        }
+
+        /* But the caller doesn't want to know how big to make it? */
+        if (!pcbWrittenOrRequired)
+        {
+            /* That's bogus */
+            DPRINT1("SXS: %s() (pvBuffer == NULL) && (pcbWrittenOrRequired == NULL)\n",
+                    __FUNCTION__);
+            BaseSetLastNTError(STATUS_INVALID_PARAMETER_5);
+            return FALSE;
+        }
+    }
+
+    /* These 3 flags are mutually exclusive -- only one should be present */
+    switch (dwFlags & (QUERY_ACTCTX_FLAG_VALID & ~QUERY_ACTCTX_FLAG_NO_ADDREF))
+    {
+        /* Convert into native format */
+        case QUERY_ACTCTX_FLAG_USE_ACTIVE_ACTCTX:
+            NativeFlags = RTL_QUERY_ACTIVATION_CONTEXT_FLAG_USE_ACTIVE_ACTIVATION_CONTEXT;
+            break;
+        case QUERY_ACTCTX_FLAG_ACTCTX_IS_HMODULE:
+            NativeFlags = RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_HMODULE;
+            break;
+        case QUERY_ACTCTX_FLAG_ACTCTX_IS_ADDRESS:
+            NativeFlags = RTL_QUERY_ACTIVATION_CONTEXT_FLAG_IS_ADDRESS;
+            break;
+        case 0:
+            break;
+
+        /* More than one flag is set... */
+        default:
+            /* Bail out */
+            DPRINT1("SXS: %s(dwFlags=0x%lx) more than one flag in 0x%lx was passed\n",
+                    __FUNCTION__,
+                    dwFlags,
+                    0x1C);
+            BaseSetLastNTError(STATUS_INVALID_PARAMETER_1);
+            return FALSE;
+    }
+
+    /* Convert this last flag */
+    if (dwFlags & QUERY_ACTCTX_FLAG_NO_ADDREF)
+    {
+        NativeFlags |= RTL_QUERY_ACTIVATION_CONTEXT_FLAG_NO_ADDREF;
+    }
+
+    /* Now call the native API */
+    DPRINT("SXS: %s() Calling Native API with Native Flags %lx for Win32 Flags %lx\n",
+           __FUNCTION__,
+           NativeFlags,
+           dwFlags);
+    Status = RtlQueryInformationActivationContext(NativeFlags,
+                                                  hActCtx,
+                                                  pvSubInstance,
+                                                  ulInfoClass,
+                                                  pvBuffer,
+                                                  cbBuffer,
+                                                  pcbWrittenOrRequired);
+    if (NT_SUCCESS(Status)) return TRUE;
+
+    /* Failed, set error and return */
+    BaseSetLastNTError(Status);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+DeactivateActCtx(IN DWORD dwFlags,
+                 IN ULONG_PTR ulCookie)
+{
+    ULONG NativeFlags;
+
+    /* Check if the flags are invalid */
+    if ((dwFlags & ~DEACTIVATE_ACTCTX_FLAG_FORCE_EARLY_DEACTIVATION) != 0)
+    {
+        /* Set error and bail out */
+        BaseSetLastNTError(STATUS_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    /* Convert flags */
+    NativeFlags = 0;
+    if (dwFlags & DEACTIVATE_ACTCTX_FLAG_FORCE_EARLY_DEACTIVATION)
+    {
+        NativeFlags = RTL_DEACTIVATE_ACTIVATION_CONTEXT_FLAG_FORCE_EARLY_DEACTIVATION;
+    }
+
+    /* Call the native API -- it can never fail */
+    RtlDeactivateActivationContext(NativeFlags, ulCookie);
+    return TRUE;
+}
+
 /* EOF */
