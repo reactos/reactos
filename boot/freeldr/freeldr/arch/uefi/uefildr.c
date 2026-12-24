@@ -38,7 +38,7 @@ UefiGetCommandLine(
                                                        &LoadedImageGuid,
                                                        (VOID**)&LoadedImage);
     if (EFI_ERROR(Status) || (LoadedImage->LoadOptions == NULL))
-        return "";
+        return CommandLine;
 
     Options = LoadedImage->LoadOptions;
     Length = min(LoadedImage->LoadOptionsSize / sizeof(CHAR16),
@@ -48,8 +48,12 @@ UefiGetCommandLine(
     {
         /* Boot entries may carry binary data here, ignore it */
         if ((Options[Index] != L'\t') && ((Options[Index] < L' ') || (Options[Index] > L'~')))
-            return "";
+        {
+            Index = 0;
+            break;
+        }
 
+        /* Poor man's ANSI conversion */
         CommandLine[Index] = (CHAR)Options[Index];
     }
     CommandLine[Index] = ANSI_NULL;
