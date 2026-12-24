@@ -5,7 +5,9 @@
  * COPYRIGHT:   Copyright 2026 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
  */
 
-/* KBDTABLE_DESC.dwType */
+#pragma once
+
+/* KBDTABLE_DESC.dwType and KEYBOARD_ID.Type */
 #define KBD_TYPE_IBM_ENHANCED 4
 #define KBD_TYPE_JAPANESE     7
 #define KBD_TYPE_KOREAN       8
