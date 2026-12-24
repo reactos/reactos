@@ -3490,7 +3490,9 @@ IopArbiterReleaseOwner(
         return;
     }
 
-    IopArbiterInvoke(Interface, ArbiterActionCommitAllocation, NULL);
+    Status = IopArbiterInvoke(Interface, ArbiterActionCommitAllocation, NULL);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Arbiter failed to commit the release (Status 0x%08lx)\n", Status);
 }
 
 /**
