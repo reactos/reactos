@@ -15,8 +15,7 @@
 #include <wmistr.h>
 #include <section_attribs.h>
 
-#define NDEBUG
-#include <debug.h>
+#define TAG_WMILIB 'LimW'
 
 /* Smallest buffer that holds the header of a query for all instances */
 #define WMILIB_MIN_ALL_DATA_SIZE \
@@ -269,16 +268,54 @@ WmiCompleteRequest(
     return Status;
 }
 
+/*
+ * @implemented
+ */
 NTSTATUS
 NTAPI
-WmiFireEvent(IN PDEVICE_OBJECT DeviceObject,
-             IN LPCGUID Guid,
-             IN ULONG InstanceIndex,
-             IN ULONG EventDataSize,
-             IN PVOID EventData)
+WmiFireEvent(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ LPCGUID Guid,
+    _In_ ULONG InstanceIndex,
+    _In_ ULONG EventDataSize,
+    _In_reads_bytes_opt_(EventDataSize) PVOID EventData)
 {
-	DPRINT1("WmiLib: WmiFireEvent() unimplemented\n");
-	return STATUS_SUCCESS;
+    const ULONG DataOffset = FIELD_OFFSET(WNODE_SINGLE_INSTANCE, VariableData);
+    PWNODE_SINGLE_INSTANCE Event = NULL;
+    NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
+
+    if (!EventData)
+        EventDataSize = 0;
+
+    if (EventDataSize <= MAXULONG - DataOffset)
+        Event = ExAllocatePoolWithTag(NonPagedPool, DataOffset + EventDataSize, TAG_WMILIB);
+
+    if (Event)
+    {
+        RtlZeroMemory(Event, DataOffset);
+        Event->WnodeHeader.BufferSize = DataOffset + EventDataSize;
+        Event->WnodeHeader.ProviderId = IoWMIDeviceObjectToProviderId(DeviceObject);
+        Event->WnodeHeader.Guid = *Guid;
+        Event->WnodeHeader.Flags = WNODE_FLAG_SINGLE_INSTANCE |
+                                   WNODE_FLAG_EVENT_ITEM |
+                                   WNODE_FLAG_STATIC_INSTANCE_NAMES;
+        KeQuerySystemTime(&Event->WnodeHeader.TimeStamp);
+        Event->InstanceIndex = InstanceIndex;
+        Event->DataBlockOffset = DataOffset;
+        Event->SizeDataBlock = EventDataSize;
+        RtlCopyMemory(Event->VariableData, EventData, EventDataSize);
+
+        /* WMI frees the event only if it accepts it */
+        Status = IoWMIWriteEvent(Event);
+        if (!NT_SUCCESS(Status))
+            ExFreePoolWithTag(Event, TAG_WMILIB);
+    }
+
+    /* The event data belongs to us, even on failure */
+    if (EventData)
+        ExFreePool(EventData);
+
+    return Status;
 }
 
 /*
