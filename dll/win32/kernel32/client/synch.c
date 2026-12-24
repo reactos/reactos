@@ -47,32 +47,6 @@ RegisterWaitForSingleObject(OUT PHANDLE phNewWaitObject,
                             IN ULONG dwMilliseconds,
                             IN ULONG dwFlags)
 {
-    NTSTATUS Status;
-
-    /* Get real handle */
-    hObject = TranslateStdHandle(hObject);
-
-    /* Check for console handle */
-    if ((IsConsoleHandle(hObject)) && (VerifyConsoleIoHandle(hObject)))
-    {
-        /* Get the real wait handle */
-        hObject = GetConsoleInputWaitHandle();
-    }
-
-    /* Register the wait now */
-    Status = RtlRegisterWait(phNewWaitObject,
-                             hObject,
-                             Callback,
-                             Context,
-                             dwMilliseconds,
-                             dwFlags);
-    if (!NT_SUCCESS(Status))
-    {
-        /* Return failure */
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* All good */
-    return TRUE;
+    *phNewWaitObject = RegisterWaitForSingleObjectEx(hObject, Callback, Context, dwMilliseconds, dwFlags);
+    return !!*phNewWaitObject;
 }
