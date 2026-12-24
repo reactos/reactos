@@ -1180,7 +1180,6 @@ HANDLE WINAPI DECLSPEC_HOTPATCH CreateActCtxW( PCACTCTXW ctx )
     if (!set_ntstatus( RtlCreateActivationContext( &context, ctx ))) return INVALID_HANDLE_VALUE;
     return context;
 }
-#endif
 
 
 /***********************************************************************
@@ -1191,6 +1190,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH DeactivateActCtx( DWORD flags, ULONG_PTR cookie )
     RtlDeactivateActivationContext( flags, cookie );
     return TRUE;
 }
+#endif
 
 
 /***********************************************************************
@@ -1226,6 +1226,13 @@ BOOL WINAPI DECLSPEC_HOTPATCH FindActCtxSectionStringW( DWORD flags, const GUID 
  */
 BOOL WINAPI DECLSPEC_HOTPATCH GetCurrentActCtx( HANDLE *pcontext )
 {
+#ifdef __REACTOS__
+    if (pcontext == NULL)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+#endif
     return set_ntstatus( RtlGetActiveActivationContext( pcontext ));
 }
 
@@ -1242,6 +1249,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryActCtxSettingsW( DWORD flags, HANDLE ctx, con
 }
 
 
+#ifndef __REACTOS__
 /***********************************************************************
  *          QueryActCtxW    (kernelbase.@)
  */
@@ -1251,6 +1259,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryActCtxW( DWORD flags, HANDLE context, PVOID i
     return set_ntstatus( RtlQueryInformationActivationContext( flags, context, inst, class,
                                                                buffer, size, written ));
 }
+#endif
 
 
 /***********************************************************************
