@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <kbdtypes.h>
 DBG_DEFAULT_CHANNEL(UserKbd);
 
 BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
@@ -53,9 +54,6 @@ typedef struct _KEYBOARD_INFO
     CM_KEYBOARD_DEVICE_DATA Data;
     BOOL Found;
 } KEYBOARD_INFO, *PKEYBOARD_INFO;
-
-#define KBD_TYPE_JAPANESE   7
-#define KBD_SUBTYPE_OEM_NEC 0x0D
 
 /* FUNCTIONS *****************************************************************/
 

@@ -12,18 +12,8 @@
 #include <wchar.h>
 #include <ndk/ntndk.h>
 #include <ndk/kbd.h>
+#include <kbdtypes.h>
 #include <ntstrsafe.h>
-
-/* KBDTABLE_DESC.dwType */
-#define KBD_TYPE_IBM_ENHANCED 4
-#define KBD_TYPE_JAPANESE     7
-#define KBD_TYPE_KOREAN       8
-
-/* KBDTABLE_DESC.dwSubType (values seen in kbdjpn.dll / kbdkor.dll) */
-#define KBD_SUBTYPE_ENGLISH_101  0
-#define KBD_SUBTYPE_JAPANESE_106 2
-#define KBD_SUBTYPE_KOREAN_103   6
-#define KBD_SUBTYPE_JAPANESE_NEC 0x0D02
 
 typedef struct tagCLIENTKEYBOARDTYPE
 {
