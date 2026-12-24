@@ -5,6 +5,9 @@ extern POBJECT_TYPE WmipGuidObjectType;
 
 #define GUID_STRING_LENGTH 36
 
+/* \WmiGuid\ followed by the GUID string */
+#define WMI_GUID_OBJECT_NAME_LENGTH (sizeof("\\WmiGuid\\") - 1 + GUID_STRING_LENGTH)
+
 typedef struct _WMIP_IRP_CONTEXT
 {
     LIST_ENTRY GuidObjectListHead;
