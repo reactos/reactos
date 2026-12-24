@@ -21,16 +21,58 @@ void _changestack(VOID);
 
 /* FUNCTIONS ******************************************************************/
 
+static
+PCSTR
+UefiGetCommandLine(
+    _In_ EFI_HANDLE ImageHandle,
+    _In_ EFI_SYSTEM_TABLE *SystemTable)
+{
+    static CHAR CommandLine[512];
+    EFI_GUID LoadedImageGuid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    EFI_LOADED_IMAGE_PROTOCOL *LoadedImage;
+    const CHAR16 *Options;
+    EFI_STATUS Status;
+    ULONG Length, Index;
+
+    Status = SystemTable->BootServices->HandleProtocol(ImageHandle,
+                                                       &LoadedImageGuid,
+                                                       (VOID**)&LoadedImage);
+    if (EFI_ERROR(Status) || (LoadedImage->LoadOptions == NULL))
+        return CommandLine;
+
+    Options = LoadedImage->LoadOptions;
+    Length = min(LoadedImage->LoadOptionsSize / sizeof(CHAR16),
+                 RTL_NUMBER_OF(CommandLine) - 1);
+
+    for (Index = 0; (Index < Length) && (Options[Index] != UNICODE_NULL); ++Index)
+    {
+        /* Boot entries may carry binary data here, ignore it */
+        if ((Options[Index] != L'\t') && ((Options[Index] < L' ') || (Options[Index] > L'~')))
+        {
+            Index = 0;
+            break;
+        }
+
+        /* Poor man's ANSI conversion */
+        CommandLine[Index] = (CHAR)Options[Index];
+    }
+    CommandLine[Index] = ANSI_NULL;
+
+    return CommandLine;
+}
+
 EFI_STATUS
 EfiEntry(
     _In_ EFI_HANDLE ImageHandle,
     _In_ EFI_SYSTEM_TABLE *SystemTable)
 {
-    PCSTR CmdLine = ""; // FIXME: Determine a command-line from UEFI boot options
+    PCSTR CmdLine;
 
     SystemTable->ConOut->OutputString(SystemTable->ConOut, L"UEFI EntryPoint: Starting freeldr from UEFI");
     GlobalImageHandle = ImageHandle;
     GlobalSystemTable = SystemTable;
+
+    CmdLine = UefiGetCommandLine(ImageHandle, SystemTable);
 
     /* Load the default settings from the command-line */
     LoadSettings(CmdLine);
