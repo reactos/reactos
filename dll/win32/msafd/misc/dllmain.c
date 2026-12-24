@@ -592,6 +592,9 @@ TranslateNtStatusError(NTSTATUS Status)
        case STATUS_ADDRESS_ALREADY_EXISTS:
           return WSAEADDRINUSE;
 
+       case STATUS_ADDRESS_NOT_ASSOCIATED:
+          return WSAEINVAL;
+
        case STATUS_LOCAL_DISCONNECT:
           return WSAECONNABORTED;
 
