@@ -369,15 +369,31 @@ ExIsProcessorFeaturePresent(IN ULONG ProcessorFeature)
     return(SharedUserData->ProcessorFeatures[ProcessorFeature]);
 }
 
-/*
- * @implemented
- */
+/**
+ * @brief
+ * Verifies that the current NT product suite corresponds to the expectation.
+ *
+ * @param[in]   SuiteType
+ * The NT product suite type to check for.
+ *
+ * @return
+ * TRUE if the @p SuiteType being checked for matches
+ * the current NT product suite; FALSE if it does not.
+ *
+ * @see
+ * https://www.geoffchappell.com/studies/windows/km/ntoskrnl/api/ex/exinit/productsuite.htm
+ **/
 BOOLEAN
 NTAPI
-ExVerifySuite(SUITE_TYPE SuiteType)
+ExVerifySuite(
+    _In_ SUITE_TYPE SuiteType)
 {
-    if (SuiteType == Personal) return TRUE;
-    return FALSE;
+    if ((ULONG)SuiteType >= MaxSuiteType)
+        return FALSE;
+
+    /* ExSuiteMask is initialized by ExpGetSuiteMask() and is
+     * a combination of VER_SUITE_* flags, indexed by SuiteType */
+    return !!(ExSuiteMask & (1UL << (ULONG)SuiteType));
 }
 
 NTSTATUS

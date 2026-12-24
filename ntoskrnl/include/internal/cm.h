@@ -1424,12 +1424,20 @@ extern PCM_KEY_HASH_TABLE_ENTRY CmpCacheTable;
 extern PCM_NAME_HASH_TABLE_ENTRY CmpNameCacheTable;
 extern KGUARDED_MUTEX CmpDelayedCloseTableLock;
 extern CMHIVE CmControlHive;
+
 extern WCHAR CmDefaultLanguageId[];
 extern ULONG CmDefaultLanguageIdLength;
 extern ULONG CmDefaultLanguageIdType;
+
 extern WCHAR CmInstallUILanguageId[];
 extern ULONG CmInstallUILanguageIdLength;
 extern ULONG CmInstallUILanguageIdType;
+
+extern ULONG CmTsEnabled, CmTsAppCompat;
+extern WCHAR CmSuiteBuffer[128];
+extern ULONG CmSuiteBufferLength;
+extern ULONG CmSuiteBufferType;
+
 extern ULONG CmNtGlobalFlag;
 extern LANGID PsInstallUILanguageId;
 extern LANGID PsDefaultUILanguageId;
