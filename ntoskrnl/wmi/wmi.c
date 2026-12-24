@@ -50,7 +50,7 @@ WmiInitialize(
     }
 
     /* Create the WMI driver */
-    Status = IoCreateDriver(&DriverName, WmipDriverEntry);
+    Status = IoCreateDriver(&DriverName, WmipInitializeDriver);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create WMI driver: 0x%lx\n", Status);
@@ -146,14 +146,14 @@ IoWMIOpenBlock(
     NTSTATUS Status;
 
     /* Open the GIOD object */
-    Status = WmipOpenGuidObject(DataBlockGuid,
-                                DesiredAccess,
-                                KernelMode,
-                                &GuidObjectHandle,
-                                DataBlockObject);
+    Status = WmipOpenGuid(DataBlockGuid,
+                          DesiredAccess,
+                          KernelMode,
+                          &GuidObjectHandle,
+                          DataBlockObject);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("WmipOpenGuidObject failed: 0x%lx\n", Status);
+        DPRINT1("WmipOpenGuid failed: 0x%lx\n", Status);
         return Status;
     }
 
@@ -177,7 +177,7 @@ IoWMIQueryAllData(
 
     Status = ObReferenceObjectByPointer(DataBlockObject,
                                         WMIGUID_QUERY,
-                                        WmipGuidObjectType,
+                                        WmipGuidType,
                                         KernelMode);
     if (!NT_SUCCESS(Status))
     {

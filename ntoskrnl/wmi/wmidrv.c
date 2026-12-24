@@ -69,20 +69,20 @@ typedef struct _WMI_SET_MARK
     WCHAR Mark[1];
 } WMI_SET_MARK, *PWMI_SET_MARK;
 
-PDEVICE_OBJECT WmipServiceDeviceObject;
-PDEVICE_OBJECT WmipAdminDeviceObject;
+PDEVICE_OBJECT WmipDataDevice;
+PDEVICE_OBJECT WmipPrivilegedDevice;
 
 
 /* FUNCTIONS *****************************************************************/
 
-DRIVER_DISPATCH WmipOpenCloseCleanup;
-DRIVER_DISPATCH WmipIoControl;
-DRIVER_DISPATCH WmipSystemControl;
+DRIVER_DISPATCH WmipDispatchOpenClose;
+DRIVER_DISPATCH WmipDispatchDeviceControl;
+DRIVER_DISPATCH WmipDispatchSystemControl;
 DRIVER_DISPATCH WmipShutdown;
 
 NTSTATUS
 NTAPI
-WmipOpenCloseCleanup(
+WmipDispatchOpenClose(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
@@ -158,7 +158,7 @@ WmipCaptureGuidObjectAttributes(
 
 static
 NTSTATUS
-WmipRegisterGuids(
+WmipAddProvider(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PVOID Buffer,
     _In_ ULONG InputLength,
@@ -203,14 +203,14 @@ WmipRegisterGuids(
     }
 
     /* Open a new GUID object */
-    Status = WmipOpenGuidObjectByName(&LocalObjectAttributes,
-                                      SPECIFIC_RIGHTS_ALL,
-                                      PreviousMode,
-                                      &GuidObjectHandle,
-                                      &GuidObject);
+    Status = WmipOpenGuidByName(&LocalObjectAttributes,
+                                SPECIFIC_RIGHTS_ALL,
+                                PreviousMode,
+                                &GuidObjectHandle,
+                                &GuidObject);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("WmipOpenGuidObjectByName failed: 0x%lx\n", Status);
+        DPRINT1("WmipOpenGuidByName failed: 0x%lx\n", Status);
         return Status;
     }
 
@@ -228,7 +228,7 @@ WmipRegisterGuids(
 
 static
 NTSTATUS
-WmipUnregisterGuids(
+WmipRemoveProvider(
     _In_ PVOID Buffer,
     _In_ ULONG InputLength,
     _Inout_ PULONG OutputLength)
@@ -239,7 +239,7 @@ WmipUnregisterGuids(
 
 VOID
 NTAPI
-WmipClearIrpObjectList(
+WmipDetachIrpObjects(
     _In_ PIRP Irp)
 {
     PWMIP_IRP_CONTEXT IrpContext;
@@ -268,12 +268,12 @@ WmipClearIrpObjectList(
 
 VOID
 NTAPI
-WmipNotificationIrpCancel(
+WmipCancelEventIrp(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
     /* Clear the list */
-    WmipClearIrpObjectList(Irp);
+    WmipDetachIrpObjects(Irp);
 
     /* Release the cancel spin lock */
     IoReleaseCancelSpinLock(Irp->CancelIrql);
@@ -295,7 +295,7 @@ WmipInitializeIrpContext(
 
 static
 NTSTATUS
-WmipReceiveNotifications(
+WmipWaitForEvents(
     _Inout_ PIRP Irp,
     _In_ PVOID Buffer,
     _In_ ULONG InputLength,
@@ -332,7 +332,7 @@ WmipReceiveNotifications(
         // insert the objects into the IRP list
 
     /* Set our cancel routine for cleanup */
-    IoSetCancelRoutine(Irp, WmipNotificationIrpCancel);
+    IoSetCancelRoutine(Irp, WmipCancelEventIrp);
 
     /* Check if the IRP is already being cancelled */
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL))
@@ -402,14 +402,14 @@ WmipOpenGuidForEvents(
     }
 
     /* Open a new GUID object */
-    Status = WmipOpenGuidObjectByName(&LocalObjectAttributes,
-                                      OpenGuidForEvents->DesiredAccess,
-                                      PreviousMode,
-                                      &GuidObjectHandle,
-                                      &GuidObject);
+    Status = WmipOpenGuidByName(&LocalObjectAttributes,
+                                OpenGuidForEvents->DesiredAccess,
+                                PreviousMode,
+                                &GuidObjectHandle,
+                                &GuidObject);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("WmipOpenGuidObjectByName failed: 0x%lx\n", Status);
+        DPRINT1("WmipOpenGuidByName failed: 0x%lx\n", Status);
         return Status;
     }
 
@@ -432,7 +432,7 @@ WmiSetMark(
 
 NTSTATUS
 NTAPI
-WmipIoControl(
+WmipDispatchDeviceControl(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
@@ -455,29 +455,29 @@ WmipIoControl(
     switch (IoControlCode)
     {
 
-        case IOCTL_WMI_REGISTER_GUIDS:
+        case IOCTL_WMI_ADD_PROVIDER:
         {
-            Status = WmipRegisterGuids(DeviceObject,
+            Status = WmipAddProvider(DeviceObject,
+                                     Buffer,
+                                     InputLength,
+                                     &OutputLength);
+            break;
+        }
+
+        case IOCTL_WMI_REMOVE_PROVIDER:
+        {
+            Status = WmipRemoveProvider(Buffer,
+                                        InputLength,
+                                        &OutputLength);
+            break;
+        }
+
+        case IOCTL_WMI_WAIT_FOR_EVENTS:
+        {
+            Status = WmipWaitForEvents(Irp,
                                        Buffer,
                                        InputLength,
                                        &OutputLength);
-            break;
-        }
-
-        case IOCTL_WMI_UNREGISTER_GUIDS:
-        {
-            Status = WmipUnregisterGuids(Buffer,
-                                         InputLength,
-                                         &OutputLength);
-            break;
-        }
-
-        case IOCTL_WMI_RECEIVE_NOTIFICATIONS:
-        {
-            Status = WmipReceiveNotifications(Irp,
-                                              Buffer,
-                                              InputLength,
-                                              &OutputLength);
             break;
         }
 
@@ -488,13 +488,13 @@ WmipIoControl(
             break;
         }
 
-        case IOCTL_WMI_OPEN_GUID_FOR_EVENTS:
+        case IOCTL_WMI_OPEN_DATA_BLOCK_FOR_EVENTS:
         {
             Status = WmipOpenGuidForEvents(Buffer, InputLength, &OutputLength);
             break;
         }
 
-        case IOCTL_WMI_SET_MARK:
+        case IOCTL_WMI_LOG_MARK:
         {
             if (InputLength < FIELD_OFFSET(WMI_SET_MARK, Mark))
             {
@@ -524,7 +524,7 @@ WmipIoControl(
 
 NTSTATUS
 NTAPI
-WmipSystemControl(
+WmipDispatchSystemControl(
   _Inout_  PDEVICE_OBJECT DeviceObject,
   _Inout_  PIRP Irp)
 {
@@ -557,7 +557,7 @@ _Function_class_(DRIVER_INITIALIZE)
 _IRQL_requires_same_
 NTSTATUS
 NTAPI
-WmipDriverEntry(
+WmipInitializeDriver(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)
 {
@@ -575,7 +575,7 @@ WmipDriverEntry(
                             FILE_DEVICE_UNKNOWN,
                             FILE_DEVICE_SECURE_OPEN,
                             0,
-                            &WmipServiceDeviceObject);
+                            &WmipDataDevice);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create service device: 0x%lx\n", Status);
@@ -587,7 +587,7 @@ WmipDriverEntry(
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("IoCreateSymbolicLink() failed: 0x%lx\n", Status);
-        IoDeleteDevice(WmipServiceDeviceObject);
+        IoDeleteDevice(WmipDataDevice);
         return Status;
     }
 
@@ -598,11 +598,11 @@ WmipDriverEntry(
                             FILE_DEVICE_UNKNOWN,
                             FILE_DEVICE_SECURE_OPEN,
                             0,
-                            &WmipAdminDeviceObject);
+                            &WmipPrivilegedDevice);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create admin device: 0x%lx\n", Status);
-        IoDeleteDevice(WmipServiceDeviceObject);
+        IoDeleteDevice(WmipDataDevice);
         IoDeleteSymbolicLink(&ServiceDosDeviceName);
         return Status;
     }
@@ -613,28 +613,28 @@ WmipDriverEntry(
     {
         DPRINT1("IoCreateSymbolicLink() failed: 0x%lx\n", Status);
         IoDeleteSymbolicLink(&ServiceDosDeviceName);
-        IoDeleteDevice(WmipServiceDeviceObject);
-        IoDeleteDevice(WmipAdminDeviceObject);
+        IoDeleteDevice(WmipDataDevice);
+        IoDeleteDevice(WmipPrivilegedDevice);
         return Status;
     }
 
     /* Initialize dispatch routines */
-    DriverObject->MajorFunction[IRP_MJ_CREATE] = WmipOpenCloseCleanup;
-    DriverObject->MajorFunction[IRP_MJ_CLOSE] = WmipOpenCloseCleanup;
-    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WmipIoControl;
-    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = WmipOpenCloseCleanup;
-    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipSystemControl;
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = WmipDispatchOpenClose;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = WmipDispatchOpenClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WmipDispatchDeviceControl;
+    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = WmipDispatchOpenClose;
+    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipDispatchSystemControl;
     DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdown;
 
     /* Register the WMI service device */
-    IoWMIRegistrationControl(WmipServiceDeviceObject, WMIREG_ACTION_REGISTER);
+    IoWMIRegistrationControl(WmipDataDevice, WMIREG_ACTION_REGISTER);
 
     /* Register a shutdown notification */
-    IoRegisterShutdownNotification(WmipServiceDeviceObject);
+    IoRegisterShutdownNotification(WmipDataDevice);
 
     /* Initialization is done */
-    WmipServiceDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-    WmipAdminDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    WmipDataDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+    WmipPrivilegedDevice->Flags &= ~DO_DEVICE_INITIALIZING;
 
     return STATUS_SUCCESS;
 }

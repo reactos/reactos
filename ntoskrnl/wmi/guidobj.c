@@ -18,8 +18,8 @@
 
 /* GLOBALS ******************************************************************/
 
-POBJECT_TYPE WmipGuidObjectType;
-GENERIC_MAPPING WmipGenericMapping =
+POBJECT_TYPE WmipGuidType;
+GENERIC_MAPPING WmipGuidAccessMapping =
 {
     WMIGUID_QUERY,
     WMIGUID_SET,
@@ -32,7 +32,7 @@ GENERIC_MAPPING WmipGenericMapping =
 
 NTSTATUS
 NTAPI
-WmipSecurityMethod(
+WmipGuidObjectSecurity(
     _In_ PVOID Object,
     _In_ SECURITY_OPERATION_CODE OperationType,
     _In_ PSECURITY_INFORMATION SecurityInformation,
@@ -84,7 +84,7 @@ WmipSecurityMethod(
 
 VOID
 NTAPI
-WmipDeleteMethod(
+WmipDeleteGuidObject(
     _In_ PVOID Object)
 {
     PWMIP_GUID_OBJECT GuidObject = Object;
@@ -99,7 +99,7 @@ WmipDeleteMethod(
 
 VOID
 NTAPI
-WmipCloseMethod(
+WmipCloseGuidObject(
     _In_opt_ PEPROCESS Process,
     _In_ PVOID Object,
     _In_ ACCESS_MASK GrantedAccess,
@@ -122,21 +122,21 @@ WmipInitializeGuidObjectType(
     RtlZeroMemory(&ObjectTypeInitializer, sizeof(ObjectTypeInitializer));
     ObjectTypeInitializer.Length = sizeof(ObjectTypeInitializer);
     ObjectTypeInitializer.InvalidAttributes = OBJ_OPENLINK;
-    ObjectTypeInitializer.GenericMapping = WmipGenericMapping;
+    ObjectTypeInitializer.GenericMapping = WmipGuidAccessMapping;
     ObjectTypeInitializer.PoolType = NonPagedPool;
     ObjectTypeInitializer.MaintainHandleCount = FALSE;
     ObjectTypeInitializer.ValidAccessMask = STANDARD_RIGHTS_ALL | 0xFFF;
     ObjectTypeInitializer.SecurityRequired = TRUE;
     ObjectTypeInitializer.DefaultNonPagedPoolCharge = sizeof(WMIP_GUID_OBJECT);
-    ObjectTypeInitializer.SecurityProcedure = WmipSecurityMethod;
-    ObjectTypeInitializer.DeleteProcedure = WmipDeleteMethod;
-    ObjectTypeInitializer.CloseProcedure = WmipCloseMethod;
+    ObjectTypeInitializer.SecurityProcedure = WmipGuidObjectSecurity;
+    ObjectTypeInitializer.DeleteProcedure = WmipDeleteGuidObject;
+    ObjectTypeInitializer.CloseProcedure = WmipCloseGuidObject;
 
     /* Create the object type */
     Status = ObCreateObjectType(&GuidObjectName,
                                 &ObjectTypeInitializer,
                                 0,
-                                &WmipGuidObjectType);
+                                &WmipGuidType);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("ObCreateObjectType failed: 0x%lx\n", Status);
@@ -173,7 +173,7 @@ WmipGUIDFromString(
 
 static
 NTSTATUS
-WmipCreateGuidObject(
+WmipAllocateGuidObject(
     _In_ const GUID *Guid,
     _Out_ PWMIP_GUID_OBJECT *OutGuidObject)
 {
@@ -190,7 +190,7 @@ WmipCreateGuidObject(
 
     /* Create the GUID object */
     Status = ObCreateObject(KernelMode,
-                            WmipGuidObjectType,
+                            WmipGuidType,
                             &ObjectAttributes,
                             KernelMode,
                             NULL,
@@ -215,7 +215,7 @@ WmipCreateGuidObject(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObject(
+WmipOpenGuid(
     _In_ LPCGUID Guid,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
@@ -227,7 +227,7 @@ WmipOpenGuidObject(
     NTSTATUS Status;
 
     /* Create the GUID object */
-    Status = WmipCreateGuidObject(Guid, &GuidObject);
+    Status = WmipAllocateGuidObject(Guid, &GuidObject);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create GUID object: 0x%lx\n", Status);
@@ -243,7 +243,7 @@ WmipOpenGuidObject(
                                    HandleAttributes,
                                    0,
                                    DesiredAccess,
-                                   WmipGuidObjectType,
+                                   WmipGuidType,
                                    AccessMode,
                                    OutGuidObjectHandle);
     if (!NT_SUCCESS(Status))
@@ -260,7 +260,7 @@ WmipOpenGuidObject(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObjectByName(
+WmipOpenGuidByName(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
@@ -294,10 +294,10 @@ WmipOpenGuidObjectByName(
         return Status;
     }
 
-    return WmipOpenGuidObject(&Guid,
-                              DesiredAccess,
-                              AccessMode,
-                              OutGuidObjectHandle,
-                              OutGuidObject);
+    return WmipOpenGuid(&Guid,
+                        DesiredAccess,
+                        AccessMode,
+                        OutGuidObjectHandle,
+                        OutGuidObject);
 }
 

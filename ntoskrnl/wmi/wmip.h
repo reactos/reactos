@@ -1,7 +1,7 @@
 
 #pragma once
 
-extern POBJECT_TYPE WmipGuidObjectType;
+extern POBJECT_TYPE WmipGuidType;
 
 #define GUID_STRING_LENGTH 36
 
@@ -26,7 +26,7 @@ _Function_class_(DRIVER_INITIALIZE)
 _IRQL_requires_same_
 NTSTATUS
 NTAPI
-WmipDriverEntry(
+WmipInitializeDriver(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath);
 
@@ -37,7 +37,7 @@ WmipInitializeGuidObjectType(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObject(
+WmipOpenGuid(
     _In_ LPCGUID Guid,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
@@ -46,7 +46,7 @@ WmipOpenGuidObject(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObjectByName(
+WmipOpenGuidByName(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
