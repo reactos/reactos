@@ -36,6 +36,9 @@
 /* Lines 0 to 15 are the legacy ISA inputs */
 #define UACPINT_ISA_GSIV_COUNT  16
 
+/* Lines from here on are never backed by an interrupt controller input */
+#define UACPINT_GSIV_SCAN_LIMIT 1024
+
 #define UACPINT_IRQ_LINK_MAX        32
 #define UACPINT_IRQ_LINK_NONE       ((ULONG)-1)
 #define UACPINT_LINK_CANDIDATE_MAX  16
@@ -249,6 +252,11 @@ UacpiNtIrqUnpackRequirement(
     {
         *Minimum = Descriptor->u.Interrupt.MinimumVector;
         *Maximum = Descriptor->u.Interrupt.MaximumVector;
+
+        /* A line is never placed in the message window */
+        if (*Minimum < UACPINT_MSI_GSIV_BASE && *Maximum >= UACPINT_MSI_GSIV_BASE)
+            *Maximum = UACPINT_MSI_GSIV_BASE - 1;
+
         return STATUS_SUCCESS;
     }
 
@@ -844,7 +852,6 @@ UacpiNtLinkMayJoinLine(
     {
         if (Range->Start <= Gsiv &&
             Range->End >= Gsiv &&
-            Range->Owner != UacpiNtIrqArbFdoSelf &&
             !UacpiNtIrqShareableRange(NULL, Range))
         {
             return FALSE;
@@ -2252,6 +2259,46 @@ UacpiNtIrqCommitAllocation(
     return Status;
 }
 
+/* Reserve every line below the message window that has no controller input */
+static
+VOID
+NTAPI
+UacpiNtIrqBlockMissingInputs(
+    _In_ PDEVICE_OBJECT Owner)
+{
+    ULONG Start = 0;
+    ULONG Gsiv;
+
+    for (Gsiv = 0; Gsiv < UACPINT_GSIV_SCAN_LIMIT; Gsiv++)
+    {
+        if (!UacpiNtHalInputPresent(Gsiv))
+            continue;
+
+        if (Gsiv > Start)
+        {
+            RtlAddRange(UacpiNtIrqArbiter.Allocation,
+                        Start,
+                        Gsiv - 1,
+                        0,
+                        RTL_RANGE_LIST_ADD_IF_CONFLICT,
+                        NULL,
+                        Owner);
+        }
+
+        Start = Gsiv + 1;
+    }
+
+    RtlAddRange(UacpiNtIrqArbiter.Allocation,
+                Start,
+                UACPINT_MSI_GSIV_BASE - 1,
+                0,
+                RTL_RANGE_LIST_ADD_IF_CONFLICT,
+                NULL,
+                Owner);
+
+    DPRINT("uACPI-NT: lines from GSIV %lu on have no input\n", Start);
+}
+
 NTSTATUS
 NTAPI
 UacpiNtIrqArbiterInitialize(
@@ -2312,17 +2359,11 @@ UacpiNtIrqArbiterInitialize(
         UacpiNtIrqSciGsiv = SciGsiv;
     }
 
-    /* The PIC has no lines past 15, block up to the message window */
-    if (GlobalAcpiInterruptModel == 0)
-    {
-        RtlAddRange(UacpiNtIrqArbiter.Allocation,
-                    UACPINT_ISA_GSIV_COUNT,
-                    UACPINT_MSI_GSIV_BASE - 1,
-                    0,
-                    0,
-                    NULL,
-                    Fdo->Shared.Self);
-    }
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+    /* Secondary controllers add lines past the I/O APICs later on */
+    if (GlobalAcpiInterruptModel == ACPI_NT_PIC)
+#endif
+        UacpiNtIrqBlockMissingInputs(Fdo->Shared.Self);
 
     uacpi_find_devices("PNP0C0F", UacpiNtLinkRegister, NULL);
 

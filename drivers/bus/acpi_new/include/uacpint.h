@@ -774,6 +774,11 @@ BOOLEAN
 NTAPI
 UacpiNtHalInterruptStateIntact(VOID);
 
+BOOLEAN
+NTAPI
+UacpiNtHalInputPresent(
+    _In_ ULONG Gsiv);
+
 VOID
 NTAPI
 UacpiNtHalRestoreInterruptState(VOID);
