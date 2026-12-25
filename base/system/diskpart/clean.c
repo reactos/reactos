@@ -95,6 +95,8 @@ clean_main(
         RtlFreeHeap(RtlGetProcessHeap(), 0, PartEntry);
     }
 
+    CurrentPartition = NULL;
+
     /* Initialize the disk entry */
     CurrentDisk->ExtendedPartition = NULL;
     CurrentDisk->Dirty = FALSE;
@@ -111,7 +113,8 @@ clean_main(
                                                 LayoutBufferSize);
     if (CurrentDisk->LayoutBuffer == NULL)
     {
-        DPRINT1("Failed to allocate the disk layout buffer!\n");
+        DPRINT("Failed to allocate the disk layout buffer!\n");
+        ConResPuts(StdOut, IDS_CLEAN_FAIL);
         return EXIT_SUCCESS;
     }
 
@@ -123,7 +126,8 @@ clean_main(
                                     1024 * 1024);
     if (SectorsBuffer == NULL)
     {
-        DPRINT1("Failed to allocate the sectors buffer!\n");
+        DPRINT("Failed to allocate the sectors buffer!\n");
+        ConResPuts(StdOut, IDS_CLEAN_FAIL);
         goto done;
     }
 
@@ -148,7 +152,25 @@ clean_main(
                         FILE_SYNCHRONOUS_IO_NONALERT);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("Failed to open the disk! (Status 0x%08lx)\n", Status);
+        DPRINT("Failed to open the disk! (Status 0x%08lx)\n", Status);
+        ConResPuts(StdOut, IDS_CLEAN_FAIL);
+        goto done;
+    }
+
+    /* Delete the drive layout */
+    Status = NtDeviceIoControlFile(FileHandle,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   &IoStatusBlock,
+                                   IOCTL_DISK_DELETE_DRIVE_LAYOUT,
+                                   NULL,
+                                   0,
+                                   NULL,
+                                   0);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT("Failed to delete the drive layout! (Status 0x%08lx)\n", Status);
         ConResPuts(StdOut, IDS_CLEAN_FAIL);
         goto done;
     }
@@ -171,7 +193,7 @@ clean_main(
                                  NULL);
             if (!NT_SUCCESS(Status))
             {
-                DPRINT1("Failed to write MB! (Status 0x%08lx)\n", Status);
+                DPRINT("Failed to write MB! (Status 0x%08lx)\n", Status);
                 ConResPuts(StdOut, IDS_CLEAN_FAIL);
                 goto done;
             }
@@ -192,7 +214,7 @@ clean_main(
                                  NULL);
             if (!NT_SUCCESS(Status))
             {
-                DPRINT1("Failed to write the last part! (Status 0x%08lx)\n", Status);
+                DPRINT("Failed to write the last part! (Status 0x%08lx)\n", Status);
                 ConResPuts(StdOut, IDS_CLEAN_FAIL);
                 goto done;
             }
@@ -213,7 +235,7 @@ clean_main(
                              NULL);
         if (!NT_SUCCESS(Status))
         {
-            DPRINT1("Failed to write the first MB! (Status 0x%08lx)\n", Status);
+            DPRINT("Failed to write the first MB! (Status 0x%08lx)\n", Status);
             ConResPuts(StdOut, IDS_CLEAN_FAIL);
             goto done;
         }
@@ -231,7 +253,7 @@ clean_main(
                              NULL);
         if (!NT_SUCCESS(Status))
         {
-            DPRINT1("Failed to write the last MB! (Status 0x%08lx)\n", Status);
+            DPRINT("Failed to write the last MB! (Status 0x%08lx)\n", Status);
             ConResPuts(StdOut, IDS_CLEAN_FAIL);
             goto done;
         }
