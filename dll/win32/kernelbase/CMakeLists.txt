@@ -34,6 +34,7 @@ list(APPEND SOURCE
     client/path.c
     client/perfcnt.c
     client/proc.c
+    client/ProcessInformation.c
     client/resntfy.c
     client/synch.c
     client/sysinfo.c

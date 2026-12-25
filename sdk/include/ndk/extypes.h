@@ -1783,6 +1783,17 @@ typedef struct _SYSTEM_MEMORY_LIST_INFORMATION
 } SYSTEM_MEMORY_LIST_INFORMATION, *PSYSTEM_MEMORY_LIST_INFORMATION;
 
 //
+// Class 123
+//
+typedef struct _SYSTEM_BASIC_PERFORMANCE_INFORMATION
+{
+    SIZE_T AvailablePages;
+    SIZE_T CommittedPages;
+    SIZE_T CommitLimit;
+    SIZE_T PeakCommitment;
+} SYSTEM_BASIC_PERFORMANCE_INFORMATION, *PSYSTEM_BASIC_PERFORMANCE_INFORMATION;
+
+//
 // Firmware variable attributes
 //
 #define VARIABLE_ATTRIBUTE_NON_VOLATILE                             0x00000001
