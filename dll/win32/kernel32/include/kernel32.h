@@ -131,7 +131,6 @@ extern WaitForInputIdleType UserWaitForInputIdleRoutine;
 
 /* GLOBAL VARIABLES **********************************************************/
 
-extern BOOL bIsFileApiAnsi;
 extern HMODULE hCurrentModule;
 
 extern RTL_CRITICAL_SECTION BaseDllDirectoryLock;
@@ -297,18 +296,19 @@ typedef NTSTATUS (NTAPI *PRTL_CONVERT_STRINGA)(IN PANSI_STRING AnsiString,
 
 typedef ULONG (NTAPI *PRTL_COUNT_STRINGA)(IN PANSI_STRING UnicodeString);
 
-ULONG
+NTSTATUS
 NTAPI
-BasepUnicodeStringToAnsiSize(IN PUNICODE_STRING String);
+Basep8BitStringToUnicodeString(
+    _Inout_ PUNICODE_STRING UnicodeString,
+    _In_ PANSI_STRING AnsiString,
+    _In_ BOOLEAN AllocateMemory);
 
-ULONG
+NTSTATUS
 NTAPI
-BasepAnsiStringToUnicodeSize(IN PANSI_STRING String);
-
-extern PRTL_CONVERT_STRING Basep8BitStringToUnicodeString;
-extern PRTL_CONVERT_STRINGA BasepUnicodeStringTo8BitString;
-extern PRTL_COUNT_STRING BasepUnicodeStringTo8BitSize;
-extern PRTL_COUNT_STRINGA Basep8BitStringToUnicodeSize;
+BasepUnicodeStringTo8BitString(
+    _Inout_ PANSI_STRING AnsiString,
+    _In_ PCUNICODE_STRING UnicodeString,
+    _In_ BOOLEAN AllocateMemory);
 
 extern UNICODE_STRING BaseWindowsDirectory, BaseWindowsSystemDirectory;
 extern HANDLE BaseNamedObjectDirectory;
