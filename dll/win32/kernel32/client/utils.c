@@ -24,41 +24,41 @@
 /* GLOBALS ********************************************************************/
 
 UNICODE_STRING Restricted = RTL_CONSTANT_STRING(L"Restricted");
-BOOL bIsFileApiAnsi = TRUE; // set the file api to ansi or oem
-
-PRTL_CONVERT_STRING Basep8BitStringToUnicodeString = RtlAnsiStringToUnicodeString;
-PRTL_CONVERT_STRINGA BasepUnicodeStringTo8BitString = RtlUnicodeStringToAnsiString;
-PRTL_COUNT_STRING BasepUnicodeStringTo8BitSize = BasepUnicodeStringToAnsiSize;
-PRTL_COUNT_STRINGA Basep8BitStringToUnicodeSize = BasepAnsiStringToUnicodeSize;
 
 /* FUNCTIONS ******************************************************************/
 
-ULONG
+/**
+ * @brief
+ * Converts 8-bit file API text to Unicode with the code page kernelbase has selected.
+ */
+NTSTATUS
 NTAPI
-BasepUnicodeStringToOemSize(IN PUNICODE_STRING String)
+Basep8BitStringToUnicodeString(
+    _Inout_ PUNICODE_STRING UnicodeString,
+    _In_ PANSI_STRING AnsiString,
+    _In_ BOOLEAN AllocateMemory)
 {
-    return RtlUnicodeStringToOemSize(String);
+    if (AreFileApisANSI())
+        return RtlAnsiStringToUnicodeString(UnicodeString, AnsiString, AllocateMemory);
+
+    return RtlOemStringToUnicodeString(UnicodeString, AnsiString, AllocateMemory);
 }
 
-ULONG
+/**
+ * @brief
+ * Converts Unicode to 8-bit file API text with the code page kernelbase has selected.
+ */
+NTSTATUS
 NTAPI
-BasepOemStringToUnicodeSize(IN PANSI_STRING String)
+BasepUnicodeStringTo8BitString(
+    _Inout_ PANSI_STRING AnsiString,
+    _In_ PCUNICODE_STRING UnicodeString,
+    _In_ BOOLEAN AllocateMemory)
 {
-    return RtlOemStringToUnicodeSize(String);
-}
+    if (AreFileApisANSI())
+        return RtlUnicodeStringToAnsiString(AnsiString, UnicodeString, AllocateMemory);
 
-ULONG
-NTAPI
-BasepUnicodeStringToAnsiSize(IN PUNICODE_STRING String)
-{
-    return RtlUnicodeStringToAnsiSize(String);
-}
-
-ULONG
-NTAPI
-BasepAnsiStringToUnicodeSize(IN PANSI_STRING String)
-{
-    return RtlAnsiStringToUnicodeSize(String);
+    return RtlUnicodeStringToOemString(AnsiString, UnicodeString, AllocateMemory);
 }
 
 HANDLE
@@ -288,51 +288,6 @@ Wow64RevertWow64FsRedirection(IN PVOID OldValue)
         Result = FALSE;
     }
     return Result;
-}
-
-/*
- * @implemented
- */
-VOID
-WINAPI
-SetFileApisToOEM(VOID)
-{
-    /* Set the correct Base Api */
-    Basep8BitStringToUnicodeString = (PRTL_CONVERT_STRING)RtlOemStringToUnicodeString;
-    BasepUnicodeStringTo8BitString = RtlUnicodeStringToOemString;
-    BasepUnicodeStringTo8BitSize = BasepUnicodeStringToOemSize;
-    Basep8BitStringToUnicodeSize = BasepOemStringToUnicodeSize;
-
-    /* FIXME: Old, deprecated way */
-    bIsFileApiAnsi = FALSE;
-}
-
-
-/*
- * @implemented
- */
-VOID
-WINAPI
-SetFileApisToANSI(VOID)
-{
-    /* Set the correct Base Api */
-    Basep8BitStringToUnicodeString = RtlAnsiStringToUnicodeString;
-    BasepUnicodeStringTo8BitString = RtlUnicodeStringToAnsiString;
-    BasepUnicodeStringTo8BitSize = BasepUnicodeStringToAnsiSize;
-    Basep8BitStringToUnicodeSize = BasepAnsiStringToUnicodeSize;
-
-    /* FIXME: Old, deprecated way */
-    bIsFileApiAnsi = TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-AreFileApisANSI(VOID)
-{
-   return Basep8BitStringToUnicodeString == RtlAnsiStringToUnicodeString;
 }
 
 /*
