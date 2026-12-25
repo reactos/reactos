@@ -47,7 +47,7 @@ TestReference(
 
     Status = ObReferenceObjectByHandle(Handle, DIRECTORY_ALL_ACCESS, NULL, KernelMode, &Object2, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(Object != NULL, "ObReferenceObjectByHandle returned NULL object\n");
+    ok(Object2 != NULL, "ObReferenceObjectByHandle returned NULL object\n");
     ok_eq_pointer(Object, Object2);
     CheckObject(Handle, 4LU + AdditionalReferences, 1LU);
 
