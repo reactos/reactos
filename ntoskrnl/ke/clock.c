@@ -114,8 +114,33 @@ KeSetSystemTime(IN PLARGE_INTEGER NewTime,
         Timer = CONTAINING_RECORD(TempList.Flink, KTIMER, TimerListEntry);
         RemoveEntryList(&Timer->TimerListEntry);
 
-        /* Update the due time and handle */
-        Timer->DueTime.QuadPart -= DeltaTime.QuadPart;
+        /* Update the due time without underflow or overflow */
+        if (DeltaTime.QuadPart > 0)
+        {
+            if (Timer->DueTime.QuadPart <= (ULONGLONG)DeltaTime.QuadPart)
+            {
+                Timer->DueTime.QuadPart = 0;
+                InsertTailList(&TempList2, &Timer->TimerListEntry);
+                continue;
+            }
+
+            Timer->DueTime.QuadPart -= (ULONGLONG)DeltaTime.QuadPart;
+        }
+        else if (DeltaTime.QuadPart < 0)
+        {
+            ULONGLONG AbsDelta = 0ULL - (ULONGLONG)DeltaTime.QuadPart;
+
+            if (Timer->DueTime.QuadPart > ULONGLONG_MAX - AbsDelta)
+            {
+                Timer->DueTime.QuadPart = ULONGLONG_MAX;
+            }
+            else
+            {
+                Timer->DueTime.QuadPart += AbsDelta;
+            }
+        }
+
+        /* Compute the new timer table handle */
         Hand = KiComputeTimerTableIndex(Timer->DueTime.QuadPart);
         Timer->Header.Hand = (UCHAR)Hand;
 
