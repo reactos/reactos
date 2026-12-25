@@ -3251,15 +3251,6 @@ ObInsertObject(IN PVOID Object,
             /* Return failure code */
             return Status;
         }
-        else
-        {
-            /* Check if this is a symbolic link */
-            if (ObjectType == ObpSymbolicLinkObjectType)
-            {
-                /* Create the internal name */
-                ObpCreateSymbolicLinkName(Object);
-            }
-        }
     }
 
     /* Now check if this object is being created */
@@ -3305,16 +3296,22 @@ ObInsertObject(IN PVOID Object,
         /* Check if anything until now failed */
         if (!NT_SUCCESS(Status))
         {
-            /* Check if the directory was added */
+            /* Check if the object was inserted into a directory */
             if (Context.DirectoryLocked)
             {
-                /* Weird case where we need to do a manual delete */
-                DPRINT1("Unhandled path\n");
-                ASSERT(FALSE);
-            }
+                /* Unlink it while the directory lock is still held exclusively */
+                ObpDeleteEntryDirectory(&Context);
+                ObpReleaseLookupContext(&Context);
 
-            /* Cleanup the lookup */
-            ObpReleaseLookupContext(&Context);
+                /* Drop the directory's name-info and object references */
+                ObpDereferenceNameInfo(ObjectNameInfo);
+                ObDereferenceObject(Object);
+            }
+            else
+            {
+                /* Cleanup the lookup */
+                ObpReleaseLookupContext(&Context);
+            }
 
             /* Remove query reference that we added */
             ObpDereferenceNameInfo(ObjectNameInfo);
@@ -3328,8 +3325,13 @@ ObInsertObject(IN PVOID Object,
             }
 
             /* Return failure code */
-            ASSERT(FALSE);
             return Status;
+        }
+
+        /* If this is a newly created named symbolic link, create its internal name */
+        if ((ObjectName) && (ObjectType == ObpSymbolicLinkObjectType))
+        {
+            ObpCreateSymbolicLinkName(Object);
         }
     }
 
@@ -3359,6 +3361,13 @@ ObInsertObject(IN PVOID Object,
             /* Return the status of the failure */
             *Handle = NULL;
             RealStatus = Status;
+        }
+
+        /* Drop the extra reference acquired by ObpParseSymbolicLink on OBJ_OPENIF */
+        if ((InsertObject != Object) &&
+            (OBJECT_TO_OBJECT_HEADER(InsertObject)->Type == ObpSymbolicLinkObjectType))
+        {
+            ObDereferenceObject(InsertObject);
         }
 
         /* Remove a query reference */
