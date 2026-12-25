@@ -15,7 +15,8 @@ add_dependencies(ws2help_static xdk)
 
 add_library(ws2help MODULE
     ws2help.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/ws2help.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/ws2help.def
+    ${CMAKE_CURRENT_BINARY_DIR}/ws2help_stubs.c)
 
 set_module_type(ws2help win32dll)
 if(DLL_EXPORT_VERSION LESS 0x600)
