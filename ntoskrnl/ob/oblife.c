@@ -1582,7 +1582,7 @@ NtQueryObject(IN HANDLE ObjectHandle,
     OBJECT_HANDLE_INFORMATION HandleInfo;
     POBJECT_HEADER ObjectHeader = NULL;
     POBJECT_HANDLE_FLAG_INFORMATION HandleFlags;
-    POBJECT_BASIC_INFORMATION BasicInfo;
+    OBJECT_BASIC_INFORMATION BasicInfo;
     ULONG InfoLength = 0;
     PVOID Object = NULL;
     NTSTATUS Status;
@@ -1650,57 +1650,47 @@ NtQueryObject(IN HANDLE ObjectHandle,
                 }
 
                 /* Fill out the basic information */
-                BasicInfo = (POBJECT_BASIC_INFORMATION)ObjectInformation;
-                BasicInfo->Attributes = HandleInfo.HandleAttributes;
-                BasicInfo->GrantedAccess = HandleInfo.GrantedAccess;
-                BasicInfo->HandleCount = ObjectHeader->HandleCount;
-                BasicInfo->PointerCount = ObjectHeader->PointerCount;
+                RtlZeroMemory(&BasicInfo, sizeof(BasicInfo));
+                BasicInfo.Attributes = HandleInfo.HandleAttributes;
+                BasicInfo.GrantedAccess = HandleInfo.GrantedAccess;
+                BasicInfo.HandleCount = ObjectHeader->HandleCount;
+                BasicInfo.PointerCount = ObjectHeader->PointerCount;
 
                 /* Permanent/Exclusive Flags are NOT in Handle attributes! */
                 if (ObjectHeader->Flags & OB_FLAG_EXCLUSIVE)
                 {
                     /* Set the flag */
-                    BasicInfo->Attributes |= OBJ_EXCLUSIVE;
+                    BasicInfo.Attributes |= OBJ_EXCLUSIVE;
                 }
                 if (ObjectHeader->Flags & OB_FLAG_PERMANENT)
                 {
                     /* Set the flag */
-                    BasicInfo->Attributes |= OBJ_PERMANENT;
+                    BasicInfo.Attributes |= OBJ_PERMANENT;
                 }
 
                 /* Copy quota information */
                 ObjectQuota = OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader);
                 if (ObjectQuota != NULL)
                 {
-                    BasicInfo->PagedPoolCharge = ObjectQuota->PagedPoolCharge;
-                    BasicInfo->NonPagedPoolCharge = ObjectQuota->NonPagedPoolCharge;
-                }
-                else
-                {
-                    BasicInfo->PagedPoolCharge = 0;
-                    BasicInfo->NonPagedPoolCharge = 0;
+                    BasicInfo.PagedPoolCharge = ObjectQuota->PagedPoolCharge;
+                    BasicInfo.NonPagedPoolCharge = ObjectQuota->NonPagedPoolCharge;
                 }
 
                 /* Copy name information */
-                BasicInfo->NameInfoSize = ObpQueryNameInfoSize(ObjectHeader);
-                BasicInfo->TypeInfoSize = sizeof(OBJECT_TYPE_INFORMATION) + ObjectType->Name.Length +
-                                          sizeof(UNICODE_NULL);
+                BasicInfo.NameInfoSize = ObpQueryNameInfoSize(ObjectHeader);
+                BasicInfo.TypeInfoSize = sizeof(OBJECT_TYPE_INFORMATION) +
+                                         ObjectType->Name.Length +
+                                         sizeof(UNICODE_NULL);
 
                 /* Check if this is a symlink */
                 if (ObjectHeader->Type == ObpSymbolicLinkObjectType)
                 {
                     /* Return the creation time */
-                    BasicInfo->CreationTime.QuadPart =
+                    BasicInfo.CreationTime.QuadPart =
                         ((POBJECT_SYMBOLIC_LINK)Object)->CreationTime.QuadPart;
-                }
-                else
-                {
-                    /* Otherwise return 0 */
-                    BasicInfo->CreationTime.QuadPart = (ULONGLONG)0;
                 }
 
                 /* Copy security information */
-                BasicInfo->SecurityDescriptorSize = 0;
                 if (BooleanFlagOn(HandleInfo.GrantedAccess, READ_CONTROL) &&
                     ObjectHeader->SecurityDescriptor != NULL)
                 {
@@ -1709,16 +1699,24 @@ NtQueryObject(IN HANDLE ObjectHandle,
                                           DACL_SECURITY_INFORMATION |
                                           SACL_SECURITY_INFORMATION;
 
-                    ObjectType->TypeInfo.SecurityProcedure(Object,
-                                                           QuerySecurityDescriptor,
-                                                           &SecurityInformation,
-                                                           NULL,
-                                                           &BasicInfo->SecurityDescriptorSize,
-                                                           &ObjectHeader->SecurityDescriptor,
-                                                           ObjectType->TypeInfo.PoolType,
-                                                           &ObjectType->TypeInfo.GenericMapping,
-                                                           ExGetPreviousMode());
+                    Status = ObjectType->TypeInfo.SecurityProcedure(
+                        Object,
+                        QuerySecurityDescriptor,
+                        &SecurityInformation,
+                        NULL,
+                        &BasicInfo.SecurityDescriptorSize,
+                        &ObjectHeader->SecurityDescriptor,
+                        ObjectType->TypeInfo.PoolType,
+                        &ObjectType->TypeInfo.GenericMapping,
+                        KernelMode);
+                    if (!NT_SUCCESS(Status) && Status != STATUS_BUFFER_TOO_SMALL)
+                    {
+                        BasicInfo.SecurityDescriptorSize = 0;
+                    }
                 }
+
+                /* Copy back to caller buffer */
+                RtlCopyMemory(ObjectInformation, &BasicInfo, sizeof(BasicInfo));
 
                 /* Break out with success */
                 Status = STATUS_SUCCESS;
