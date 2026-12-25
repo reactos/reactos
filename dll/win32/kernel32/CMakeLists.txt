@@ -2,7 +2,9 @@
 
 add_definitions(-D_KERNEL32_)
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/reactos/subsys)
-spec2def(kernel32.dll kernel32.spec ADD_IMPORTLIB)
+
+configure_file(kernel32.spec kernel32.spec @ONLY)
+spec2def(kernel32.dll ${CMAKE_CURRENT_BINARY_DIR}/kernel32.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     client/atom.c
