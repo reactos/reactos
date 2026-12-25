@@ -278,6 +278,8 @@ VOID IPAddInterfaceRoute( PIP_INTERFACE IF ) {
 	TI_DbgPrint(MIN_TRACE, ("Could not add route due to insufficient resources.\n"));
     }
 
+    NBDereferenceNeighbor(NCE);
+
     /* Send a gratuitous ARP packet to update the route caches of
      * other computers */
     if (IF != Loopback)
@@ -343,6 +345,7 @@ VOID IPRemoveInterfaceRoute( PIP_INTERFACE IF ) {
        RouterRemoveRoute(&GeneralRoute, &IF->Unicast);
 
        NBRemoveNeighbor(NCE);
+       NBDereferenceNeighbor(NCE);
     }
 }
 

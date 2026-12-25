@@ -99,6 +99,8 @@ VOID DestroyFIBE(
     /* Unlink the FIB entry from the list */
     RemoveEntryList(&FIBE->ListEntry);
 
+    NBDereferenceNeighbor(FIBE->Router);
+
     /* And free the FIB entry */
     FreeFIB(FIBE);
 }
@@ -148,10 +150,13 @@ UINT CountFIBs(PIP_INTERFACE IF) {
 
 
 UINT CopyFIBs( PIP_INTERFACE IF, PFIB_ENTRY Target ) {
+    KIRQL OldIrql;
     UINT FibCount = 0;
     PLIST_ENTRY CurrentEntry;
     PLIST_ENTRY NextEntry;
     PFIB_ENTRY Current;
+
+    TcpipAcquireSpinLock(&FIBLock, &OldIrql);
 
     CurrentEntry = FIBListHead.Flink;
     while (CurrentEntry != &FIBListHead) {
@@ -160,10 +165,13 @@ UINT CopyFIBs( PIP_INTERFACE IF, PFIB_ENTRY Target ) {
         if (Current->Router->Interface == IF)
         {
 	    Target[FibCount] = *Current;
+	    NBReferenceNeighbor(Current->Router);
 	    FibCount++;
         }
         CurrentEntry = NextEntry;
     }
+
+    TcpipReleaseSpinLock(&FIBLock, OldIrql);
 
     return FibCount;
 }
@@ -256,6 +264,7 @@ PFIB_ENTRY RouterAddRoute(
 		   sizeof(FIBE->NetworkAddress) );
     RtlCopyMemory( &FIBE->Netmask, Netmask,
 		   sizeof(FIBE->Netmask) );
+    NBReferenceNeighbor(Router);
     FIBE->Router         = Router;
     FIBE->Metric         = Metric;
 
@@ -315,6 +324,9 @@ PNEIGHBOR_CACHE_ENTRY RouterGetRoute(PIP_ADDRESS Destination)
 
         CurrentEntry = NextEntry;
     }
+
+    if (BestNCE)
+        NBReferenceNeighbor(BestNCE);
 
     TcpipReleaseSpinLock(&FIBLock, OldIrql);
 
@@ -471,6 +483,7 @@ PFIB_ENTRY RouterCreateRoute(
     PLIST_ENTRY NextEntry;
     PFIB_ENTRY Current;
     PNEIGHBOR_CACHE_ENTRY NCE;
+    PFIB_ENTRY FIBE;
 
     TcpipAcquireSpinLock(&FIBLock, &OldIrql);
 
@@ -503,7 +516,13 @@ PFIB_ENTRY RouterCreateRoute(
         return NULL;
     }
 
-    return RouterAddRoute(NetworkAddress, Netmask, NCE, ProcessAutoMetric(Interface));
+    /* A router must not expire while routes use it */
+    NCE->EventTimer = 0;
+
+    FIBE = RouterAddRoute(NetworkAddress, Netmask, NCE, ProcessAutoMetric(Interface));
+    NBDereferenceNeighbor(NCE);
+
+    return FIBE;
 }
 
 

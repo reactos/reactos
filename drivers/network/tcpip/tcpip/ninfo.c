@@ -82,6 +82,8 @@ TDI_STATUS InfoTdiQueryGetRouteTable( PIP_INTERFACE IF, PNDIS_BUFFER Buffer, PUI
 
 	TcpipReleaseSpinLock(&EntityListLock, OldIrql);
 
+	NBDereferenceNeighbor(RCacheCur->Router);
+
 	RtCurrent++; RCacheCur++;
     }
 

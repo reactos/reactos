@@ -242,17 +242,31 @@ TDI_STATUS InfoTdiSetArptableMIB(PIP_INTERFACE IF, PVOID Buffer, UINT BufferSize
     AddrInitIPv4(&Address, ArpEntry->LogAddr);
 
     if ((NCE = NBLocateNeighbor(&Address, IF)))
-        NBRemoveNeighbor(NCE);
+    {
+        /* Update in place, routes may be using this entry */
+        if (NCE->LinkAddressLength == ArpEntry->AddrSize)
+        {
+            NCE->EventTimer = 0;
+            NBUpdateNeighbor(NCE, ArpEntry->PhysAddr, NUD_PERMANENT);
+            NBDereferenceNeighbor(NCE);
+            return TDI_SUCCESS;
+        }
 
-    if (NBAddNeighbor(IF,
-                      &Address,
-                      ArpEntry->PhysAddr,
-                      ArpEntry->AddrSize,
-                      NUD_PERMANENT,
-                      0))
-        return TDI_SUCCESS;
-    else
+        NBRemoveNeighbor(NCE);
+        NBDereferenceNeighbor(NCE);
+    }
+
+    NCE = NBAddNeighbor(IF,
+                        &Address,
+                        ArpEntry->PhysAddr,
+                        ArpEntry->AddrSize,
+                        NUD_PERMANENT,
+                        0);
+    if (!NCE)
         return TDI_INVALID_PARAMETER;
+
+    NBDereferenceNeighbor(NCE);
+    return TDI_SUCCESS;
 }
 
 VOID InsertTDIInterfaceEntity( PIP_INTERFACE Interface ) {
