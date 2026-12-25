@@ -33,6 +33,12 @@ typedef enum _SUITE_TYPE {
   StorageServer,
   ComputeServer,
   WHServer,
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+  PhoneNT,
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS4)
+  MultiUserTS,
+#endif
   MaxSuiteType
 } SUITE_TYPE;
 

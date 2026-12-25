@@ -837,6 +837,9 @@ $endif(_WINNT_)
 #define VER_SUITE_STORAGE_SERVER            0x00002000
 #define VER_SUITE_COMPUTE_SERVER            0x00004000
 #define VER_SUITE_WH_SERVER                 0x00008000
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS4)
+#define VER_SUITE_MULTIUSERTS               0x00020000
+#endif
 
 /* Product types */
 #define PRODUCT_UNDEFINED                           0x00000000
@@ -933,6 +936,9 @@ $endif(_WINNT_)
 #define PRODUCT_CORE_SINGLELANGUAGE                 0x00000064
 #define PRODUCT_CORE                                0x00000065
 #define PRODUCT_PROFESSIONAL_WMC                    0x00000067
+#if (NTDDI_VERSION <= NTDDI_WIN10_RS3)
+#define PRODUCT_MOBILE_CORE                         0x00000068
+#endif
 #define PRODUCT_EMBEDDED_INDUSTRY_EVAL              0x00000069
 #define PRODUCT_EMBEDDED_INDUSTRY_E_EVAL            0x0000006A
 #define PRODUCT_EMBEDDED_EVAL                       0x0000006B
@@ -988,6 +994,7 @@ $endif(_WINNT_)
 #define PRODUCT_HUBOS                               0x000000B4
 #define PRODUCT_ONECOREUPDATEOS                     0x000000B6
 #define PRODUCT_CLOUDE                              0x000000B7
+//#define PRODUCT_ANDROMEDA                           0x000000B8
 #define PRODUCT_IOTOS                               0x000000B9
 #define PRODUCT_CLOUDEN                             0x000000BA
 #define PRODUCT_IOTEDGEOS                           0x000000BB
@@ -995,6 +1002,7 @@ $endif(_WINNT_)
 #define PRODUCT_LITE                                0x000000BD
 #define PRODUCT_IOTENTERPRISES                      0x000000BF
 #define PRODUCT_XBOX_SYSTEMOS                       0x000000C0
+#define PRODUCT_XBOX_NATIVEOS                       0x000000C1
 #define PRODUCT_XBOX_GAMEOS                         0x000000C2
 #define PRODUCT_XBOX_ERAOS                          0x000000C3
 #define PRODUCT_XBOX_DURANGOHOSTOS                  0x000000C4
