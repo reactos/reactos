@@ -9,7 +9,8 @@ list(APPEND SOURCE
 add_library(rsaenh MODULE
     ${SOURCE}
     rsrc.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/rsaenh.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/rsaenh.def
+    ${CMAKE_CURRENT_BINARY_DIR}/rsaenh_stubs.c)
 
 set_module_type(rsaenh win32dll)
 target_link_libraries(rsaenh wine wine_dll_register symcrypt)

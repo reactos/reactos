@@ -18,7 +18,8 @@ set_wine_module_FIXME(fusion_common) # CORE-5743: No ARRAY_SIZE and CONST_VTABLE
 
 add_library(fusion MODULE
     version.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/fusion.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/fusion.def
+    ${CMAKE_CURRENT_BINARY_DIR}/fusion_stubs.c)
 
 set_module_type(fusion win32dll)
 target_link_libraries(fusion fusion_common uuid wine)
