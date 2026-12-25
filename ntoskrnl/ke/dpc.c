@@ -419,42 +419,20 @@ KiTimerListExpire(IN PLIST_ENTRY ExpiredListHead,
             else
 #endif
             {
-                /* Setup the DPC Entry */
-                ASSERT(DpcCalls < MAX_TIMER_DPCS);
-                DpcEntry[DpcCalls].Dpc = TimerDpc;
-                DpcEntry[DpcCalls].Routine = TimerDpc->DeferredRoutine;
-                DpcEntry[DpcCalls].Context = TimerDpc->DeferredContext;
-                DpcCalls++;
-
-                /* Flush the DPC batch if the buffer is full */
+                /* Queue it if the batch is full */
                 if (DpcCalls == MAX_TIMER_DPCS)
                 {
-                    /* If no more expired timers remain, let the epilogue flush */
-                    if (ExpiredListHead->Flink == ExpiredListHead)
-                    {
-                        break;
-                    }
-
-                    /* Release the dispatcher while doing DPCs */
-                    KiReleaseDispatcherLock(DISPATCH_LEVEL);
-
-                    /* Start looping all DPC Entries */
-                    for (i = 0; DpcCalls; DpcCalls--, i++)
-                    {
-#if DBG
-                        /* Clear DPC Time */
-                        Prcb->DebugDpcTime = 0;
-#endif
-
-                        /* Call the DPC */
-                        DpcEntry[i].Routine(DpcEntry[i].Dpc,
-                                            DpcEntry[i].Context,
-                                            UlongToPtr(SystemTime.LowPart),
-                                            UlongToPtr(SystemTime.HighPart));
-                    }
-
-                    /* Lock the dispatcher database */
-                    KiAcquireDispatcherLock();
+                    KeInsertQueueDpc(TimerDpc,
+                                     UlongToPtr(SystemTime.LowPart),
+                                     UlongToPtr(SystemTime.HighPart));
+                }
+                else
+                {
+                    /* Setup the DPC Entry */
+                    DpcEntry[DpcCalls].Dpc = TimerDpc;
+                    DpcEntry[DpcCalls].Routine = TimerDpc->DeferredRoutine;
+                    DpcEntry[DpcCalls].Context = TimerDpc->DeferredContext;
+                    DpcCalls++;
                 }
             }
         }

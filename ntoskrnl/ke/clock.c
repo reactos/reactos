@@ -38,6 +38,7 @@ KeSetSystemTime(IN PLARGE_INTEGER NewTime,
     PKSPIN_LOCK_QUEUE LockQueue;
     LIST_ENTRY TempList, TempList2;
     ULONG Hand, i;
+    ULONGLONG OldDueTime;
 
     /* Sanity checks */
     ASSERT((NewTime->HighPart & 0xF0000000) == 0);
@@ -114,30 +115,17 @@ KeSetSystemTime(IN PLARGE_INTEGER NewTime,
         Timer = CONTAINING_RECORD(TempList.Flink, KTIMER, TimerListEntry);
         RemoveEntryList(&Timer->TimerListEntry);
 
-        /* Update the due time without underflow or overflow */
-        if (DeltaTime.QuadPart > 0)
+        /* Shift the due time, clamping it on wraparound */
+        OldDueTime = Timer->DueTime.QuadPart;
+        Timer->DueTime.QuadPart -= (ULONGLONG)DeltaTime.QuadPart;
+        if (DeltaTime.QuadPart >= 0)
         {
-            if (Timer->DueTime.QuadPart <= (ULONGLONG)DeltaTime.QuadPart)
-            {
+            if (Timer->DueTime.QuadPart > OldDueTime)
                 Timer->DueTime.QuadPart = 0;
-                InsertTailList(&TempList2, &Timer->TimerListEntry);
-                continue;
-            }
-
-            Timer->DueTime.QuadPart -= (ULONGLONG)DeltaTime.QuadPart;
         }
-        else if (DeltaTime.QuadPart < 0)
+        else if (Timer->DueTime.QuadPart < OldDueTime)
         {
-            ULONGLONG AbsDelta = 0ULL - (ULONGLONG)DeltaTime.QuadPart;
-
-            if (Timer->DueTime.QuadPart > ULONGLONG_MAX - AbsDelta)
-            {
-                Timer->DueTime.QuadPart = ULONGLONG_MAX;
-            }
-            else
-            {
-                Timer->DueTime.QuadPart += AbsDelta;
-            }
+            Timer->DueTime.QuadPart = ULONGLONG_MAX;
         }
 
         /* Compute the new timer table handle */
