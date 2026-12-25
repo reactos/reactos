@@ -1039,6 +1039,10 @@ IopCmToFixedRequirement(
     ULONGLONG Start;
     ULONGLONG Length;
 
+    /* Io may be past the end of the caller's list here */
+    if (Cm->Type == CmResourceTypeDeviceSpecific)
+        return FALSE;
+
     RtlZeroMemory(Io, sizeof(*Io));
     Io->Option = IO_RESOURCE_PREFERRED;
     Io->Type = Cm->Type;
@@ -1047,9 +1051,6 @@ IopCmToFixedRequirement(
 
     switch (Cm->Type)
     {
-        case CmResourceTypeDeviceSpecific:
-            return FALSE;
-
         case CmResourceTypeInterrupt:
             if (Cm->Flags & CM_RESOURCE_INTERRUPT_MESSAGE)
             {
