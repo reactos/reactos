@@ -1080,6 +1080,18 @@ typedef struct _PROCESS_PRIORITY_CLASS
 // Compatibility with windows, see CORE-16757, CORE-17106, CORE-17247
 C_ASSERT(sizeof(PROCESS_PRIORITY_CLASS) == 2);
 
+//
+// Commit of the job a process runs in, in bytes
+//
+typedef struct _PROCESS_JOB_MEMORY_INFO
+{
+    ULONGLONG SharedCommitUsage;
+    ULONGLONG PrivateCommitUsage;
+    ULONGLONG PeakPrivateCommitUsage;
+    ULONGLONG PrivateCommitLimit;
+    ULONGLONG TotalCommitLimit;
+} PROCESS_JOB_MEMORY_INFO, *PPROCESS_JOB_MEMORY_INFO;
+
 typedef struct _PROCESS_FOREGROUND_BACKGROUND
 {
     BOOLEAN Foreground;
