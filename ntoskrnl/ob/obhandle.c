@@ -168,11 +168,16 @@ ObpReferenceProcessObjectByHandle(IN HANDLE Handle,
         /* Get the object header and validate the type*/
         ObjectHeader = ObpGetHandleObject(HandleEntry);
 
-        /* Get the granted access and validate it */
+        /* Get the granted access and translate internal protect-close bit */
         GrantedAccess = HandleEntry->GrantedAccess;
 
         /* Mask out the internal attributes */
-        Attributes = HandleEntry->ObAttributes & OBJ_HANDLE_ATTRIBUTES;
+        Attributes = (ULONG)(HandleEntry->ObAttributes & (OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE));
+        if (GrantedAccess & ObpAccessProtectCloseBit)
+        {
+            Attributes |= OBJ_PROTECT_CLOSE;
+            GrantedAccess &= ~ObpAccessProtectCloseBit;
+        }
 
         /* Fill out the information */
         HandleInformation->HandleAttributes = Attributes;
@@ -239,7 +244,12 @@ ObpEnumFindHandleProcedure(IN PHANDLE_TABLE_ENTRY HandleEntry,
     {
         /* Get the granted access and attributes */
         GrantedAccess = HandleEntry->GrantedAccess;
-        HandleAttributes = HandleEntry->ObAttributes & OBJ_HANDLE_ATTRIBUTES;
+        HandleAttributes = (ULONG)(HandleEntry->ObAttributes & (OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE));
+        if (GrantedAccess & ObpAccessProtectCloseBit)
+        {
+            HandleAttributes |= OBJ_PROTECT_CLOSE;
+            GrantedAccess &= ~ObpAccessProtectCloseBit;
+        }
 
         /* Attempt to match them */
         if ((FindData->HandleInformation->HandleAttributes != HandleAttributes) ||
@@ -2578,14 +2588,13 @@ ObDuplicateObject(IN PEPROCESS SourceProcess,
                                 TargetAccess,
                                 ObjectType);
 
-        /* Deference the object and set failure status */
+        /* Dereference the object and set failure status */
         ObDereferenceObject(SourceObject);
         Status = STATUS_INSUFFICIENT_RESOURCES;
     }
-
-    /* Mark it as a kernel handle if requested */
-    if (KernelHandle)
+    else if (KernelHandle)
     {
+        /* Mark it as a kernel handle if requested */
         NewHandle = ObMarkHandleAsKernelHandle(NewHandle);
     }
 
@@ -3545,10 +3554,10 @@ NtDuplicateObject(IN HANDLE SourceProcessHandle,
                   IN ULONG HandleAttributes,
                   IN ULONG Options)
 {
-    PEPROCESS SourceProcess, TargetProcess, Target;
-    HANDLE hTarget;
+    PEPROCESS SourceProcess, Target = NULL;
+    HANDLE hTarget = NULL;
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    NTSTATUS Status;
+    _SEH2_VOLATILE NTSTATUS Status;
     OBTRACE(OB_HANDLE_DEBUG,
             "%s - Duplicating handle: %p for %p into %p.\n",
             __FUNCTION__,
@@ -3583,24 +3592,18 @@ NtDuplicateObject(IN HANDLE SourceProcessHandle,
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* Check if got a target handle */
+    /* Check if we got a target process handle */
     if (TargetProcessHandle)
     {
-        /* Now reference the output handle */
+        /* Now reference the target process */
         Status = ObReferenceObjectByHandle(TargetProcessHandle,
                                            PROCESS_DUP_HANDLE,
                                            PsProcessType,
                                            PreviousMode,
-                                           (PVOID*)&TargetProcess,
+                                           (PVOID*)&Target,
                                            NULL);
-        if (NT_SUCCESS(Status))
+        if (!NT_SUCCESS(Status))
         {
-            /* Use this target process */
-            Target = TargetProcess;
-        }
-        else
-        {
-            /* No target process */
             Target = NULL;
         }
     }
@@ -3611,31 +3614,46 @@ NtDuplicateObject(IN HANDLE SourceProcessHandle,
         Target = NULL;
     }
 
-    /* Call the internal routine */
-    Status = ObDuplicateObject(SourceProcess,
-                               SourceHandle,
-                               Target,
-                               &hTarget,
-                               DesiredAccess,
-                               HandleAttributes,
-                               Options,
-                               PreviousMode);
-
-    /* Check if the caller wanted the return handle */
-    if (TargetHandle)
+    if (NT_SUCCESS(Status))
     {
-        /* Protect the write to user mode */
-        _SEH2_TRY
+        /* Call the internal routine */
+        Status = ObDuplicateObject(SourceProcess,
+                                   SourceHandle,
+                                   Target,
+                                   &hTarget,
+                                   DesiredAccess,
+                                   HandleAttributes,
+                                   Options,
+                                   PreviousMode);
+
+        /* Check if the caller wanted the return handle */
+        if (TargetHandle)
         {
-            /* Write the new handle */
-            *TargetHandle = hTarget;
+            /* Protect the write to user mode */
+            _SEH2_TRY
+            {
+                /* Write the new handle */
+                *TargetHandle = hTarget;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                /* Otherwise, get the exception code */
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
         }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            /* Otherwise, get the exception code */
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
+    }
+    else if (Options & DUPLICATE_CLOSE_SOURCE)
+    {
+        /* Close the source handle without overwriting the TargetProcess error */
+        ObDuplicateObject(SourceProcess,
+                          SourceHandle,
+                          NULL,
+                          NULL,
+                          0,
+                          0,
+                          DUPLICATE_CLOSE_SOURCE,
+                          PreviousMode);
     }
 
     /* Dereference the processes */
