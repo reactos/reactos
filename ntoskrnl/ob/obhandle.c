@@ -506,6 +506,61 @@ ObpValidateAccessMask(IN PACCESS_STATE AccessState)
     return STATUS_SUCCESS;
 }
 
+static
+VOID
+NTAPI
+ObpDecrementHandleDataBase(IN POBJECT_HEADER ObjectHeader,
+                           IN PEPROCESS Process)
+{
+    POBJECT_HEADER_HANDLE_INFO HandleInfo;
+    POBJECT_HANDLE_COUNT_ENTRY HandleEntry = NULL;
+    ULONG ProcessHandleCount = 0;
+
+    /* Get the handle info */
+    HandleInfo = OBJECT_HEADER_TO_HANDLE_INFO(ObjectHeader);
+
+    /* Check if there's only a single entry */
+    if (ObjectHeader->Flags & OB_FLAG_SINGLE_PROCESS)
+    {
+        /* It should be us */
+        ASSERT(HandleInfo->SingleEntry.Process == Process);
+        ASSERT(HandleInfo->SingleEntry.HandleCount > 0);
+
+        /* Decrement the handle count */
+        ProcessHandleCount = HandleInfo->SingleEntry.HandleCount--;
+        HandleEntry = &HandleInfo->SingleEntry;
+    }
+    else
+    {
+        /* Otherwise, search the database */
+        POBJECT_HANDLE_COUNT_DATABASE HandleDatabase = HandleInfo->HandleCountDatabase;
+        if (HandleDatabase)
+        {
+            ULONG i = HandleDatabase->CountEntries;
+            HandleEntry = &HandleDatabase->HandleCountEntries[0];
+            while (i)
+            {
+                if ((HandleEntry->HandleCount) &&
+                    (HandleEntry->Process == Process))
+                {
+                    ProcessHandleCount = HandleEntry->HandleCount--;
+                    break;
+                }
+
+                HandleEntry++;
+                i--;
+            }
+        }
+    }
+
+    /* Clear the entry if this was the process's last handle */
+    if ((ProcessHandleCount == 1) && (HandleEntry != NULL))
+    {
+        HandleEntry->Process = NULL;
+        HandleEntry->HandleCount = 0;
+    }
+}
+
 /*++
 * @name ObpDecrementHandleCount
 *
@@ -801,6 +856,9 @@ ObpCloseHandleTableEntry(IN PHANDLE_TABLE HandleTable,
 * @param OpenReason
 *        <FILLMEIN>.
 *
+* @param Context
+*        Lookup context to release before the name check if the open procedure fails.
+*
 * @return <FILLMEIN>.
 *
 * @remarks None.
@@ -814,11 +872,13 @@ ObpIncrementHandleCount(IN PVOID Object,
                         IN KPROCESSOR_MODE AccessMode,
                         IN ULONG HandleAttributes,
                         IN PEPROCESS Process,
-                        IN OB_OPEN_REASON OpenReason)
+                        IN OB_OPEN_REASON OpenReason,
+                        IN POBP_LOOKUP_CONTEXT Context OPTIONAL)
 {
     POBJECT_HEADER ObjectHeader;
     POBJECT_TYPE ObjectType;
     ULONG ProcessHandleCount;
+    LONG_PTR NewCount;
     NTSTATUS Status;
     PEPROCESS ExclusiveProcess;
     BOOLEAN Exclusive = FALSE, NewObject;
@@ -991,9 +1051,11 @@ ObpIncrementHandleCount(IN PVOID Object,
                                             &ProcessHandleCount);
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
+            /* Roll back the handle count and exclusive process */
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && Exclusive)
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
             goto Quickie;
         }
     }
@@ -1030,10 +1092,27 @@ ObpIncrementHandleCount(IN PVOID Object,
         /* Check if the open procedure failed */
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
-            goto Quickie;
+            /* Re-acquire the object lock and roll back our increments */
+            ObpAcquireObjectLock(ObjectHeader);
+
+            if (ObjectType->TypeInfo.MaintainHandleCount)
+            {
+                ObpDecrementHandleDataBase(ObjectHeader, Process);
+            }
+
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && (ObjectHeader->Flags & OB_FLAG_EXCLUSIVE))
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
+            /* The lookup context may hold the only reference, so take our own */
+            ObReferenceObject(Object);
+            ObpReleaseObjectLock(ObjectHeader);
+
+            /* The name check needs the directory lock, so drop the context first */
+            if (Context) ObpReleaseLookupContext(Context);
+            ObpDeleteNameCheck(Object);
+            ObDereferenceObject(Object);
+            return Status;
         }
     }
 
@@ -1120,6 +1199,7 @@ ObpIncrementUnnamedHandleCount(IN PVOID Object,
     POBJECT_HEADER ObjectHeader;
     POBJECT_TYPE ObjectType;
     ULONG ProcessHandleCount;
+    LONG_PTR NewCount;
     NTSTATUS Status;
     PEPROCESS ExclusiveProcess;
     BOOLEAN Exclusive = FALSE, NewObject;
@@ -1232,9 +1312,11 @@ ObpIncrementUnnamedHandleCount(IN PVOID Object,
                                             &ProcessHandleCount);
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
+            /* Roll back the handle count and exclusive process */
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && Exclusive)
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
             goto Quickie;
         }
     }
@@ -1260,9 +1342,19 @@ ObpIncrementUnnamedHandleCount(IN PVOID Object,
         /* Check if the open procedure failed */
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
+            /* Re-acquire the object lock and roll back our increments */
+            ObpAcquireObjectLock(ObjectHeader);
+            ObjectLocked = TRUE;
+
+            if (ObjectType->TypeInfo.MaintainHandleCount)
+            {
+                ObpDecrementHandleDataBase(ObjectHeader, Process);
+            }
+
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && (ObjectHeader->Flags & OB_FLAG_EXCLUSIVE))
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
             goto Quickie;
         }
     }
@@ -1600,7 +1692,8 @@ ObpCreateHandle(IN OB_OPEN_REASON OpenReason,
                                      AccessMode,
                                      HandleAttributes,
                                      Process,
-                                     OpenReason);
+                                     OpenReason,
+                                     Context);
     if (!NT_SUCCESS(Status))
     {
         /*
@@ -2016,7 +2109,8 @@ ObpDuplicateHandleCallback(IN PEPROCESS Process,
                                          KernelMode,
                                          HandleTableEntry->ObAttributes & OBJ_HANDLE_ATTRIBUTES,
                                          Process,
-                                         ObInheritHandle);
+                                         ObInheritHandle,
+                                         NULL);
         if (!NT_SUCCESS(Status))
         {
             /* Return failure */
@@ -2438,7 +2532,8 @@ ObDuplicateObject(IN PEPROCESS SourceProcess,
                                          PreviousMode,
                                          HandleAttributes,
                                          PsGetCurrentProcess(),
-                                         ObDuplicateHandle);
+                                         ObDuplicateHandle,
+                                         NULL);
     }
 
     /* Check if we were attached */
