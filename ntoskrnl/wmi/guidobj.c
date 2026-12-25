@@ -18,7 +18,7 @@
 
 /* GLOBALS ******************************************************************/
 
-POBJECT_TYPE WmipGuidType;
+POBJECT_TYPE WmipGuidObjectType;
 GENERIC_MAPPING WmipGuidAccessMapping =
 {
     WMIGUID_QUERY,
@@ -84,7 +84,7 @@ WmipGuidObjectSecurity(
 
 VOID
 NTAPI
-WmipDeleteGuidObject(
+WmipGuidObjectDelete(
     _In_ PVOID Object)
 {
     PWMIP_GUID_OBJECT GuidObject = Object;
@@ -99,7 +99,7 @@ WmipDeleteGuidObject(
 
 VOID
 NTAPI
-WmipCloseGuidObject(
+WmipGuidObjectClose(
     _In_opt_ PEPROCESS Process,
     _In_ PVOID Object,
     _In_ ACCESS_MASK GrantedAccess,
@@ -129,14 +129,14 @@ WmipInitializeGuidObjectType(
     ObjectTypeInitializer.SecurityRequired = TRUE;
     ObjectTypeInitializer.DefaultNonPagedPoolCharge = sizeof(WMIP_GUID_OBJECT);
     ObjectTypeInitializer.SecurityProcedure = WmipGuidObjectSecurity;
-    ObjectTypeInitializer.DeleteProcedure = WmipDeleteGuidObject;
-    ObjectTypeInitializer.CloseProcedure = WmipCloseGuidObject;
+    ObjectTypeInitializer.DeleteProcedure = WmipGuidObjectDelete;
+    ObjectTypeInitializer.CloseProcedure = WmipGuidObjectClose;
 
     /* Create the object type */
     Status = ObCreateObjectType(&GuidObjectName,
                                 &ObjectTypeInitializer,
                                 0,
-                                &WmipGuidType);
+                                &WmipGuidObjectType);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("ObCreateObjectType failed: 0x%lx\n", Status);
@@ -190,7 +190,7 @@ WmipAllocateGuidObject(
 
     /* Create the GUID object */
     Status = ObCreateObject(KernelMode,
-                            WmipGuidType,
+                            WmipGuidObjectType,
                             &ObjectAttributes,
                             KernelMode,
                             NULL,
@@ -243,7 +243,7 @@ WmipOpenGuid(
                                    HandleAttributes,
                                    0,
                                    DesiredAccess,
-                                   WmipGuidType,
+                                   WmipGuidObjectType,
                                    AccessMode,
                                    OutGuidObjectHandle);
     if (!NT_SUCCESS(Status))

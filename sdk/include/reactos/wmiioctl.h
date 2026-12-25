@@ -50,5 +50,5 @@ typedef struct _WMI_OPEN_DATA_BLOCK_REQUEST
 
 /* Windows wants room for one OFFSETINSTANCEDATAANDLENGTH, even for fixed size instances */
 #define WMIP_MIN_ALL_DATA_SIZE \
-    ALIGN_UP_BY(FIELD_OFFSET(WNODE_ALL_DATA, OffsetInstanceDataAndLength) + \
-                sizeof(OFFSETINSTANCEDATAANDLENGTH), sizeof(ULONG64))
+    (ULONG)ALIGN_UP(FIELD_OFFSET(WNODE_ALL_DATA, OffsetInstanceDataAndLength) + \
+                    sizeof(OFFSETINSTANCEDATAANDLENGTH), ULONGLONG)

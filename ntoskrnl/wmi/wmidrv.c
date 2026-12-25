@@ -70,19 +70,19 @@ typedef struct _WMI_SET_MARK
 } WMI_SET_MARK, *PWMI_SET_MARK;
 
 PDEVICE_OBJECT WmipDataDevice;
-PDEVICE_OBJECT WmipPrivilegedDevice;
+PDEVICE_OBJECT WmipAdminDevice;
 
 
 /* FUNCTIONS *****************************************************************/
 
-DRIVER_DISPATCH WmipDispatchOpenClose;
-DRIVER_DISPATCH WmipDispatchDeviceControl;
-DRIVER_DISPATCH WmipDispatchSystemControl;
-DRIVER_DISPATCH WmipShutdown;
+DRIVER_DISPATCH WmipOpenCloseDispatch;
+DRIVER_DISPATCH WmipDeviceControlDispatch;
+DRIVER_DISPATCH WmipSystemControlDispatch;
+DRIVER_DISPATCH WmipShutdownDispatch;
 
 NTSTATUS
 NTAPI
-WmipDispatchOpenClose(
+WmipOpenCloseDispatch(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
@@ -420,7 +420,8 @@ WmipOpenDataBlock(
 /**
  * @brief Handles IOCTL_WMI_READ_DATA_BLOCK. The input is a WNODE_HEADER with the block handle.
  *
- * If the output buffer is short, the caller gets a WNODE_TOO_SMALL with the needed size.
+ * An output buffer smaller than WMIP_MIN_ALL_DATA_SIZE fails with STATUS_BUFFER_TOO_SMALL.
+ * One that holds at least that much but not all the data gets a WNODE_TOO_SMALL with the needed size.
  */
 static
 NTSTATUS
@@ -448,7 +449,7 @@ WmipReadDataBlock(
 
     Status = ObReferenceObjectByHandle(Wnode->KernelHandle,
                                        WMIGUID_QUERY,
-                                       WmipGuidType,
+                                       WmipGuidObjectType,
                                        ExGetPreviousMode(),
                                        &GuidObject,
                                        NULL);
@@ -487,7 +488,7 @@ WmiSetMark(
 
 NTSTATUS
 NTAPI
-WmipDispatchDeviceControl(
+WmipDeviceControlDispatch(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
@@ -587,7 +588,7 @@ WmipDispatchDeviceControl(
 
 NTSTATUS
 NTAPI
-WmipDispatchSystemControl(
+WmipSystemControlDispatch(
   _Inout_  PDEVICE_OBJECT DeviceObject,
   _Inout_  PIRP Irp)
 {
@@ -597,7 +598,7 @@ WmipDispatchSystemControl(
 
 NTSTATUS
 NTAPI
-WmipShutdown(
+WmipShutdownDispatch(
   _Inout_  PDEVICE_OBJECT DeviceObject,
   _Inout_  PIRP Irp)
 {
@@ -620,7 +621,7 @@ _Function_class_(DRIVER_INITIALIZE)
 _IRQL_requires_same_
 NTSTATUS
 NTAPI
-WmipInitializeDriver(
+WmipDriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)
 {
@@ -661,7 +662,7 @@ WmipInitializeDriver(
                             FILE_DEVICE_UNKNOWN,
                             FILE_DEVICE_SECURE_OPEN,
                             0,
-                            &WmipPrivilegedDevice);
+                            &WmipAdminDevice);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create admin device: 0x%lx\n", Status);
@@ -677,17 +678,17 @@ WmipInitializeDriver(
         DPRINT1("IoCreateSymbolicLink() failed: 0x%lx\n", Status);
         IoDeleteSymbolicLink(&ServiceDosDeviceName);
         IoDeleteDevice(WmipDataDevice);
-        IoDeleteDevice(WmipPrivilegedDevice);
+        IoDeleteDevice(WmipAdminDevice);
         return Status;
     }
 
     /* Initialize dispatch routines */
-    DriverObject->MajorFunction[IRP_MJ_CREATE] = WmipDispatchOpenClose;
-    DriverObject->MajorFunction[IRP_MJ_CLOSE] = WmipDispatchOpenClose;
-    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WmipDispatchDeviceControl;
-    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = WmipDispatchOpenClose;
-    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipDispatchSystemControl;
-    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdown;
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = WmipOpenCloseDispatch;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = WmipOpenCloseDispatch;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WmipDeviceControlDispatch;
+    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = WmipOpenCloseDispatch;
+    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipSystemControlDispatch;
+    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdownDispatch;
 
     /* Register the WMI service device */
     IoWMIRegistrationControl(WmipDataDevice, WMIREG_ACTION_REGISTER);
@@ -697,7 +698,7 @@ WmipInitializeDriver(
 
     /* Initialization is done */
     WmipDataDevice->Flags &= ~DO_DEVICE_INITIALIZING;
-    WmipPrivilegedDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+    WmipAdminDevice->Flags &= ~DO_DEVICE_INITIALIZING;
 
     return STATUS_SUCCESS;
 }

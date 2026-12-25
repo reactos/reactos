@@ -107,7 +107,7 @@ WINAPI
 WmiOpenBlock(
     _In_ GUID *Guid,
     _In_ ULONG DesiredAccess,
-    _Out_ WMIHANDLE *DataBlockHandle)
+    _Out_ PWMIHANDLE DataBlockHandle)
 {
     static const ULONG QuerySetAccess = WMIGUID_QUERY | WMIGUID_SET | WMIGUID_EXECUTE;
     WCHAR NameBuffer[RTL_NUMBER_OF(L"\\WmiGuid\\00000000-0000-0000-0000-000000000000")];
@@ -193,7 +193,7 @@ ULONG
 WINAPI
 WmiQueryAllDataW(
     _In_ WMIHANDLE DataBlockHandle,
-    _Inout_ ULONG *BufferSize,
+    _Inout_ PULONG BufferSize,
     _Out_writes_bytes_opt_(*BufferSize) PVOID Buffer)
 {
     PWNODE_ALL_DATA Wnode;
@@ -318,7 +318,7 @@ ULONG
 WINAPI
 WmiQueryAllDataA(
     _In_ WMIHANDLE DataBlockHandle,
-    _Inout_ ULONG *BufferSize,
+    _Inout_ PULONG BufferSize,
     _Out_writes_bytes_opt_(*BufferSize) PVOID Buffer)
 {
     PWNODE_ALL_DATA Wnode = Buffer;

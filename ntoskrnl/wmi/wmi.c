@@ -50,7 +50,7 @@ WmiInitialize(
     }
 
     /* Create the WMI driver */
-    Status = IoCreateDriver(&DriverName, WmipInitializeDriver);
+    Status = IoCreateDriver(&DriverName, WmipDriverEntry);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create WMI driver: 0x%lx\n", Status);
@@ -188,7 +188,7 @@ IoWMIQueryAllData(
 
     Status = ObReferenceObjectByPointer(DataBlockObject,
                                         WMIGUID_QUERY,
-                                        WmipGuidType,
+                                        WmipGuidObjectType,
                                         KernelMode);
     if (!NT_SUCCESS(Status))
     {
