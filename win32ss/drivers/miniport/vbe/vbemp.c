@@ -747,7 +747,6 @@ VBEResetDevice(
 
    if (VBE_GETRETURNCODE(BiosRegisters.Eax) != VBE_SUCCESS)
       return ERROR_INVALID_FUNCTION;
-
    return NO_ERROR;
 }
 
@@ -1061,7 +1060,6 @@ VBESetColorRegisters(
 
       if (VBE_GETRETURNCODE(BiosRegisters.Eax) != VBE_SUCCESS)
          return ERROR_INVALID_FUNCTION;
-
       return NO_ERROR;
    }
 }
