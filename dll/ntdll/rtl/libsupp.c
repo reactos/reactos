@@ -699,7 +699,12 @@ NTSTATUS get_buffer(LPWSTR *buffer, SIZE_T needed, PUNICODE_STRING CallerBuffer,
 {
     WCHAR *p;
 
+#ifdef __REACTOS__
+    /* The requested size already includes the terminator. */
+    if (CallerBuffer && CallerBuffer->MaximumLength >= needed)
+#else
     if (CallerBuffer && CallerBuffer->MaximumLength > needed)
+#endif // __REACTOS__
     {
         p = CallerBuffer->Buffer;
         CallerBuffer->Length = needed - sizeof(WCHAR);
@@ -709,7 +714,11 @@ NTSTATUS get_buffer(LPWSTR *buffer, SIZE_T needed, PUNICODE_STRING CallerBuffer,
         if (!bAllocateBuffer)
             return STATUS_BUFFER_TOO_SMALL;
 
+#ifdef __REACTOS__
+        if (CallerBuffer && CallerBuffer->MaximumLength >= sizeof(WCHAR))
+#else
         if (CallerBuffer)
+#endif // __REACTOS__
             CallerBuffer->Buffer[0] = 0;
 
         p = RtlAllocateHeap(RtlGetProcessHeap(), 0, needed );
@@ -721,13 +730,126 @@ NTSTATUS get_buffer(LPWSTR *buffer, SIZE_T needed, PUNICODE_STRING CallerBuffer,
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+static NTSTATUS
+NTAPI
+RtlpExpandDllPath(
+    _In_ PUNICODE_STRING Path,
+    _Out_ PWSTR *FullName,
+    _Inout_opt_ PUNICODE_STRING CallerBuffer,
+    _In_ BOOLEAN AllocateBuffer)
+{
+    UNICODE_STRING Expanded = {0};
+    ULONG Required;
+    NTSTATUS Status;
+
+    /* Keep the environment stable between sizing and expansion. */
+    RtlAcquirePebLock();
+    Status = RtlExpandEnvironmentStrings_U(NULL, Path, &Expanded, &Required);
+    if (Status == STATUS_BUFFER_TOO_SMALL)
+    {
+        Required = max(Required, Path->MaximumLength);
+        Status = get_buffer(FullName, Required, CallerBuffer, AllocateBuffer);
+        if (NT_SUCCESS(Status))
+        {
+            RtlInitEmptyUnicodeString(&Expanded, *FullName, (USHORT)Required);
+            Status = RtlExpandEnvironmentStrings_U(NULL, Path, &Expanded, &Required);
+            if (CallerBuffer && *FullName == CallerBuffer->Buffer)
+                CallerBuffer->Length = Expanded.Length;
+            else if (!NT_SUCCESS(Status))
+                RtlFreeHeap(RtlGetProcessHeap(), 0, *FullName);
+        }
+    }
+    RtlReleasePebLock();
+    return Status;
+}
+
+static NTSTATUS
+NTAPI
+RtlpBuildRedirectedDllPath(
+    _In_ const ACTCTX_SECTION_KEYED_DATA *Data,
+    _In_ PCUNICODE_STRING DllName,
+    _Out_ PWSTR *FullName,
+    _Inout_opt_ PUNICODE_STRING CallerBuffer,
+    _In_ BOOLEAN AllocateBuffer)
+{
+    const ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION *Redirect = Data->lpData;
+    const ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_SEGMENT *Segments;
+    const BYTE *Base = Data->lpSectionBase;
+    ULONG SectionSize = Data->ulSectionTotalLength;
+    ULONG Offset = Redirect->PathSegmentOffset;
+    ULONG Length = 0, NameLength = DllName->Length, i;
+    UNICODE_STRING Path;
+    NTSTATUS Status;
+    PWSTR Buffer;
+
+    if (Offset > SectionSize || Redirect->PathSegmentCount > (SectionSize - Offset) / sizeof(*Segments))
+        return STATUS_SXS_INVALID_ACTCTXDATA_FORMAT;
+
+    Segments = (const ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_SEGMENT *)(Base + Offset);
+    for (i = 0; i < Redirect->PathSegmentCount; ++i)
+    {
+        if (Segments[i].Offset > SectionSize || Segments[i].Length > SectionSize - Segments[i].Offset ||
+            Segments[i].Length % sizeof(WCHAR))
+        {
+            return STATUS_SXS_INVALID_ACTCTXDATA_FORMAT;
+        }
+        if (Segments[i].Length > UNICODE_STRING_MAX_BYTES - Length)
+            return STATUS_NAME_TOO_LONG;
+        Length += Segments[i].Length;
+    }
+
+    if (Redirect->Flags & ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_INCLUDES_BASE_NAME)
+        NameLength = 0;
+    Length += NameLength + sizeof(WCHAR);
+    if (Length > UNICODE_STRING_MAX_BYTES)
+        return STATUS_NAME_TOO_LONG;
+
+    if (Redirect->Flags & ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_EXPAND)
+    {
+        Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+        if (!Buffer)
+            return STATUS_NO_MEMORY;
+    }
+    else
+    {
+        Status = get_buffer(FullName, Length, CallerBuffer, AllocateBuffer);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Buffer = *FullName;
+    }
+
+    RtlInitEmptyUnicodeString(&Path, Buffer, (USHORT)Length);
+    for (i = 0; i < Redirect->PathSegmentCount; ++i)
+    {
+        RtlCopyMemory((PBYTE)Buffer + Path.Length, Base + Segments[i].Offset, Segments[i].Length);
+        Path.Length += Segments[i].Length;
+    }
+    RtlCopyMemory((PBYTE)Buffer + Path.Length, DllName->Buffer, NameLength);
+    Path.Length += NameLength;
+    Buffer[Path.Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    if (!(Redirect->Flags & ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_EXPAND))
+        return STATUS_SUCCESS;
+
+    Status = RtlpExpandDllPath(&Path, FullName, CallerBuffer, AllocateBuffer);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    return Status;
+}
+#endif // __REACTOS__
+
 /* NOTE: Remove this one once our actctx support becomes better */
 NTSTATUS find_actctx_dll( PUNICODE_STRING pnameW, LPWSTR *fullname, PUNICODE_STRING CallerBuffer, BOOLEAN bAllocateBuffer)
 {
     static const WCHAR winsxsW[] = {'\\','w','i','n','s','x','s','\\'};
     static const WCHAR dotManifestW[] = {'.','m','a','n','i','f','e','s','t',0};
 
+#ifdef __REACTOS__
+    ACTIVATION_CONTEXT_ASSEMBLY_DETAILED_INFORMATION *info = NULL;
+    const ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION *redirect;
+#else
     ACTIVATION_CONTEXT_ASSEMBLY_DETAILED_INFORMATION *info;
+#endif // __REACTOS__
     ACTCTX_SECTION_KEYED_DATA data;
     NTSTATUS status;
     SIZE_T needed, size = 1024;
@@ -742,6 +864,22 @@ NTSTATUS find_actctx_dll( PUNICODE_STRING pnameW, LPWSTR *fullname, PUNICODE_STR
         //DPRINT1("RtlFindActivationContextSectionString returned 0x%x for %wZ\n", status, pnameW);
         return status;
     }
+
+#ifdef __REACTOS__
+    /* Explicit loadFrom paths take precedence over the assembly directory. */
+    redirect = data.lpData;
+    if (data.ulLength < sizeof(*redirect))
+    {
+        status = STATUS_SXS_INVALID_ACTCTXDATA_FORMAT;
+        goto done;
+    }
+
+    if (redirect->PathSegmentCount)
+    {
+        status = RtlpBuildRedirectedDllPath(&data, pnameW, fullname, CallerBuffer, bAllocateBuffer);
+        goto done;
+    }
+#endif // __REACTOS__
 
     for (;;)
     {
@@ -816,9 +954,15 @@ NTSTATUS find_actctx_dll( PUNICODE_STRING pnameW, LPWSTR *fullname, PUNICODE_STR
     *p = L'\0';
 
 done:
+#ifdef __REACTOS__
+    if (info)
+        RtlFreeHeap( RtlGetProcessHeap(), 0, info );
+    RtlReleaseActivationContext( data.hActCtx );
+#else
     RtlFreeHeap( RtlGetProcessHeap(), 0, info );
     RtlReleaseActivationContext( data.hActCtx );
     DPRINT("%S\n", fullname);
+#endif // __REACTOS__
     return status;
 }
 

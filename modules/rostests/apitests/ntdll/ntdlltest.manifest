@@ -3,4 +3,9 @@
   <assemblyIdentity type="win32" name="ntdll_apitest" version="1.0.0.0"/>
     <file name="deptest.dll"/>
     <file name="adllfile.dll"/>
+    <file name="empty.dll" loadFrom=""/>
+    <file name="version.dll" loadFrom="%SystemRoot%\system32\"/>
+    <file name="alias.dll" loadFrom="%SystemRoot%\system32\version.dll"/>
+    <file name="local.dll" loadFrom="plugins/"/>
+    <file name="other.dll" loadFrom="plugins\renamed.dll"/>
 </assembly>

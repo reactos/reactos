@@ -36,6 +36,7 @@ struct test_data Tests[] =
     /* Files defined in the manifest, one exists, one doesn't */
     {__LINE__, STATUS_SUCCESS, L"deptest.dll", EXPECT_IN_SAME_DIR},
     {__LINE__, STATUS_SUCCESS, L"adllfile.dll", EXPECT_IN_SAME_DIR},
+    {__LINE__, STATUS_SUCCESS, L"empty.dll", EXPECT_IN_SAME_DIR},
     /* A file that exists in the same dir but isn't mentioned in the manifest */
     {__LINE__, STATUS_SUCCESS, L"fil1.txt", EXPECT_IN_SAME_DIR},
     /* This is a weird case; the source doesn't exist but does get redirected */
@@ -135,6 +136,83 @@ void TestRedirection(void)
                 RtlDowncaseUnicodeString(&DynamicString, &DynamicString, FALSE);
                 ok(wcsstr(DynamicString.Buffer, Tests[i].ExpectedSubString) != 0, "%d: Expected string %S in %S\n", Tests[i].testline, Tests[i].ExpectedSubString, DynamicString.Buffer);
             }
+        }
+    }
+}
+
+static VOID
+TestLoadFrom(VOID)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        PCWSTR Expected;
+        ULONG Flags;
+    } Tests[] =
+    {
+        {L"version.dll", L"%SystemRoot%\\system32\\version.dll",
+         ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_EXPAND},
+        {L"alias.dll", L"%SystemRoot%\\system32\\version.dll",
+         ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_EXPAND |
+         ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_INCLUDES_BASE_NAME},
+        {L"local.dll", L"plugins/local.dll", 0},
+        {L"other.dll", L"plugins\\renamed.dll",
+         ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_INCLUDES_BASE_NAME}
+    };
+    WCHAR Buffer[MAX_PATH], Expected[MAX_PATH];
+    UNICODE_STRING Name, Static, Dynamic;
+    PUNICODE_STRING Result;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); ++i)
+    {
+        ACTCTX_SECTION_KEYED_DATA Data = {sizeof(Data)};
+        PACTIVATION_CONTEXT_DATA_DLL_REDIRECTION Redirect;
+        DWORD Length;
+
+        if (!FindActCtxSectionStringW(0, NULL, ACTIVATION_CONTEXT_SECTION_DLL_REDIRECTION,
+                                      Tests[i].Name, &Data))
+        {
+            ok(0, "Missing redirection for %ls\n", Tests[i].Name);
+            continue;
+        }
+
+        Redirect = Data.lpData;
+        ok_long(Redirect->Size, sizeof(*Redirect));
+        ok_long(Redirect->Flags, Tests[i].Flags);
+        ok_long(Redirect->PathSegmentCount, 1);
+
+        Length = ExpandEnvironmentStringsW(Tests[i].Expected, Expected, ARRAYSIZE(Expected));
+        if (!Length || Length > ARRAYSIZE(Expected))
+        {
+            skip("Could not expand %ls\n", Tests[i].Expected);
+            continue;
+        }
+
+        RtlInitUnicodeString(&Name, Tests[i].Name);
+        RtlInitEmptyUnicodeString(&Static, Buffer, sizeof(Buffer));
+        Result = NULL;
+        Status = RtlDosApplyFileIsolationRedirection_Ustr(0, &Name, NULL, &Static, NULL,
+                                                         &Result, NULL, NULL, NULL);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        ok_ptr(Result, &Static);
+        if (NT_SUCCESS(Status))
+        {
+            ok_wstr(Static.Buffer, Expected);
+            ok_long(Static.Length, (Length - 1) * sizeof(WCHAR));
+        }
+
+        RtlInitEmptyUnicodeString(&Dynamic, NULL, 0);
+        Result = NULL;
+        Status = RtlDosApplyFileIsolationRedirection_Ustr(0, &Name, NULL, NULL, &Dynamic,
+                                                         &Result, NULL, NULL, NULL);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        ok_ptr(Result, &Dynamic);
+        if (NT_SUCCESS(Status))
+        {
+            ok_wstr(Dynamic.Buffer, Expected);
+            RtlFreeUnicodeString(&Dynamic);
         }
     }
 }
@@ -379,6 +457,7 @@ START_TEST(RtlDosApplyFileIsolationRedirection_Ustr)
             bactivated = ActivateActCtx(h, &cookie);
 
         TestRedirection();
+        TestLoadFrom();
         TestBuffers();
 
         if (bactivated)
