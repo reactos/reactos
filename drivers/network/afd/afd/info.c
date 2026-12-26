@@ -235,6 +235,7 @@ AfdGetSockName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
     PMDL Mdl = NULL;
+    PFILE_OBJECT QueryObject;
 
     UNREFERENCED_PARAMETER(DeviceObject);
     ASSERT(Irp->MdlAddress == NULL);
@@ -244,6 +245,13 @@ AfdGetSockName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
     if( FCB->AddressFile.Object == NULL && FCB->Connection.Object == NULL ) {
          return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
     }
+
+    /* Prefer the address file for bound/listening sockets.
+       Only use the connection object when we are actually connected. */
+    if (FCB->SharedData.State == SOCKET_STATE_CONNECTED && FCB->Connection.Object)
+        QueryObject = FCB->Connection.Object;
+    else
+        QueryObject = FCB->AddressFile.Object ? FCB->AddressFile.Object : FCB->Connection.Object;
 
     Mdl = IoAllocateMdl( Irp->UserBuffer,
                          IrpSp->Parameters.DeviceIoControl.OutputBufferLength,
@@ -260,11 +268,27 @@ AfdGetSockName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
         } _SEH2_END;
 
         if( NT_SUCCESS(Status) ) {
-                Status = TdiQueryInformation( FCB->Connection.Object
-                                                ? FCB->Connection.Object
-                                                : FCB->AddressFile.Object,
-                                              TDI_QUERY_ADDRESS_INFO,
-                                              Mdl );
+            Status = TdiQueryInformation( QueryObject,
+                                          TDI_QUERY_ADDRESS_INFO,
+                                          Mdl );
+
+            /* TDI sometimes returns STATUS_ADDRESS_NOT_ASSOCIATED
+               even after a successful bind (especially port 0 / NAT).
+               As a fallback, we'll use the address we stored at bind time. */
+            if (Status == STATUS_ADDRESS_NOT_ASSOCIATED && FCB->LocalAddress)
+            {
+                ULONG Needed = TaLengthOfTransportAddress(FCB->LocalAddress);
+                if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= Needed)
+                {
+                    RtlCopyMemory(Irp->UserBuffer, FCB->LocalAddress, Needed);
+                    Status = STATUS_SUCCESS;
+                    Irp->IoStatus.Information = Needed;
+                }
+                else
+                {
+                    Status = STATUS_BUFFER_TOO_SMALL;
+                }
+            }
         } else
             IoFreeMdl(Mdl);
     } else
