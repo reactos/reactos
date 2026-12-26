@@ -35,6 +35,8 @@ typedef struct NEIGHBOR_CACHE_ENTRY {
     PVOID LinkAddress;                  /* Pointer to link address */
     IP_ADDRESS Address;                 /* IP address of neighbor */
     LIST_ENTRY PacketQueue;             /* Packet queue */
+    LONG RefCount;                      /* Table, FIB and caller references */
+    BOOLEAN Removed;                    /* No longer in the cache */
 } NEIGHBOR_CACHE_ENTRY, *PNEIGHBOR_CACHE_ENTRY;
 
 /* NCE states */
@@ -99,6 +101,12 @@ BOOLEAN NBQueuePacket(
 
 VOID NBRemoveNeighbor(
     PNEIGHBOR_CACHE_ENTRY NCE);
+
+VOID NBReferenceNeighbor(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE);
+
+VOID NBDereferenceNeighbor(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE);
 
 ULONG NBCopyNeighbors(
     PIP_INTERFACE Interface,
