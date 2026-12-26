@@ -11,6 +11,7 @@
 #define comm                    205
 #define profile                 206
 #define nls                     207
+#define tape                    208
 
 
 #if DBG
@@ -105,8 +106,6 @@ typedef struct _BASEP_ACTCTX_BLOCK
 #define BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_SUCCESS  2
 #define BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_CONTINUE 3
 
-extern PBASE_STATIC_SERVER_DATA BaseStaticServerData;
-
 typedef
 DWORD
 (*WaitForInputIdleType)(
@@ -132,7 +131,6 @@ extern WaitForInputIdleType UserWaitForInputIdleRoutine;
 
 /* GLOBAL VARIABLES **********************************************************/
 
-extern BOOL bIsFileApiAnsi;
 extern HMODULE hCurrentModule;
 
 extern RTL_CRITICAL_SECTION BaseDllDirectoryLock;
@@ -153,6 +151,18 @@ extern BOOLEAN BaseRunningInServerProcess;
 VOID
 NTAPI
 BaseDllInitializeMemoryManager(VOID);
+
+/* not compatible with windows, copied from wine */
+struct kernelbase_global_data
+{
+    struct mem_entry *mem_entries;
+    struct mem_entry *mem_entries_end;
+};
+
+void *WINAPI KernelBaseGetGlobalData(void);
+
+extern struct kernelbase_global_data *kernelbase_global_data;
+extern SYSTEM_INFO SystemInfo;
 
 PTEB GetTeb(VOID);
 
@@ -245,6 +255,11 @@ BaseFiberStartup(VOID);
 
 typedef DWORD (WINAPI *PPROCESS_START_ROUTINE)(VOID);
 
+NTSTATUS
+WINAPI
+BaseGetNamedObjectDirectory(
+    _Out_ PHANDLE DirectoryHandle);
+
 DECLSPEC_NORETURN
 VOID
 WINAPI
@@ -281,18 +296,19 @@ typedef NTSTATUS (NTAPI *PRTL_CONVERT_STRINGA)(IN PANSI_STRING AnsiString,
 
 typedef ULONG (NTAPI *PRTL_COUNT_STRINGA)(IN PANSI_STRING UnicodeString);
 
-ULONG
+NTSTATUS
 NTAPI
-BasepUnicodeStringToAnsiSize(IN PUNICODE_STRING String);
+Basep8BitStringToUnicodeString(
+    _Inout_ PUNICODE_STRING UnicodeString,
+    _In_ PANSI_STRING AnsiString,
+    _In_ BOOLEAN AllocateMemory);
 
-ULONG
+NTSTATUS
 NTAPI
-BasepAnsiStringToUnicodeSize(IN PANSI_STRING String);
-
-extern PRTL_CONVERT_STRING Basep8BitStringToUnicodeString;
-extern PRTL_CONVERT_STRINGA BasepUnicodeStringTo8BitString;
-extern PRTL_COUNT_STRING BasepUnicodeStringTo8BitSize;
-extern PRTL_COUNT_STRINGA Basep8BitStringToUnicodeSize;
+BasepUnicodeStringTo8BitString(
+    _Inout_ PANSI_STRING AnsiString,
+    _In_ PCUNICODE_STRING UnicodeString,
+    _In_ BOOLEAN AllocateMemory);
 
 extern UNICODE_STRING BaseWindowsDirectory, BaseWindowsSystemDirectory;
 extern HANDLE BaseNamedObjectDirectory;
@@ -300,12 +316,6 @@ extern HANDLE BaseNamedObjectDirectory;
 HANDLE
 WINAPI
 BasepGetNamedObjectDirectory(VOID);
-
-NTSTATUS
-WINAPI
-BasepMapFile(IN LPCWSTR lpApplicationName,
-             OUT PHANDLE hSection,
-             OUT PUNICODE_STRING ApplicationName);
 
 PCODEPAGE_ENTRY FASTCALL
 IntGetCodePageEntry(UINT CodePage);
@@ -357,12 +367,6 @@ InitCommandLines(VOID);
 DWORD
 WINAPI
 BaseSetLastNTError(IN NTSTATUS Status);
-
-VOID
-NTAPI
-BasepLocateExeLdrEntry(IN PLDR_DATA_TABLE_ENTRY Entry,
-                       IN PVOID Context,
-                       OUT BOOLEAN *StopEnumeration);
 
 typedef NTSTATUS
 (NTAPI *PBASEP_APPCERT_PLUGIN_FUNC)(

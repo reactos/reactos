@@ -433,5 +433,12 @@ SHCreateShellItemArrayFromShellItem(_In_ IShellItem *psi, _In_ REFIID riid, _Out
 EXTERN_C HRESULT WINAPI
 SHCreateShellItemArrayFromDataObject(_In_ IDataObject *pdo, _In_ REFIID riid, _Out_ void **ppv)
 {
+    if (!ppv)
+        return E_POINTER;
+    *ppv = NULL;
+
+    if (!pdo)
+        return E_INVALIDARG;
+
     return ShellObjectCreatorInit<CShellItemArray>(pdo, riid, ppv);
 }

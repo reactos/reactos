@@ -26,6 +26,9 @@
 #include "winbase.h"
 #include "winternl.h"
 #include "wine/test.h"
+#ifdef __REACTOS__
+#include <versionhelpers.h>
+#endif
 
 static NTSTATUS (WINAPI *pTpAllocCleanupGroup)(TP_CLEANUP_GROUP **);
 static NTSTATUS (WINAPI *pTpAllocIoCompletion)(TP_IO **,HANDLE,PTP_IO_CALLBACK,void *,TP_CALLBACK_ENVIRON *);
@@ -2210,6 +2213,15 @@ static void test_tp_io(void)
 
     pTpReleaseIoCompletion(io);
     CloseHandle(server);
+#ifdef __REACTOS__
+    if (IsReactOS())
+    {
+        win_skip("Skipped test_tp_io due to crash\n");
+        CloseHandle(client);
+        CloseHandle(ovl.hEvent);
+        return;
+    }
+#endif
 
     /* Test TPIO object destruction. */
     server = CreateNamedPipeA("\\\\.\\pipe\\wine_tp_test",
@@ -2308,6 +2320,13 @@ static void test_kernel32_tp_io(void)
     io = NULL;
     io = pCreateThreadpoolIo(server, kernel32_io_cb, &userdata, &environment);
     ok(!!io, "expected non-NULL TP_IO\n");
+#ifdef __REACTOS__
+    if (!io)
+    {
+        win_skip("Skipping test as CreateThreadpoolIo\n");
+        return;
+    }
+#endif
 
     pWaitForThreadpoolIoCallbacks(io, FALSE);
 

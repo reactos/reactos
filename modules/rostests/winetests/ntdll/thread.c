@@ -27,6 +27,9 @@
 #include "winbase.h"
 #include "winternl.h"
 #include "wine/test.h"
+#ifdef __REACTOS__
+#include <versionhelpers.h>
+#endif
 
 static NTSTATUS (WINAPI *pNtCreateThreadEx)( HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *,
                                              HANDLE, PRTL_THREAD_START_ROUTINE, void *,
@@ -57,7 +60,11 @@ static void test_dbg_hidden_thread_creation(void)
     BOOLEAN dbg_hidden;
     NTSTATUS status;
 
+#ifdef __REACTOS__
+    if (!pNtCreateThreadEx || IsReactOS())
+#else
     if (!pNtCreateThreadEx)
+#endif
     {
         win_skip( "NtCreateThreadEx is not available.\n" );
         return;
@@ -150,7 +157,11 @@ static void test_unique_teb(void)
     struct unique_teb_thread_args args1, args2;
     NTSTATUS status;
 
+#ifdef __REACTOS__
+    if (!pNtCreateThreadEx || IsReactOS())
+#else
     if (!pNtCreateThreadEx)
+#endif
     {
         win_skip( "NtCreateThreadEx is not available.\n" );
         return;

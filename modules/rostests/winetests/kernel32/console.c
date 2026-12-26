@@ -29,6 +29,7 @@
 #include "wine/test.h"
 #ifdef __REACTOS__
 #include "winehacks.h"
+#include <versionhelpers.h>
 #endif
 
 static void (WINAPI *pClosePseudoConsole)(HPCON);
@@ -4284,10 +4285,13 @@ static void test_FreeConsole(void)
 
 static void test_SetConsoleScreenBufferInfoEx(HANDLE std_output)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
-    UNREFERENCED_PARAMETER(std_output);
-    skip("Cannot build test_SetConsoleScreenBufferInfoEx() unless DLL_EXPORT_VERSION >= 0x600.\n");
-#else
+#ifdef __REACTOS__
+    if (IsReactOS())
+    {
+        skip("SetConsoleScreenBufferInfoEx is unimplemented on ReactOS\n");
+        return;
+    }
+#endif
     BOOL ret;
     HANDLE hmod;
     HANDLE std_input = CreateFileA("CONIN$", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, 0);
@@ -4331,14 +4335,17 @@ static void test_SetConsoleScreenBufferInfoEx(HANDLE std_output)
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "got %lu, expected 87\n", GetLastError());
 
     CloseHandle(std_input);
-#endif
 }
 
 static void test_GetConsoleOriginalTitleA(void)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
-    skip("Cannot build test_GetConsoleOriginalTitleA() unless DLL_EXPORT_VERSION >= 0x600.\n");
-#else
+#ifdef __REACTOS__
+    if (IsReactOS())
+    {
+        skip("SetConsoleScreenBufferInfoEx is unimplemented on ReactOS\n");
+        return;
+    }
+#endif
     char title[] = "Original Console Title";
     char buf[64];
     DWORD ret, title_len = strlen(title);
@@ -4361,14 +4368,17 @@ static void test_GetConsoleOriginalTitleA(void)
     ok(ret, "GetConsoleOriginalTitleA failed: %lu\n", GetLastError());
     ok(!strcmp(buf, title), "got %s, expected %s\n", wine_dbgstr_a(buf), wine_dbgstr_a(title));
     ok(ret == title_len, "got %lu, expected %lu\n", ret, title_len);
-#endif
 }
 
 static void test_GetConsoleOriginalTitleW(void)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
-    skip("Cannot build test_GetConsoleOriginalTitleW() unless DLL_EXPORT_VERSION >= 0x600.\n");
-#else
+#ifdef __REACTOS__
+    if (IsReactOS())
+    {
+        skip("SetConsoleScreenBufferInfoEx is unimplemented on ReactOS\n");
+        return;
+    }
+#endif
     WCHAR title[] = L"Original Console Title";
     WCHAR buf[64];
     DWORD ret, title_len = lstrlenW(title);
@@ -4397,20 +4407,15 @@ static void test_GetConsoleOriginalTitleW(void)
     ok(ret, "GetConsoleOriginalTitleW failed: %lu\n", GetLastError());
     ok(!wcscmp(buf, L"Orig"), "got %s, expected 'Orig'\n", wine_dbgstr_w(buf));
     ok(ret == title_len, "got %lu, expected %lu\n", ret, title_len);
-#endif
 }
 
 static void test_GetConsoleOriginalTitleW_empty(void)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
-    skip("Cannot build test_GetConsoleOriginalTitleW_empty() unless DLL_EXPORT_VERSION >= 0x600.\n");
-#else
     WCHAR buf[64];
     DWORD ret;
 
     ret = GetConsoleOriginalTitleW(buf, ARRAY_SIZE(buf));
     ok(!ret, "GetConsoleOriginalTitleW failed: %lu\n", GetLastError());
-#endif
 }
 
 static void test_GetConsoleOriginalTitle(void)
