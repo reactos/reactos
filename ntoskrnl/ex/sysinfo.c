@@ -892,9 +892,10 @@ ExpQuerySystemProcessInformation(
 {
     const ULONG ThreadInfoSize = Extended ? sizeof(SYSTEM_EXTENDED_THREAD_INFORMATION) : sizeof(SYSTEM_THREAD_INFORMATION);
     PSYSTEM_PROCESS_INFORMATION SpiCurrent;
+    PSYSTEM_PROCESS_INFORMATION SpiLast = NULL;
     PSYSTEM_THREAD_INFORMATION ThreadInfo;
     PSYSTEM_EXTENDED_THREAD_INFORMATION ThreadInfoEx;
-    PEPROCESS Process = NULL, SystemProcess;
+    _SEH2_VOLATILE PEPROCESS Process = NULL;
     PETHREAD CurrentThread;
     ANSI_STRING ImageName;
     ULONG CurrentSize;
@@ -903,12 +904,16 @@ ExpQuerySystemProcessInformation(
     PLIST_ENTRY CurrentEntry;
     ULONG TotalSize = 0, ThreadsCount;
     ULONG TotalUser, TotalKernel;
+    _SEH2_VOLATILE PVOID ThreadInformation = NULL;
+    PVOID NewThreadInformation;
+    ULONG ThreadCapacity = 0;
     PUCHAR Current;
     NTSTATUS Status = STATUS_SUCCESS;
     PUNICODE_STRING TempProcessImageName;
     _SEH2_VOLATILE PUNICODE_STRING ProcessImageName = NULL;
     PWCHAR szSrc;
     BOOLEAN Overflow = FALSE;
+    _SEH2_VOLATILE BOOLEAN ProcessLocked = FALSE;
 
     _SEH2_TRY
     {
@@ -928,8 +933,7 @@ ExpQuerySystemProcessInformation(
         /* Zero user's buffer */
         if (!Overflow) RtlZeroMemory(Spi, Size);
 
-        SystemProcess = PsIdleProcess;
-        Process = SystemProcess;
+        Process = PsIdleProcess;
         Current = (PUCHAR) Spi;
 
         do
@@ -939,11 +943,77 @@ ExpQuerySystemProcessInformation(
             /* Lock the Process */
             KeEnterCriticalRegion();
             ExAcquirePushLockShared(&Process->ProcessLock);
+            ProcessLocked = TRUE;
+
+            /* Snapshot the thread list under the KE process lock */
+            for (;;)
+            {
+                KLOCK_QUEUE_HANDLE ProcessLock;
+
+                KiAcquireProcessLockRaiseToSynch(&Process->Pcb, &ProcessLock);
+
+                ThreadsCount = 0;
+                ThreadInfo = ThreadInformation;
+
+                for (CurrentEntry = Process->Pcb.ThreadListHead.Flink;
+                     CurrentEntry != &Process->Pcb.ThreadListHead;
+                     CurrentEntry = CurrentEntry->Flink)
+                {
+                    CurrentThread = CONTAINING_RECORD(CurrentEntry, ETHREAD, Tcb.ThreadListEntry);
+
+                    if (!Overflow && ThreadsCount < ThreadCapacity)
+                    {
+                        RtlZeroMemory(ThreadInfo, ThreadInfoSize);
+                        ThreadInfo->KernelTime.QuadPart = UInt32x32To64(CurrentThread->Tcb.KernelTime, KeMaximumIncrement);
+                        ThreadInfo->UserTime.QuadPart = UInt32x32To64(CurrentThread->Tcb.UserTime, KeMaximumIncrement);
+                        ThreadInfo->CreateTime.QuadPart = CurrentThread->CreateTime.QuadPart;
+                        ThreadInfo->WaitTime = CurrentThread->Tcb.WaitTime;
+                        ThreadInfo->StartAddress = (PVOID) CurrentThread->StartAddress;
+                        ThreadInfo->ClientId = CurrentThread->Cid;
+                        ThreadInfo->Priority = CurrentThread->Tcb.Priority;
+                        ThreadInfo->BasePriority = CurrentThread->Tcb.BasePriority;
+                        ThreadInfo->ContextSwitches = CurrentThread->Tcb.ContextSwitches;
+                        ThreadInfo->ThreadState = CurrentThread->Tcb.State;
+                        ThreadInfo->WaitReason = CurrentThread->Tcb.WaitReason;
+                        if (Extended)
+                        {
+                            ThreadInfoEx = (PSYSTEM_EXTENDED_THREAD_INFORMATION)ThreadInfo;
+                            ThreadInfoEx->StackBase = CurrentThread->Tcb.StackBase;
+                            ThreadInfoEx->StackLimit = (PVOID)CurrentThread->Tcb.StackLimit;
+                            ThreadInfoEx->Win32StartAddress = (CurrentThread->Win32StartAddress ?
+                                CurrentThread->Win32StartAddress : CurrentThread->StartAddress);
+                            ThreadInfoEx->TebBase = CurrentThread->Tcb.Teb;
+                        }
+
+                        ThreadInfo = (PSYSTEM_THREAD_INFORMATION)((PUCHAR)ThreadInfo + ThreadInfoSize);
+                    }
+
+                    ThreadsCount += 1;
+                }
+
+                KiReleaseProcessLock(&ProcessLock);
+
+                if (Overflow || ThreadsCount <= ThreadCapacity)
+                    break;
+
+                /* Grow the nonpaged buffer outside the spin lock, then retry */
+                NewThreadInformation = ExAllocatePoolWithTag(NonPagedPool,
+                                                             (SIZE_T)ThreadInfoSize * ThreadsCount,
+                                                             TAG_PROCESS_INFO);
+                if (!NewThreadInformation)
+                    ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
+
+                if (ThreadInformation)
+                    ExFreePoolWithTag(ThreadInformation, TAG_PROCESS_INFO);
+
+                ThreadInformation = NewThreadInformation;
+                ThreadCapacity = ThreadsCount;
+            }
 
             if ((Process->ProcessExiting) &&
                 (Process->Pcb.Header.SignalState) &&
                 !(Process->ActiveThreads) &&
-                (IsListEmpty(&Process->Pcb.ThreadListHead)))
+                (ThreadsCount == 0))
             {
                 DPRINT1("Process %p (%s:%p) is a zombie\n",
                         Process, Process->ImageFileName, Process->UniqueProcessId);
@@ -951,18 +1021,10 @@ ExpQuerySystemProcessInformation(
                 ImageNameMaximumLength = 0;
 
                 /* Unlock the Process */
+                ProcessLocked = FALSE;
                 ExReleasePushLockShared(&Process->ProcessLock);
                 KeLeaveCriticalRegion();
                 goto Skip;
-            }
-
-            ThreadsCount = 0;
-            CurrentEntry = Process->Pcb.ThreadListHead.Flink;
-            while (CurrentEntry != &Process->Pcb.ThreadListHead)
-            {
-                CurrentThread = CONTAINING_RECORD(CurrentEntry, ETHREAD, Tcb.ThreadListEntry);
-                ThreadsCount++;
-                CurrentEntry = CurrentEntry->Flink;
             }
 
             // size of the structure for every process
@@ -1011,6 +1073,7 @@ ExpQuerySystemProcessInformation(
             /* Fill system information */
             if (!Overflow)
             {
+                SpiLast = SpiCurrent;
                 SpiCurrent->NextEntryOffset = CurrentSize + ImageNameMaximumLength; // relative offset to the beginning of the next structure
                 SpiCurrent->NumberOfThreads = ThreadsCount;
                 SpiCurrent->CreateTime = Process->CreateTime;
@@ -1062,35 +1125,11 @@ ExpQuerySystemProcessInformation(
                 SpiCurrent->PrivatePageCount = Process->CommitCharge;
 
                 /* Now do the threads */
-                ThreadInfo = (PSYSTEM_THREAD_INFORMATION)(SpiCurrent + 1);
-                for (CurrentEntry = Process->Pcb.ThreadListHead.Flink;
-                     CurrentEntry != &Process->Pcb.ThreadListHead;
-                     CurrentEntry = CurrentEntry->Flink)
+                if (ThreadsCount)
                 {
-                    CurrentThread = CONTAINING_RECORD(CurrentEntry, ETHREAD, Tcb.ThreadListEntry);
-
-                    ThreadInfo->KernelTime.QuadPart = UInt32x32To64(CurrentThread->Tcb.KernelTime, KeMaximumIncrement);
-                    ThreadInfo->UserTime.QuadPart = UInt32x32To64(CurrentThread->Tcb.UserTime, KeMaximumIncrement);
-                    ThreadInfo->CreateTime.QuadPart = CurrentThread->CreateTime.QuadPart;
-                    ThreadInfo->WaitTime = CurrentThread->Tcb.WaitTime;
-                    ThreadInfo->StartAddress = (PVOID) CurrentThread->StartAddress;
-                    ThreadInfo->ClientId = CurrentThread->Cid;
-                    ThreadInfo->Priority = CurrentThread->Tcb.Priority;
-                    ThreadInfo->BasePriority = CurrentThread->Tcb.BasePriority;
-                    ThreadInfo->ContextSwitches = CurrentThread->Tcb.ContextSwitches;
-                    ThreadInfo->ThreadState = CurrentThread->Tcb.State;
-                    ThreadInfo->WaitReason = CurrentThread->Tcb.WaitReason;
-                    if (Extended)
-                    {
-                        ThreadInfoEx = (PSYSTEM_EXTENDED_THREAD_INFORMATION)ThreadInfo;
-                        ThreadInfoEx->StackBase = CurrentThread->Tcb.StackBase;
-                        ThreadInfoEx->StackLimit = (PVOID)CurrentThread->Tcb.StackLimit;
-                        ThreadInfoEx->Win32StartAddress = (CurrentThread->Win32StartAddress ?
-                            CurrentThread->Win32StartAddress : CurrentThread->StartAddress);
-                        ThreadInfoEx->TebBase = CurrentThread->Tcb.Teb;
-                    }
-
-                    ThreadInfo = (PSYSTEM_THREAD_INFORMATION)((PUCHAR)ThreadInfo + ThreadInfoSize);
+                    RtlCopyMemory(SpiCurrent + 1,
+                                  ThreadInformation,
+                                  ThreadInfoSize * ThreadsCount);
                 }
 
                 /* Query total user/kernel times of a process */
@@ -1107,6 +1146,7 @@ ExpQuerySystemProcessInformation(
             }
 
             /* Unlock the Process */
+            ProcessLocked = FALSE;
             ExReleasePushLockShared(&Process->ProcessLock);
             KeLeaveCriticalRegion();
 
@@ -1116,15 +1156,16 @@ Skip:
 
             Process = PsGetNextProcess(Process);
             ThreadsCount = 0;
-            if ((Process == SystemProcess) || (Process == NULL))
+            if ((Process == PsIdleProcess) || (Process == NULL))
             {
-                if (!Overflow)
-                    SpiCurrent->NextEntryOffset = 0;
+                /* Zombie processes at the end of the list have no output entry */
+                if (!Overflow && SpiLast)
+                    SpiLast->NextEntryOffset = 0;
                 break;
             }
             else
                 Current += CurrentSize + ImageNameMaximumLength;
-          }  while ((Process != SystemProcess) && (Process != NULL));
+          }  while ((Process != PsIdleProcess) && (Process != NULL));
 
           if(Process != NULL)
             ObDereferenceObject(Process);
@@ -1132,7 +1173,13 @@ Skip:
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        if(Process != NULL)
+        /* Release the lock before dropping the process reference */
+        if (ProcessLocked)
+        {
+            ExReleasePushLockShared(&Process->ProcessLock);
+            KeLeaveCriticalRegion();
+        }
+        if (Process != NULL && Process != PsIdleProcess)
             ObDereferenceObject(Process);
         if (ProcessImageName)
         {
@@ -1143,6 +1190,9 @@ Skip:
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END
+
+    if (ThreadInformation)
+        ExFreePoolWithTag(ThreadInformation, TAG_PROCESS_INFO);
 
     if (Overflow)
         Status = STATUS_INFO_LENGTH_MISMATCH;
