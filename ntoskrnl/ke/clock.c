@@ -38,6 +38,7 @@ KeSetSystemTime(IN PLARGE_INTEGER NewTime,
     PKSPIN_LOCK_QUEUE LockQueue;
     LIST_ENTRY TempList, TempList2;
     ULONG Hand, i;
+    ULONGLONG OldDueTime;
 
     /* Sanity checks */
     ASSERT((NewTime->HighPart & 0xF0000000) == 0);
@@ -114,8 +115,20 @@ KeSetSystemTime(IN PLARGE_INTEGER NewTime,
         Timer = CONTAINING_RECORD(TempList.Flink, KTIMER, TimerListEntry);
         RemoveEntryList(&Timer->TimerListEntry);
 
-        /* Update the due time and handle */
-        Timer->DueTime.QuadPart -= DeltaTime.QuadPart;
+        /* Shift the due time, clamping it on wraparound */
+        OldDueTime = Timer->DueTime.QuadPart;
+        Timer->DueTime.QuadPart -= (ULONGLONG)DeltaTime.QuadPart;
+        if (DeltaTime.QuadPart >= 0)
+        {
+            if (Timer->DueTime.QuadPart > OldDueTime)
+                Timer->DueTime.QuadPart = 0;
+        }
+        else if (Timer->DueTime.QuadPart < OldDueTime)
+        {
+            Timer->DueTime.QuadPart = ULONGLONG_MAX;
+        }
+
+        /* Compute the new timer table handle */
         Hand = KiComputeTimerTableIndex(Timer->DueTime.QuadPart);
         Timer->Header.Hand = (UCHAR)Hand;
 

@@ -419,12 +419,21 @@ KiTimerListExpire(IN PLIST_ENTRY ExpiredListHead,
             else
 #endif
             {
-                /* Setup the DPC Entry */
-                DpcEntry[DpcCalls].Dpc = TimerDpc;
-                DpcEntry[DpcCalls].Routine = TimerDpc->DeferredRoutine;
-                DpcEntry[DpcCalls].Context = TimerDpc->DeferredContext;
-                DpcCalls++;
-                ASSERT(DpcCalls < MAX_TIMER_DPCS);
+                /* Queue it if the batch is full */
+                if (DpcCalls == MAX_TIMER_DPCS)
+                {
+                    KeInsertQueueDpc(TimerDpc,
+                                     UlongToPtr(SystemTime.LowPart),
+                                     UlongToPtr(SystemTime.HighPart));
+                }
+                else
+                {
+                    /* Setup the DPC Entry */
+                    DpcEntry[DpcCalls].Dpc = TimerDpc;
+                    DpcEntry[DpcCalls].Routine = TimerDpc->DeferredRoutine;
+                    DpcEntry[DpcCalls].Context = TimerDpc->DeferredContext;
+                    DpcCalls++;
+                }
             }
         }
     }
