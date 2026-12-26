@@ -786,7 +786,6 @@ ConDrvWriteConsole(IN PCONSOLE Console,
     if (Unicode)
     {
         Buffer = StringBuffer;
-        Length = NumCharsToWrite;
     }
     else
     {
@@ -798,9 +797,10 @@ ConDrvWriteConsole(IN PCONSOLE Console,
         if (Buffer)
         {
             Length = MultiByteToWideChar(Console->OutputCodePage, 0,
-                                	 (PCHAR)StringBuffer,
-                                	 NumCharsToWrite,
-                                	 (PWCHAR)Buffer, Length);
+                                         (PCHAR)StringBuffer,
+                                         NumCharsToWrite,
+                                         (PWCHAR)Buffer, Length);
+            NumCharsToWrite = Length;
         }
         else
         {
@@ -816,7 +816,7 @@ ConDrvWriteConsole(IN PCONSOLE Console,
             Status = TermWriteStream(Console,
                                      ScreenBuffer,
                                      Buffer,
-                                     Length,
+                                     NumCharsToWrite,
                                      TRUE);
             if (NT_SUCCESS(Status))
             {
