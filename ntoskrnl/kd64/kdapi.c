@@ -20,6 +20,8 @@
 
 VOID NTAPI PspDumpThreads(BOOLEAN SystemThreads);
 
+static const KD_SYSTEM_IMAGE_CALLBACKS *KdpSystemImageCallbacks;
+
 /* PRIVATE FUNCTIONS *********************************************************/
 
 VOID
@@ -2149,6 +2151,75 @@ KdDisableDebuggerWithLock(IN BOOLEAN NeedLock)
 }
 
 /* PUBLIC FUNCTIONS **********************************************************/
+
+/**
+ * @brief Register system image notification callbacks.
+ *
+ * @param[in] Callbacks
+ * Pointer to a static table of image notification callbacks.
+ *
+ * @remarks
+ * Registration and notification delivery are synchronized by MmSystemLoadLock.
+ * Callbacks are invoked synchronously with the lock held.
+ */
+_Use_decl_annotations_
+VOID
+NTAPI
+KdRegisterSystemImageCallbacks(
+    const KD_SYSTEM_IMAGE_CALLBACKS *Callbacks)
+{
+    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    ASSERT(MmSystemLoadLock.OwnerThread == KeGetCurrentThread());
+    ASSERT(Callbacks && Callbacks->Load && Callbacks->Unload);
+    ASSERT(!KdpSystemImageCallbacks || KdpSystemImageCallbacks == Callbacks);
+
+    if (!KdpSystemImageCallbacks)
+    {
+        KdpSystemImageCallbacks = Callbacks;
+    }
+}
+
+/**
+ * @brief Report a newly loaded system image before debugger entry or paging.
+ *
+ * @param[in,out] LdrEntry
+ * Loader entry for the mapped image.
+ */
+_Use_decl_annotations_
+VOID
+NTAPI
+KdNotifySystemImageLoad(
+    PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    ASSERT(MmSystemLoadLock.OwnerThread == KeGetCurrentThread());
+
+    if (KdpSystemImageCallbacks)
+    {
+        KdpSystemImageCallbacks->Load(LdrEntry);
+    }
+}
+
+/**
+ * @brief Report final unload of a system image before unmapping.
+ *
+ * @param[in,out] LdrEntry
+ * Loader entry for the image being unloaded.
+ */
+_Use_decl_annotations_
+VOID
+NTAPI
+KdNotifySystemImageUnload(
+    PLDR_DATA_TABLE_ENTRY LdrEntry)
+{
+    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    ASSERT(MmSystemLoadLock.OwnerThread == KeGetCurrentThread());
+
+    if (KdpSystemImageCallbacks)
+    {
+        KdpSystemImageCallbacks->Unload(LdrEntry);
+    }
+}
 
 /*
  * @implemented
