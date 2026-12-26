@@ -21,12 +21,20 @@
 #define ARBP_LONGEST_SUBKEY L"ReservedResources"
 
 /*
- * The PCI-Express enhanced-config (MMCONFIG / ECAM) MMIO window the memory
- * arbiter must never hand out. Recorded by
- * ArbiterLibAddMmConfigRangeAsBootReserved; Start > End (the initial state)
+ * The PCI-Express enhanced-config (MMCONFIG / ECAM) MMIO windows the memory
+ * arbiter must never hand out, one per segment group. Recorded by
+ * ArbiterLibAddMmConfigRangeAsBootReserved.
  */
-static ULONGLONG ArbpMmConfigStart = 1;
-static ULONGLONG ArbpMmConfigEnd = 0;
+#define ARBP_MAX_MMCONFIG_RANGES 16
+
+typedef struct _ARBP_MMCONFIG_RANGE
+{
+    ULONGLONG Start;
+    ULONGLONG End;
+} ARBP_MMCONFIG_RANGE, *PARBP_MMCONFIG_RANGE;
+
+static ARBP_MMCONFIG_RANGE ArbpMmConfigRanges[ARBP_MAX_MMCONFIG_RANGES];
+static ULONG ArbpMmConfigRangeCount;
 
 /* ORDERING LISTS *************************************************************/
 
@@ -407,7 +415,7 @@ ArbpForEachRegistryRange(
     return STATUS_SUCCESS;
 }
 
-/* Prepend a registry-described preferred range ahead of the full-range default. */
+/* Records one registry-described preferred window, most-preferred first. */
 CODE_SEG("PAGE")
 static
 VOID
@@ -427,8 +435,7 @@ ArbpAddOrderingCallback(
  * @brief
  * Range callback moving one reserved window into last-resort
  * territory: recorded in the arbiter's ReservedList and pruned
- * out of every ordering window, including the full-range
- * fallback.
+ * out of every ordering window.
  *
  * @param[in] Arbiter
  * The arbiter instance whose lists are adjusted.
@@ -443,10 +450,10 @@ ArbpAddOrderingCallback(
  * The inclusive end of the reserved window.
  *
  * @remarks
- * Once pruned here, the window can only ever be offered by the
- * engine's (PREFERRED_)RESERVED pass, the one that is usable only
- * when nothing else fits. This is what keeps allocations from touching ranges
- * like COM1/COM2 and the VGA windows that the PCStandard policy table
+ * Once pruned here, the window is reachable only from the engine's
+ * (PREFERRED_)RESERVED pass, the one that runs when nothing else
+ * fits. This is what keeps allocations from touching ranges like
+ * COM1/COM2 and the VGA windows that the PCStandard policy table
  * reserves, even though no enumerated device owns them yet.
  */
 CODE_SEG("PAGE")
@@ -529,8 +536,18 @@ ArbpMmConfigCallback(
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Arbiter);
 
-    ArbpMmConfigStart = Start;
-    ArbpMmConfigEnd = End;
+    /* A window past the table is still reserved, but host bridges see it as a conflict */
+    if (ArbpMmConfigRangeCount < RTL_NUMBER_OF(ArbpMmConfigRanges))
+    {
+        ArbpMmConfigRanges[ArbpMmConfigRangeCount].Start = Start;
+        ArbpMmConfigRanges[ArbpMmConfigRangeCount].End = End;
+        ArbpMmConfigRangeCount++;
+    }
+    else
+    {
+        DPRINT1("MMCONFIG window %I64x-%I64x is not recorded\n", Start, End);
+    }
+
     RtlAddRange((PRTL_RANGE_LIST)Context, Start, End, ARBITER_RANGE_BOOT_ALLOCATED,
                 RTL_RANGE_LIST_ADD_IF_CONFLICT, NULL, NULL);
 }
@@ -552,18 +569,18 @@ ArbpMmConfigCallback(
  *
  * @param[in] ReservedResourcesName
  * The ReservedResources value naming this arbiter's last-resort
- * windows: each is recorded in the ReservedList for the engine's
- * final pass and pruned out of every ordering window, so it is
- * only ever offered once all orderings fail.
+ * windows: each is recorded in the ReservedList and pruned out of
+ * every ordering window, so only the engine's own whole-window
+ * pass can ever reach it.
  *
  * @param[in] TranslateOrderingFunction
  * Optional per-arbiter descriptor translation.
  *
  * @return
  * Returns STATUS_SUCCESS if the ordering was built. Absent
- * registry policy is not a failure; the ordering then holds only
- * the full-range fallback, so the arbiter can always search the
- * whole space.
+ * registry policy is not a failure; the ordering is then empty and
+ * every alternative goes straight to the engine's whole-window
+ * pass.
  */
 CODE_SEG("PAGE")
 NTSTATUS
@@ -594,14 +611,10 @@ ArbiterLibDefaultAssignmentOrdering(
     ArbpForEachRegistryRange(Arbiter, L"AllocationOrder", AllocationOrderName,
                              TranslateOrderingFunction, ArbpAddOrderingCallback, NULL);
 
-    Status = ArbiterLibAddOrdering(&Arbiter->OrderingList, 0, ARBITER_MAXIMUM_ADDRESS);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
     /*
-     * The reserved windows come last, after the fallback is in place, so the
-     * pruning punches them out of the fallback too. Otherwise the fallback
-     * pass would hand them out like any other range.
+     * No full-range entry is appended here. An alternative that no ordering
+     * window can hold is given its own whole window by the engine instead, so
+     * adding one would only duplicate that pass ahead of the preferred windows.
      */
     return ArbpForEachRegistryRange(Arbiter, L"ReservedResources", ReservedResourcesName,
                                     TranslateOrderingFunction, ArbpAddReservedCallback,
@@ -665,14 +678,18 @@ ArbiterLibAddMmConfigRangeAsBootReserved(
     _Inout_ PRTL_RANGE_LIST RangeList)
 {
     PAGED_CODE();
+
+    /* The windows are recorded again for every read of the registry */
+    ArbpMmConfigRangeCount = 0;
+
     return ArbpForEachRegistryRange(Arbiter, L"ReservedResources", L"MmConfigRange",
                                     NULL, ArbpMmConfigCallback, RangeList);
 }
 
 /**
  * @brief
- * Determines whether a range overlaps the recorded MMCONFIG
- * window.
+ * Determines whether a range overlaps one of the recorded MMCONFIG
+ * windows.
  *
  * @param[in] Start
  * The inclusive start of the range to test.
@@ -681,7 +698,7 @@ ArbiterLibAddMmConfigRangeAsBootReserved(
  * The inclusive end of the range to test.
  *
  * @return
- * Returns TRUE if [Start, End] overlaps the recorded window,
+ * Returns TRUE if [Start, End] overlaps a recorded window,
  * FALSE otherwise or when no window was ever recorded.
  */
 BOOLEAN
@@ -690,8 +707,13 @@ ArbiterLibIsConflictWithMmConfigRange(
     _In_ ULONGLONG Start,
     _In_ ULONGLONG End)
 {
-    if (ArbpMmConfigStart > ArbpMmConfigEnd)
-        return FALSE;  /* No MMCONFIG window recorded */
+    ULONG Index;
 
-    return (BOOLEAN)(Start <= ArbpMmConfigEnd && ArbpMmConfigStart <= End);
+    for (Index = 0; Index < ArbpMmConfigRangeCount; Index++)
+    {
+        if (Start <= ArbpMmConfigRanges[Index].End && ArbpMmConfigRanges[Index].Start <= End)
+            return TRUE;
+    }
+
+    return FALSE;
 }

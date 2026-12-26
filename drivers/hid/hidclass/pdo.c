@@ -468,6 +468,7 @@ HidClassPDO_PnP(
             // override some capabilities
             //
             IoStack->Parameters.DeviceCapabilities.Capabilities->Removable = FALSE;
+            IoStack->Parameters.DeviceCapabilities.Capabilities->UniqueID = FALSE; // instance IDs are per parent
             IoStack->Parameters.DeviceCapabilities.Capabilities->SilentInstall = TRUE;
             IoStack->Parameters.DeviceCapabilities.Capabilities->SurpriseRemovalOK = TRUE;
             IoStack->Parameters.DeviceCapabilities.Capabilities->RawDeviceOK = !PDODeviceExtension->IsKeyboardOrMouse;

@@ -36,6 +36,9 @@
 /* Lines 0 to 15 are the legacy ISA inputs */
 #define UACPINT_ISA_GSIV_COUNT  16
 
+/* Lines from here on are never backed by an interrupt controller input */
+#define UACPINT_GSIV_SCAN_LIMIT 1024
+
 #define UACPINT_IRQ_LINK_MAX        32
 #define UACPINT_IRQ_LINK_NONE       ((ULONG)-1)
 #define UACPINT_LINK_CANDIDATE_MAX  16
@@ -249,6 +252,11 @@ UacpiNtIrqUnpackRequirement(
     {
         *Minimum = Descriptor->u.Interrupt.MinimumVector;
         *Maximum = Descriptor->u.Interrupt.MaximumVector;
+
+        /* A line is never placed in the message window */
+        if (*Minimum < UACPINT_MSI_GSIV_BASE && *Maximum >= UACPINT_MSI_GSIV_BASE)
+            *Maximum = UACPINT_MSI_GSIV_BASE - 1;
+
         return STATUS_SUCCESS;
     }
 
@@ -844,7 +852,6 @@ UacpiNtLinkMayJoinLine(
     {
         if (Range->Start <= Gsiv &&
             Range->End >= Gsiv &&
-            Range->Owner != UacpiNtIrqArbFdoSelf &&
             !UacpiNtIrqShareableRange(NULL, Range))
         {
             return FALSE;
@@ -1751,18 +1758,6 @@ UacpiNtIrqPreprocessEntry(
     if (!State->Entry || !State->Entry->PhysicalDeviceObject)
         return STATUS_SUCCESS;
 
-    /* Tag the triggering so UacpiNtIrqShareableRange can tell the two apart */
-    State->RangeAttributes &= ~(UACPINT_RANGE_LEVEL | UACPINT_RANGE_LATCHED);
-    if (State->Alternatives &&
-        (State->Alternatives->Descriptor->Flags & CM_RESOURCE_INTERRUPT_LATCHED))
-    {
-        State->RangeAttributes |= UACPINT_RANGE_LATCHED;
-    }
-    else
-    {
-        State->RangeAttributes |= UACPINT_RANGE_LEVEL;
-    }
-
     if (State->Flags & ARBITER_STATE_FLAG_BOOT)
         return STATUS_SUCCESS;
 
@@ -1985,6 +1980,91 @@ UacpiNtIrqFindSuitableRange(
     return TRUE;
 }
 
+/**
+ * @brief Whether the PCI driver owns a PDO whose interrupt is an INTx pin.
+ *
+ * An IDE controller with both channels in compatibility mode drives the ISA lines instead.
+ */
+static
+BOOLEAN
+NTAPI
+UacpiNtIrqIsPciDevice(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    INT_ROUTE_INTERFACE_STANDARD Route;
+    PDEVICE_OBJECT ParentPdo;
+    ROUTING_TOKEN Token;
+    NTSTATUS Status;
+    ULONG ClassDword;
+    ULONG Bus;
+    ULONG Slot;
+    UCHAR Line;
+    UCHAR Pin;
+    UCHAR BaseClass = 0;
+    UCHAR SubClass = 0;
+    UCHAR Flags;
+
+    if (!NT_SUCCESS(UacpiNtQueryRouteInterface(&Route)))
+        return FALSE;
+
+    /* Only a PDO of the PCI driver, or a slot a legacy driver claimed, has routing */
+    Status = Route.GetInterruptRouting(Pdo, &Bus, &Slot, &Line, &Pin, &BaseClass, &SubClass,
+                                       &ParentPdo, &Token, &Flags);
+
+    if (Route.InterfaceDereference)
+        Route.InterfaceDereference(Route.Context);
+
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    if (BaseClass != PCI_CLASS_MASS_STORAGE_CTLR || SubClass != PCI_SUBCLASS_MSC_IDE_CTLR)
+        return TRUE;
+
+    if (!NT_SUCCESS(UacpiNtReadPciConfig(Pdo, UACPINT_PCI_CLASS_DWORD, &ClassDword, sizeof(ClassDword))))
+        return TRUE;
+
+    /* ProgIf bits 0 and 2 put the primary and secondary channel in native mode */
+    return ((ClassDword >> 8) & 0x05) != 0;
+}
+
+/*
+ * A PCI function's boot line is left unreserved: its real placement follows
+ * the _PRT and sets the triggering. Other boot lines keep their firmware
+ * triggering, as a placement would.
+ */
+static
+VOID
+NTAPI
+UacpiNtIrqAddAllocation(
+    _In_ PARBITER_INSTANCE Arbiter,
+    _Inout_ PARBITER_ALLOCATION_STATE State)
+{
+    /* The placed alternative decides, a latched message can fall back to a level line */
+    State->RangeAttributes &= ~(UACPINT_RANGE_LEVEL | UACPINT_RANGE_LATCHED);
+    if (State->CurrentAlternative->Descriptor->Flags & CM_RESOURCE_INTERRUPT_LATCHED)
+        State->RangeAttributes |= UACPINT_RANGE_LATCHED;
+    else
+        State->RangeAttributes |= UACPINT_RANGE_LEVEL;
+
+    if ((State->Flags & ARBITER_STATE_FLAG_BOOT) &&
+        State->Entry &&
+        State->Entry->PhysicalDeviceObject &&
+        State->Start < UACPINT_MSI_GSIV_BASE)
+    {
+        if (UacpiNtIrqIsPciDevice(State->Entry->PhysicalDeviceObject))
+        {
+            DPRINT("uACPI-NT: PDO %p boot GSIV %lu not reserved, PCI\n",
+                   State->Entry->PhysicalDeviceObject,
+                   (ULONG)State->Start);
+            return;
+        }
+
+        UacpiNtNotePlacedTriggering(State);
+    }
+
+    ArbiterLibAddAllocation(Arbiter, State);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -2179,6 +2259,46 @@ UacpiNtIrqCommitAllocation(
     return Status;
 }
 
+/* Reserve every line below the message window that has no controller input */
+static
+VOID
+NTAPI
+UacpiNtIrqBlockMissingInputs(
+    _In_ PDEVICE_OBJECT Owner)
+{
+    ULONG Start = 0;
+    ULONG Gsiv;
+
+    for (Gsiv = 0; Gsiv < UACPINT_GSIV_SCAN_LIMIT; Gsiv++)
+    {
+        if (!UacpiNtHalInputPresent(Gsiv))
+            continue;
+
+        if (Gsiv > Start)
+        {
+            RtlAddRange(UacpiNtIrqArbiter.Allocation,
+                        Start,
+                        Gsiv - 1,
+                        0,
+                        RTL_RANGE_LIST_ADD_IF_CONFLICT,
+                        NULL,
+                        Owner);
+        }
+
+        Start = Gsiv + 1;
+    }
+
+    RtlAddRange(UacpiNtIrqArbiter.Allocation,
+                Start,
+                UACPINT_MSI_GSIV_BASE - 1,
+                0,
+                RTL_RANGE_LIST_ADD_IF_CONFLICT,
+                NULL,
+                Owner);
+
+    DPRINT("uACPI-NT: lines from GSIV %lu on have no input\n", Start);
+}
+
 NTSTATUS
 NTAPI
 UacpiNtIrqArbiterInitialize(
@@ -2203,6 +2323,7 @@ UacpiNtIrqArbiterInitialize(
     UacpiNtIrqArbiter.PreprocessEntry = UacpiNtIrqPreprocessEntry;
     UacpiNtIrqArbiter.GetNextAllocationRange = UacpiNtIrqGetNextAllocationRange;
     UacpiNtIrqArbiter.FindSuitableRange = UacpiNtIrqFindSuitableRange;
+    UacpiNtIrqArbiter.AddAllocation = UacpiNtIrqAddAllocation;
     UacpiNtIrqArbiter.CommitAllocation = UacpiNtIrqCommitAllocation;
     UacpiNtIrqArbiter.TestAllocation = UacpiNtIrqTestAllocation;
     UacpiNtIrqArbiter.RollbackAllocation = UacpiNtIrqRollbackAllocation;
@@ -2238,17 +2359,11 @@ UacpiNtIrqArbiterInitialize(
         UacpiNtIrqSciGsiv = SciGsiv;
     }
 
-    /* The PIC has no lines past 15, block up to the message window */
-    if (GlobalAcpiInterruptModel == 0)
-    {
-        RtlAddRange(UacpiNtIrqArbiter.Allocation,
-                    UACPINT_ISA_GSIV_COUNT,
-                    UACPINT_MSI_GSIV_BASE - 1,
-                    0,
-                    0,
-                    NULL,
-                    Fdo->Shared.Self);
-    }
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+    /* Secondary controllers add lines past the I/O APICs later on */
+    if (GlobalAcpiInterruptModel == ACPI_NT_PIC)
+#endif
+        UacpiNtIrqBlockMissingInputs(Fdo->Shared.Self);
 
     uacpi_find_devices("PNP0C0F", UacpiNtLinkRegister, NULL);
 
