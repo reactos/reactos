@@ -2092,7 +2092,16 @@ co_WinPosSetWindowPos(
             RgnType = IntGdiCombineRgn(CopyRgn, VisAfter, VisBefore, RGN_AND);
          else if (VisBeforeJustClient != NULL)
          {
-            RgnType = IntGdiCombineRgn(CopyRgn, VisAfter, VisBeforeJustClient, RGN_AND);
+            PREGION VisAfterJustClient = VIS_ComputeVisibleRegion(Window,
+                                                                  TRUE,
+                                                                  FALSE,
+                                                                  (Window->style & WS_CLIPSIBLINGS) != 0);
+            if (VisAfterJustClient != NULL)
+            {
+               REGION_bOffsetRgn(VisAfterJustClient, -Window->rcWindow.left, -Window->rcWindow.top);
+               RgnType = IntGdiCombineRgn(CopyRgn, VisAfterJustClient, VisBeforeJustClient, RGN_AND);
+               REGION_Delete(VisAfterJustClient);
+            }
          }
 
          /* Now use in copying bits which are in the update region. */
