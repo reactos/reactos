@@ -611,8 +611,15 @@ static const INFORMATION_CLASS_INFO PsThreadInfoClass[] =
 
     /* ThreadDynamicCodePolicyInfo */
     IQS_NONE,
+
     /* ThreadExplicitCaseSensitivity */
-    IQS_NONE,
+    IQS_SAME
+    (
+        ULONG,
+        ULONG,
+        ICIF_QUERY | ICIF_SET
+    ),
+
     /* ThreadWorkOnBehalfTicket */
     IQS_NONE,
     /* ThreadSubsystemInformation */
