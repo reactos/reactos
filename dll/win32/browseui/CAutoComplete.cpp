@@ -999,7 +999,8 @@ LRESULT CAutoComplete::OnEditChar(WPARAM wParam, LPARAM lParam)
     if (wParam == L'\n' || wParam == L'\t')
         return 0; // eat
     LRESULT ret = ::DefSubclassProc(m_hwndEdit, WM_CHAR, wParam, lParam); // do default
-    if (CanAutoSuggest() || CanAutoAppend())
+    // Don't start a completion on Enter
+    if (wParam != L'\r' && (CanAutoSuggest() || CanAutoAppend()))
         StartCompletion(wParam != VK_BACK);
     return ret;
 }
