@@ -160,6 +160,10 @@ PrefDlgAddConnection(PSND_MIXER Mixer,
     UNREFERENCED_PARAMETER(Mixer);
     UNREFERENCED_PARAMETER(LineID);
 
+    /* Fixes VBox extra checkbox in Options - Preferences */ 
+    if (wcslen(Line->szName) == 0)
+        return TRUE;
+
     if (Line->cControls != 0)
     {
         hwndControls = GetDlgItem(PrefContext->hwndDlg,
@@ -606,11 +610,21 @@ DeleteMixerWindowControls(PMIXER_WINDOW MixerWindow)
 static BOOL
 RebuildMixerWindowControls(PPREFERENCES_CONTEXT PrefContext)
 {
+    BOOL ret;
+
     /* delete existing mixer controls */
     DeleteMixerWindowControls(PrefContext->MixerWindow);
 
     /* load new mixer controls */
-    LoadDialogCtrls(PrefContext);
+    ret = LoadDialogCtrls(PrefContext);
+
+    if (ret)
+    {
+        DeleteMixerWindowControls(PrefContext->MixerWindow);
+
+        /* Load new mixer controls */
+        LoadDialogCtrls(PrefContext);
+    }
 
     return TRUE;
 }
