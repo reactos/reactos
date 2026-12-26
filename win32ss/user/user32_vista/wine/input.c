@@ -181,7 +181,11 @@ static HKL get_locale_kbd_layout(void)
 
     layout = GetUserDefaultLCID();
     layout = MAKELONG( layout, layout );
+#ifdef __REACTOS__
+    return (HKL)LongToHandle(layout);
+#else
     return (HKL)layout;
+#endif
 }
 
 

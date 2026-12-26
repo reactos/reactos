@@ -44,7 +44,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(internat);
 #define TIMER_LANG_CHANGED_DELAY 200
 
 #define IME_HKL_MASK 0xF000FFFF
-#define IS_KOREAN_IME_HKL(hKL) ((HandleToUlong(hKL) & IME_HKL_MASK) == 0xE0000412)
+#define IS_KOREAN_IME_HKL(hKL) ((HandleToLong(hKL) & IME_HKL_MASK) == 0xE0000412)
 
 #define MAX_KLS 64
 
@@ -139,7 +139,7 @@ static VOID LoadSpecialIds(VOID)
         {
             DWORD dwKLID = _tcstoul(szKLID, NULL, 16);
             WORD wLangId = LOWORD(dwKLID), wLayoutId = LOWORD(_tcstoul(szLayoutId, NULL, 16));
-            HKL hKL = (HKL)(LONG_PTR)(SPECIAL_MASK | MAKELONG(wLangId, wLayoutId));
+            HKL hKL = (HKL)LongToHandle(SPECIAL_MASK | MAKELONG(wLangId, wLayoutId));
 
             /* Add a special ID */
             g_SpecialIds[g_cSpecialIds].dwLayoutId = wLayoutId;

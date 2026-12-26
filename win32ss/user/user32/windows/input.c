@@ -334,7 +334,7 @@ BOOL FASTCALL CliSetSingleHotKey(LPCWSTR pszSubKey, HANDLE hKey)
     RtlUnicodeStringToInteger(&ustrName, 16, &dwHotKeyId);
 
     uModifiers = CliReadRegistryValue(hSubKey, L"Key Modifiers");
-    hKL = (HKL)(ULONG_PTR)CliReadRegistryValue(hSubKey, L"Target IME");
+    hKL = (HKL)LongToHandle(CliReadRegistryValue(hSubKey, L"Target IME"));
     uVirtualKey = CliReadRegistryValue(hSubKey, L"Virtual Key");
 
     RegCloseKey(hSubKey);
@@ -1128,7 +1128,7 @@ IntGetKeyboardDllName(
         if (error == ERROR_SUCCESS && dwType == REG_DWORD && cbData == sizeof(dwAttributes))
             *puFlags |= (dwAttributes & ATTR_MASK);
 
-        if (IS_IME_HKL(UlongToHandle(dwKL))) /* IME? */
+        if (IS_IME_HKL(LongToHandle(dwKL))) /* IME? */
         {
             dwKL = HIWORD(dwKL);
         }
@@ -1175,7 +1175,7 @@ IntGetKeyboardDllName(
     {
         WARN("Layout %s not found in registry\n", debugstr_w(pszKLID));
 
-        if (IntIsConsoleSession() || IS_IME_HKL(UlongToHandle(dwKL)))
+        if (IntIsConsoleSession() || IS_IME_HKL(LongToHandle(dwKL)))
         {
             pszSource = L"kbdus.dll";
             *pdwKL = MAKELONG(LANGID_ENGLISH_US, LANGID_ENGLISH_US);
@@ -1289,7 +1289,7 @@ IntLoadKeyboardLayout(
     if (hNewKL)
     {
         /* Initialize the IME hot keys */
-        CliImmInitializeHotKeys(SETIMEHOTKEY_ADD, UlongToHandle(dwNewKL));
+        CliImmInitializeHotKeys(SETIMEHOTKEY_ADD, LongToHandle(dwNewKL));
     }
 
     return hNewKL;
