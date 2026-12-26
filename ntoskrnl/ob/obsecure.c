@@ -100,10 +100,18 @@ ObQuerySecurityDescriptorInfo(IN PVOID Object,
     ObjectSd = ObpReferenceSecurityDescriptor(ObjectHeader);
 
     /* Query the information */
-    Status = SeQuerySecurityDescriptorInfo(SecurityInformation,
-                                           SecurityDescriptor,
-                                           Length,
-                                           &ObjectSd);
+    _SEH2_TRY
+    {
+        Status = SeQuerySecurityDescriptorInfo(SecurityInformation,
+                                               SecurityDescriptor,
+                                               Length,
+                                               &ObjectSd);
+    }
+    _SEH2_EXCEPT(ExSystemExceptionFilter())
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
 
     /* Check if we have an object SD and dereference it, if so */
     if (ObjectSd) ObDereferenceSecurityDescriptor(ObjectSd, 1);

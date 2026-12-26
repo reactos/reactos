@@ -33,7 +33,8 @@ ObpProcessDosDeviceSymbolicLink(IN POBJECT_SYMBOLIC_LINK SymbolicLink,
     POBJECT_HEADER ObjectHeader;
     POBJECT_HEADER_NAME_INFO ObjectNameInfo;
     BOOLEAN DirectoryLocked;
-    PVOID Object;
+    PVOID Object = NULL;
+    POBJECT_SYMBOLIC_LINK ReparsedSymlink = NULL;
 
     /*
      * To prevent endless reparsing, setting an upper limit on the
@@ -105,7 +106,8 @@ ReparseTargetPath:
         /* Try walking the target path and open each part of the path */
         while (TRUE)
         {
-            if (LocalTarget.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
+            if (LocalTarget.Length >= sizeof(WCHAR) &&
+                LocalTarget.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
             {
                 ++LocalTarget.Buffer;
                 LocalTarget.Length -= sizeof(WCHAR);
@@ -115,31 +117,27 @@ ReparseTargetPath:
             TargetPath = LocalTarget;
 
             /* Move forward to the next component of the target path */
-            if (LocalTarget.Length != 0)
+            while (LocalTarget.Length >= sizeof(WCHAR))
             {
-                do
+                if (LocalTarget.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
                 {
-                    if (LocalTarget.Buffer[0] == OBJ_NAME_PATH_SEPARATOR)
-                    {
-                        break;
-                    }
-
-                    ++LocalTarget.Buffer;
-                    LocalTarget.Length -= sizeof(WCHAR);
+                    break;
                 }
-                while (LocalTarget.Length != 0);
+
+                ++LocalTarget.Buffer;
+                LocalTarget.Length -= sizeof(WCHAR);
             }
 
             TargetPath.Length -= LocalTarget.Length;
 
             /*
              * Finished processing the entire path, stop
-             * That's a failure case, we quit here
+             * That's a failure case, we stop here
              */
             if (TargetPath.Length == 0)
             {
-                ObpReleaseLookupContext(&LookupContext);
-                return;
+                Object = NULL;
+                break;
             }
 
 
@@ -201,10 +199,22 @@ ReparseTargetPath:
 
                 --MaxReparse;
 
+                /*
+                 * Hold a reference to the reparsed symbolic link so its
+                 * LinkTarget buffer remains valid after LookupContext is
+                 * updated on subsequent lookups.
+                 */
+                ObReferenceObject(Object);
+                if (ReparsedSymlink != NULL)
+                {
+                    ObDereferenceObjectDeferDelete(ReparsedSymlink);
+                }
+                ReparsedSymlink = (POBJECT_SYMBOLIC_LINK)Object;
+
                 /* Symlink points to another initialized symlink, ask caller to reparse */
                 DirectoryObject = ObpRootDirectoryObject;
 
-                LocalTarget = ((POBJECT_SYMBOLIC_LINK)Object)->LinkTarget;
+                LocalTarget = ReparsedSymlink->LinkTarget;
 
                 goto ReparseTargetPath;
             }
@@ -319,6 +329,10 @@ ReparseTargetPath:
 
     /* Cleanup */
     ObpReleaseLookupContext(&LookupContext);
+    if (ReparsedSymlink != NULL)
+    {
+        ObDereferenceObjectDeferDelete(ReparsedSymlink);
+    }
 }
 
 VOID
