@@ -541,9 +541,9 @@ User32DefWindowProc(HWND hWnd,
             }
 
             if (wParam & INPUTLANGCHANGE_FORWARD)
-                hNewKL = (HKL)UlongToHandle(HKL_NEXT);
+                hNewKL = (HKL)LongToHandle(HKL_NEXT);
             else if (wParam & INPUTLANGCHANGE_BACKWARD)
-                hNewKL = (HKL)UlongToHandle(HKL_PREV);
+                hNewKL = (HKL)LongToHandle(HKL_PREV);
             else
                 hNewKL = (HKL)lParam;
 

@@ -403,7 +403,7 @@ Imm32FetchImeSubState(PIME_STATE pState, HKL hKL)
     PIME_SUBSTATE pSubState;
     for (pSubState = pState->pSubState; pSubState; pSubState = pSubState->pNext)
     {
-        if (pSubState->hKL == hKL)
+        if (HandleToLong(pSubState->hKL) == HandleToLong(hKL))
             return pSubState;
     }
     pSubState = ImmLocalAlloc(0, sizeof(IME_SUBSTATE));

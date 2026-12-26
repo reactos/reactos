@@ -75,7 +75,7 @@ Imm32LoadImeLangAndDesc(
     ASSERT(cbData <= cbVerInfo);
 
     if (pInfoEx->hkl == NULL)
-        pInfoEx->hkl = UlongToHandle(*pw);
+        pInfoEx->hkl = LongToHandle(*pw);
 
     /* Try the current language and the Unicode codepage (0x04B0) */
     LANGID LangID = LANGIDFROMLCID(GetThreadLocale());
@@ -161,7 +161,7 @@ Imm32AssignNewLayout(
             HKL hKL = LongToHandle(MAKELONG(wLangID, nID));
             for (iKL = 0; iKL < cKLs; ++iKL)
             {
-                if (pLayouts[iKL].hKL == hKL)
+                if (HandleToLong(pLayouts[iKL].hKL) == HandleToLong(hKL))
                     break;
             }
             if (iKL >= cKLs)
@@ -175,7 +175,7 @@ Imm32AssignNewLayout(
         }
     }
 
-    return UlongToHandle(MAKELONG(wLangID, nID));
+    return LongToHandle(MAKELONG(wLangID, nID));
 }
 
 static UINT
@@ -233,7 +233,7 @@ Imm32GetImeLayoutList(
         }
 
         Imm32StrToUInt(szImeKey, &Value, 16);
-        hKL = UlongToHandle(Value);
+        hKL = LongToHandle(Value);
         if (!IS_IME_HKL(hKL)) /* Not an IMM IME */
         {
             WARN("Not IMM IME HKL: %p\n", hKL);
@@ -273,7 +273,7 @@ Imm32WriteImeLayout(
         return FALSE;
 
     /* Get the IME key from hKL */
-    StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToUlong(hKL));
+    StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToLong(hKL));
 
     /* Create a registry IME key */
     lError = RegCreateKeyW(hkeyLayouts, szImeKey, &hkeyIME);

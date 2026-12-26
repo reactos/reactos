@@ -42,7 +42,7 @@ PKL FASTCALL IntHKLtoPKL(_Inout_ PTHREADINFO pti, _In_ HKL hKL)
     pKL = pFirstKL;
 
     /* hKL can have special value HKL_NEXT or HKL_PREV */
-    if (hKL == UlongToHandle(HKL_NEXT)) /* Looking forward */
+    if (hKL == LongToHandle(HKL_NEXT)) /* Looking forward */
     {
         do
         {
@@ -51,7 +51,7 @@ PKL FASTCALL IntHKLtoPKL(_Inout_ PTHREADINFO pti, _In_ HKL hKL)
                 return pKL;
         } while (pKL != pFirstKL);
     }
-    else if (hKL == UlongToHandle(HKL_PREV)) /* Looking backward */
+    else if (hKL == LongToHandle(HKL_PREV)) /* Looking backward */
     {
         do
         {
@@ -65,7 +65,7 @@ PKL FASTCALL IntHKLtoPKL(_Inout_ PTHREADINFO pti, _In_ HKL hKL)
         /* No KL_UNLOAD check */
         do
         {
-            if (pKL->hkl == hKL)
+            if (HandleToLong(pKL->hkl) == HandleToLong(hKL))
                 return pKL;
 
             pKL = pKL->pklNext;
@@ -1413,7 +1413,7 @@ UserHklToKbl(HKL hKl)
 
     do
     {
-        if (pKl->hkl == hKl)
+        if (HandleToLong(pKl->hkl) == HandleToLong(hKl))
             return pKl;
 
         pKl = pKl->pklNext;
@@ -1595,7 +1595,7 @@ co_UserActivateKeyboardLayout(
     if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
     {
         /* Send the HKL if needed and remember it */
-        if (ghKLSentToShell != pKL->hkl)
+        if (HandleToLong(ghKLSentToShell) != HandleToLong(pKL->hkl))
         {
             co_IntShellHookNotify(HSHELL_LANGUAGE, 0, (LPARAM)pKL->hkl);
             ghKLSentToShell = pKL->hkl;
@@ -1691,7 +1691,7 @@ co_IntUnloadKeyboardLayoutEx(
 
     if (!(dwFlags & UKL_NOACTIVATENEXT) && pti->KeyboardLayout == pKL)
     {
-        pNextKL = IntHKLtoPKL(pti, UlongToHandle(HKL_NEXT));
+        pNextKL = IntHKLtoPKL(pti, LongToHandle(HKL_NEXT));
         if (pNextKL)
         {
             UserRefObjectCo(pNextKL, &Ref2); /* Add reference */
@@ -1766,7 +1766,7 @@ co_IntLoadKeyboardLayoutEx(
         return NULL;
 
     /* If hOldKL is specified, unload it and load new layput as default */
-    if (hOldKL && hOldKL != hNewKL)
+    if (hOldKL && HandleToLong(hOldKL) != HandleToLong(hNewKL))
     {
         pOldKL = UserHklToKbl(hOldKL);
         if (pOldKL)
@@ -2098,7 +2098,7 @@ NtUserGetKeyboardLayoutName(
 
         if (IS_IME_HKL(pKl->hkl))
         {
-            Status = RtlIntegerToUnicodeString(HandleToUlong(pKl->hkl), 16, &ustrNameSafe);
+            Status = RtlIntegerToUnicodeString(HandleToLong(pKl->hkl), 16, &ustrNameSafe);
         }
         else
         {
@@ -2216,7 +2216,7 @@ NtUserLoadKeyboardLayoutEx(
     /* Load it now */
     pWinSta = IntGetProcessWindowStation(NULL);
     hRetKL = co_IntLoadKeyboardLayoutEx(pWinSta, hKernelFile, hOldKL, offTable, &uszSafeKLID,
-                                        UlongToHandle(dwNewKL), Flags);
+                                        LongToHandle(dwNewKL), Flags);
 Quit:
     /* Close our kernel handles. Never use the (unvalidated) user-supplied nTables here. */
     if (hKernelFile)

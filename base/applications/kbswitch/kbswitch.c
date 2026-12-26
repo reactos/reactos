@@ -44,7 +44,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(internat);
 #define TIMER_LANG_CHANGED_DELAY 200
 
 #define IME_HKL_MASK 0xF000FFFF
-#define IS_KOREAN_IME_HKL(hKL) ((HandleToUlong(hKL) & IME_HKL_MASK) == 0xE0000412)
+#define IS_KOREAN_IME_HKL(hKL) ((HandleToLong(hKL) & IME_HKL_MASK) == 0xE0000412)
 
 #define MAX_KLS 64
 
@@ -139,7 +139,7 @@ static VOID LoadSpecialIds(VOID)
         {
             DWORD dwKLID = _tcstoul(szKLID, NULL, 16);
             WORD wLangId = LOWORD(dwKLID), wLayoutId = LOWORD(_tcstoul(szLayoutId, NULL, 16));
-            HKL hKL = (HKL)(LONG_PTR)(SPECIAL_MASK | MAKELONG(wLangId, wLayoutId));
+            HKL hKL = (HKL)LongToHandle(SPECIAL_MASK | MAKELONG(wLangId, wLayoutId));
 
             /* Add a special ID */
             g_SpecialIds[g_cSpecialIds].dwLayoutId = wLayoutId;
@@ -177,7 +177,7 @@ GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
         INT i;
         for (i = 0; i < g_cSpecialIds; ++i)
         {
-            if (g_SpecialIds[i].hKL == hKL)
+            if (HandleToLong(g_SpecialIds[i].hKL) == HandleToLong(hKL))
             {
                 StringCchCopy(szKLID, KLIDLength, g_SpecialIds[i].szKLID);
                 return;
@@ -243,7 +243,7 @@ GetLayoutIndexFromHKL(HKL hKL)
 {
     for (UINT iKL = 0; iKL < g_cKLs; ++iKL)
     {
-        if (g_ahKLs[iKL] == hKL)
+        if (HandleToLong(g_ahKLs[iKL]) == HandleToLong(hKL))
             return iKL;
     }
     return 0;
@@ -284,7 +284,7 @@ static VOID UpdateLayoutList(HKL hKL OPTIONAL)
         UINT iKL2;
         for (iKL2 = 0; iKL2 < g_cKLs; ++iKL2)
         {
-            if (ahKLs[iKL] == g_ahKLs[iKL2])
+            if (HandleToLong(ahKLs[iKL]) == HandleToLong(g_ahKLs[iKL2]))
             {
                 ahSysPenIcons[iKL] = g_ahSysPenIcons[iKL2];
                 aiSysPenIcons[iKL] = g_aiSysPenIcons[iKL2];
@@ -901,7 +901,7 @@ static UINT GetLayoutNum(HKL hKL)
 
     for (iKL = 0; iKL < g_cKLs; ++iKL)
     {
-        if (g_ahKLs[iKL] == hKL)
+        if (HandleToLong(g_ahKLs[iKL]) == HandleToLong(hKL))
             return iKL;
     }
 

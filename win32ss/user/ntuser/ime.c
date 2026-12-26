@@ -545,7 +545,7 @@ NtUserSetThreadLayoutHandles(
 
     pti = GetW32ThreadInfo();
     pOldKL = pti->KeyboardLayout;
-    if (pOldKL && pOldKL->hkl != hOldKL)
+    if (pOldKL && HandleToLong(pOldKL->hkl) != HandleToLong(hOldKL))
         goto Quit;
 
     pNewKL = UserHklToKbl(hNewKL);
@@ -650,7 +650,7 @@ IntImmProcessKey(
 
     if (IME_HOTKEY_DSWITCH_FIRST <= dwHotKeyId && dwHotKeyId <= IME_HOTKEY_DSWITCH_LAST)
     {
-        if (pKL->hkl != hKL)
+        if (HandleToLong(pKL->hkl) != HandleToLong(hKL))
         {
             UserPostMessage(hWnd, WM_INPUTLANGCHANGEREQUEST,
                             ((pKL->dwFontSigs & gSystemFS) ? INPUTLANGCHANGE_SYSCHARSET : 0),
@@ -1022,7 +1022,7 @@ UserGetImeInfoEx(
     {
         do
         {
-            if (pInfoEx->hkl == pkl->hkl)
+            if (HandleToLong(pInfoEx->hkl) == HandleToLong(pkl->hkl))
             {
                 if (!pkl->piiex)
                 {
@@ -1183,7 +1183,7 @@ UserSetImeInfoEx(
 
     do
     {
-        if (pkl->hkl != pImeInfoEx->hkl)
+        if (HandleToLong(pkl->hkl) != HandleToLong(pImeInfoEx->hkl))
         {
             pkl = pkl->pklNext;
             continue;
