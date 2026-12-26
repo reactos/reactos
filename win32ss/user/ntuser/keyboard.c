@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <kbdtypes.h>
 DBG_DEFAULT_CHANNEL(UserKbd);
 
 BYTE gafAsyncKeyState[256 * 2 / 8]; // 2 bits per key
@@ -19,6 +20,19 @@ static INT gLanguageToggleKeyState = 0;
 DWORD gdwLanguageToggleKey = 1;
 static INT gLayoutToggleKeyState = 0;
 DWORD gdwLayoutToggleKey = 2;
+
+/* Remembering what was sent on make, per keyboard device (INPUT_DEVICE_INFO::Keyboard.NlsKeyVk)
+ * and per physical key (make code | 0x80 if E0 prefix).
+ * This is independent of the current keyboard layout, so the break of a key is always
+ * the counterpart of its make even if the layout was changed while the key was held,
+ * and keys pressed on different keyboards don't share their state.
+ * 0 = the key is not down. NLS_KEY_SWALLOW = the make was swallowed (KBDNLS_NOEVENT). */
+#define NLS_KEY_SWALLOW 0xFFFF
+static WORD gawNlsKeyVkNoDevice[256]; /* Fallback if no device info is given */
+/* Toggle state for KBDNLS_SBCSDBCS, KBDNLS_ROMAN and KBDNLS_CODEINPUT */
+static BOOL gbNlsSendDbcs = TRUE;      /* Next: VK_DBE_DBCSCHAR (else VK_DBE_SBCSCHAR) */
+static BOOL gbNlsSendRoman = TRUE;     /* Next: VK_DBE_ROMAN (else VK_DBE_NOROMAN) */
+static BOOL gbNlsSendCodeInput = TRUE; /* Next: VK_DBE_CODEINPUT (else VK_DBE_NOCODEINPUT) */
 
 #include <cjkcode.h>
 
@@ -42,6 +56,140 @@ typedef struct _KEYBOARD_INFO
 } KEYBOARD_INFO, *PKEYBOARD_INFO;
 
 /* FUNCTIONS *****************************************************************/
+
+static BYTE FASTCALL
+IntNlsGetModIndex(VOID)
+{
+    BYTE idx = 0;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_SHIFT))
+        idx |= KBDSHIFT;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_CONTROL))
+        idx |= KBDCTRL;
+    if (IS_KEY_DOWN(gafAsyncKeyState, VK_MENU))
+        idx |= KBDALT;
+    return idx;
+}
+
+/* Detect NEC PC-98 keyboards */
+static inline BOOL
+IntNlsIsPc98Keyboard(VOID)
+{
+    return gKeyboardInfo.KeyboardIdentifier.Type == KBD_TYPE_JAPANESE &&
+           gKeyboardInfo.KeyboardIdentifier.Subtype == KBD_SUBTYPE_OEM_NEC;
+}
+
+/* Perform NLS key translation on a fresh key press (not on auto-repeat and not on release).
+ * Returns FALSE if the key event should be swallowed. */
+static BOOL FASTCALL
+IntKbdNlsTranslate(
+    _In_ PKL pKl,
+    _Inout_ WORD *pwVk)
+{
+    PKBDNLSTABLES pNls = pKl->spkf->pKbdNlsTbl;
+    BYTE vk = (BYTE)*pwVk, idx, newVk = 0;
+    PVK_F pF = NULL;
+    PVK_FPARAM pParam;
+    ULONG i;
+
+    if (!pNls || !pNls->NumOfVkToF)
+        return TRUE;
+
+    for (i = 0; i < pNls->NumOfVkToF; ++i)
+    {
+        if (pNls->pVkToF[i].Vk == vk)
+        {
+            pF = &pNls->pVkToF[i];
+            break;
+        }
+    }
+
+    if (!pF || pF->NLSFEProcType == KBDNLS_TYPE_NULL)
+        return TRUE;
+
+    idx = IntNlsGetModIndex();
+    idx &= (KBDSHIFT | KBDCTRL | KBDALT); /* Drop KBDKANA flag */
+    pParam = (pF->NLSFEProcCurrent == KBDNLS_INDEX_ALT) ? &pF->NLSFEProcAlt[idx]
+                                                        : &pF->NLSFEProc[idx];
+
+    /* Toggle type (Normal <--> Alt)? */
+    if (pF->NLSFEProcType == KBDNLS_TYPE_TOGGLE && (pF->NLSFEProcSwitch & (1 << idx)))
+    {
+        pF->NLSFEProcCurrent = (pF->NLSFEProcCurrent == KBDNLS_INDEX_NORMAL)
+                               ? KBDNLS_INDEX_ALT : KBDNLS_INDEX_NORMAL;
+    }
+
+    switch (pParam->NLSFEProcIndex)
+    {
+        case KBDNLS_NOEVENT:
+            return FALSE;
+
+        case KBDNLS_SEND_PARAM_VK:
+            newVk = (BYTE)pParam->NLSFEProcParam;
+            break;
+
+        case KBDNLS_ALPHANUM:
+            newVk = VK_DBE_ALPHANUMERIC;
+            break;
+
+        case KBDNLS_HIRAGANA:
+            newVk = VK_DBE_HIRAGANA;
+            break;
+
+        case KBDNLS_KATAKANA:
+            newVk = VK_DBE_KATAKANA;
+            break;
+
+        case KBDNLS_KANALOCK:
+        case KBDNLS_KANAEVENT:
+            /* Send VK_KANA. The lock bit is toggled by UpdateAsyncKeyState()
+             * on first key-down, and IntGetModBits() reads it (KBDKANA). */
+            newVk = VK_KANA;
+            break;
+
+        case KBDNLS_SBCSDBCS:
+            newVk = gbNlsSendDbcs ? VK_DBE_DBCSCHAR : VK_DBE_SBCSCHAR;
+            gbNlsSendDbcs = !gbNlsSendDbcs;
+            break;
+
+        case KBDNLS_ROMAN:
+            newVk = gbNlsSendRoman ? VK_DBE_ROMAN : VK_DBE_NOROMAN;
+            gbNlsSendRoman = !gbNlsSendRoman;
+            break;
+
+        case KBDNLS_CODEINPUT:
+            newVk = gbNlsSendCodeInput ? VK_DBE_CODEINPUT : VK_DBE_NOCODEINPUT;
+            gbNlsSendCodeInput = !gbNlsSendCodeInput;
+            break;
+
+        case KBDNLS_HELP_OR_END:
+            newVk = IntNlsIsPc98Keyboard() ? VK_HELP : VK_END;
+            break;
+
+        case KBDNLS_HOME_OR_CLEAR:
+            newVk = IntNlsIsPc98Keyboard() ? VK_CLEAR : VK_HOME;
+            break;
+
+        case KBDNLS_NUMPAD:
+            /* Send the parameter VK (numpad key) only while NumLock is on */
+            if (IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
+                newVk = (BYTE)pParam->NLSFEProcParam;
+            break;
+
+        case KBDNLS_CONV_OR_NONCONV:
+            if (pParam->NLSFEProcParam == VK_CONVERT || pParam->NLSFEProcParam == VK_NONCONVERT)
+                newVk = (BYTE)pParam->NLSFEProcParam;
+            break;
+
+        case KBDNLS_NULL:
+        case KBDNLS_SEND_BASE_VK:
+        default:
+            break; /* Send base VK as is */
+    }
+
+    if (newVk && newVk != vk)
+        *pwVk = newVk;
+    return TRUE;
+}
 
 static NTSTATUS NTAPI
 KeyboardDeviceCallout(
@@ -331,22 +479,33 @@ IntTranslateNumpadKey(WORD wVk)
     }
 }
 
-/*
- * IntGetModBits
- *
- * Gets layout specific modification bits, for example KBDSHIFT, KBDCTRL, KBDALT
- */
-static
-DWORD
-IntGetModBits(PKBDTABLES pKbdTbl, PBYTE pKeyState)
+/**
+ * @brief
+ * Gets layout specific modification bits, for example KBDSHIFT, KBDCTRL, KBDALT, KBDKANA.
+ * VK_KANA is a lock key (like Caps Lock), so its modifier bit is taken from the lock state.
+ **/
+static DWORD
+IntGetModBits(
+    _In_ PKBDTABLES pKbdTbl,
+    _In_ PBYTE pKeyState)
 {
     DWORD i, dwModBits = 0;
 
     /* DumpKeyState( KeyState ); */
 
     for (i = 0; pKbdTbl->pCharModifiers->pVkToBit[i].Vk; i++)
-        if (IS_KEY_DOWN(pKeyState, pKbdTbl->pCharModifiers->pVkToBit[i].Vk))
+    {
+        BYTE vk = pKbdTbl->pCharModifiers->pVkToBit[i].Vk;
+        BOOL bActive;
+
+        if (vk == VK_KANA)
+            bActive = IS_KEY_LOCKED(pKeyState, VK_KANA);
+        else
+            bActive = IS_KEY_DOWN(pKeyState, vk);
+
+        if (bActive)
             dwModBits |= pKbdTbl->pCharModifiers->pVkToBit[i].ModBits;
+    }
 
     TRACE("Current Mod Bits: %lx\n", dwModBits);
 
@@ -1500,7 +1659,9 @@ UserProcessKeyboardInput(
     PINPUT_DEVICE_INFO pDeviceInfo,
     PKEYBOARD_INPUT_DATA pKbdInputData)
 {
-    WORD wScanCode, wVk;
+    WORD wScanCode, wVk, wNlsKey, wDownVk;
+    PWORD pawNlsKeyVk;
+    BOOL bIsBreak, bReleased = FALSE;
     PKL pKl = NULL;
     PKBDTABLES pKbdTbl;
     PUSER_MESSAGE_QUEUE pFocusQueue;
@@ -1511,6 +1672,11 @@ UserProcessKeyboardInput(
         wScanCode |= 0xE000;
     if (pKbdInputData->Flags & KEY_E1)
         wScanCode |= 0xE100;
+
+    /* Physical key identifier for NLS key tracking (make code with E0 flag) */
+    pawNlsKeyVk = pDeviceInfo ? pDeviceInfo->Keyboard.NlsKeyVk : gawNlsKeyVkNoDevice;
+    bIsBreak = !!(pKbdInputData->Flags & KEY_BREAK);
+    wNlsKey = (pKbdInputData->MakeCode & 0x7F) | ((pKbdInputData->Flags & KEY_E0) ? 0x80 : 0);
 
     /* Find the target thread whose locale is in effect */
     pFocusQueue = IntGetFocusMessageQueue();
@@ -1537,21 +1703,62 @@ UserProcessKeyboardInput(
     if (RawInputEnabled == TRUE)
         UserRawInputProcessKeyboardInput(pDeviceInfo, pKbdInputData, wScanCode, wVk);
 
+    /* E1 (Pause/Break) key is an exception of NLS key translation.
+     * The break of a key that was pressed uses the same VK as its make, even if the keyboard
+     * layout was changed in the meantime (the current layout may map the key to another VK). */
+    if (bIsBreak && !(pKbdInputData->Flags & KEY_E1) && pawNlsKeyVk[wNlsKey])
+    {
+        wDownVk = pawNlsKeyVk[wNlsKey];
+        pawNlsKeyVk[wNlsKey] = 0;
+        if (wDownVk == NLS_KEY_SWALLOW)
+            return; /* The make was swallowed (KBDNLS_NOEVENT) */
+        wVk = wDownVk;
+        bReleased = TRUE;
+    }
+
     if (wVk)
     {
         KEYBDINPUT KbdInput;
 
-        /* Support numlock */
-        if ((wVk & KBDNUMPAD) && IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
+        if (!bReleased)
         {
-            wVk = IntTranslateNumpadKey(wVk & 0xFF);
+            /* Support numlock */
+            if ((wVk & KBDNUMPAD) && IS_KEY_LOCKED(gafAsyncKeyState, VK_NUMLOCK))
+                wVk = IntTranslateNumpadKey(wVk & 0xFF);
+
+            /* VK translation by NLS (Far-East) tables on make.
+             * Always done, even if the layout has no NLS table, to remember what was sent. */
+            if (!bIsBreak && !(pKbdInputData->Flags & KEY_E1))
+            {
+                wDownVk = pawNlsKeyVk[wNlsKey];
+                if (wDownVk == NLS_KEY_SWALLOW)
+                {
+                    return; /* Auto-repeat of a swallowed key */
+                }
+                else if (wDownVk)
+                {
+                    wVk = wDownVk; /* Auto-repeat: same VK as the first make */
+                }
+                else
+                {
+                    WORD wNlsVk = wVk & 0xFF;
+                    if (!IntKbdNlsTranslate(pKl, &wNlsVk))
+                    {
+                        pawNlsKeyVk[wNlsKey] = NLS_KEY_SWALLOW;
+                        return; /* KBDNLS_NOEVENT */
+                    }
+                    if (wNlsVk != (wVk & 0xFF))
+                        wVk = wNlsVk;
+                    pawNlsKeyVk[wNlsKey] = wVk;
+                }
+            }
         }
 
         /* Send keyboard input */
         KbdInput.wVk = wVk & 0xFF;
         KbdInput.wScan = wScanCode & 0x7F;
         KbdInput.dwFlags = 0;
-        if (pKbdInputData->Flags & KEY_BREAK)
+        if (bIsBreak)
             KbdInput.dwFlags |= KEYEVENTF_KEYUP;
 
         if (wVk & KBDEXT)
