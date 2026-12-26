@@ -37,7 +37,7 @@ WmipInitializeGuidObjectType(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObject(
+WmipOpenGuid(
     _In_ LPCGUID Guid,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
@@ -46,12 +46,23 @@ WmipOpenGuidObject(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObjectByName(
+WmipGuidFromObjectName(
+    _In_ PCUNICODE_STRING ObjectName,
+    _Out_ PGUID Guid);
+
+NTSTATUS
+NTAPI
+WmipOpenGuidByName(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
     _Out_ PHANDLE OutGuidObjectHandle,
     _Outptr_ PVOID *OutGuidObject);
+
+BOOLEAN
+NTAPI
+WmipIsDataBlockServed(
+    _In_ LPCGUID Guid);
 
 NTSTATUS
 NTAPI
