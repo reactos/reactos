@@ -167,6 +167,135 @@ VBESortModes(PVBE_DEVICE_EXTENSION DeviceExtension)
 }
 
 /*
+ * VBEReadOemString
+ *
+ * Reads a NUL-terminated OEM ASCII string from real-mode memory and converts
+ * it to a NUL-terminated WCHAR buffer. Returns the byte length including NUL,
+ * or 0 if the pointer is invalid or the string is empty.
+ */
+
+static ULONG
+VBEReadOemString(
+   PVBE_DEVICE_EXTENSION DeviceExtension,
+   ULONG RealModePtr,
+   PWCHAR Buffer,
+   ULONG MaxChars)
+{
+   CHAR AnsiStr[128];
+   ULONG MaxRead;
+   ULONG i;
+
+   if (RealModePtr == 0 || RealModePtr == 0xFFFFFFFF || MaxChars < 2)
+      return 0;
+
+   MaxRead = min(sizeof(AnsiStr) - 1, MaxChars - 1);
+   VideoPortZeroMemory(AnsiStr, sizeof(AnsiStr));
+
+   if (DeviceExtension->Int10Interface.Int10ReadMemory(
+          DeviceExtension->Int10Interface.Context,
+          HIWORD(RealModePtr),
+          LOWORD(RealModePtr),
+          AnsiStr,
+          MaxRead) != NO_ERROR)
+   {
+      return 0;
+   }
+
+   for (i = 0; i < MaxRead && AnsiStr[i] != '\0'; i++)
+   {
+      Buffer[i] = (UCHAR)AnsiStr[i];
+   }
+
+   if (i == 0)
+      return 0;
+
+   Buffer[i] = UNICODE_NULL;
+   return (i + 1) * sizeof(WCHAR);
+}
+
+/*
+ * VBESetHardwareInformation
+ *
+ * Stores adapter hardware information in the registry for display properties.
+ */
+
+static VOID
+VBESetHardwareInformation(
+   PVBE_DEVICE_EXTENSION DeviceExtension)
+{
+   static const WCHAR AdapterString[] = L"VGA";
+   WCHAR StringBuffer[128];
+   ULONG SizeInBytes;
+   PCWSTR DacType;
+   ULONG Length;
+
+   /* Memory size in bytes */
+   SizeInBytes = (ULONG)DeviceExtension->VbeInfo.TotalMemory * 64 * 1024;
+   VideoPortSetRegistryParameters(
+      DeviceExtension,
+      L"HardwareInformation.MemorySize",
+      &SizeInBytes,
+      sizeof(SizeInBytes));
+
+   /* DAC type from VBE capabilities bit 0 */
+   if (DeviceExtension->VbeInfo.Capabilities & 1)
+      DacType = L"8 bit";
+   else
+      DacType = L"6 bit";
+
+   VideoPortSetRegistryParameters(
+      DeviceExtension,
+      L"HardwareInformation.DacType",
+      (PVOID)DacType,
+      (wcslen(DacType) + 1) * sizeof(WCHAR));
+
+   /* Chip type */
+   Length = 0;
+   if (DeviceExtension->VbeInfo.Version >= 0x200)
+   {
+      Length = VBEReadOemString(
+         DeviceExtension,
+         DeviceExtension->VbeInfo.OemStringPtr,
+         StringBuffer,
+         ARRAYSIZE(StringBuffer));
+   }
+   if (Length > 0)
+   {
+      VideoPortSetRegistryParameters(
+         DeviceExtension,
+         L"HardwareInformation.ChipType",
+         StringBuffer,
+         Length);
+   }
+
+   /* Adapter string (hardcoded) */
+   VideoPortSetRegistryParameters(
+      DeviceExtension,
+      L"HardwareInformation.AdapterString",
+      (PVOID)AdapterString,
+      sizeof(AdapterString));
+
+   /* BIOS string */
+   Length = 0;
+   if (DeviceExtension->VbeInfo.Version >= 0x200)
+   {
+      Length = VBEReadOemString(
+         DeviceExtension,
+         DeviceExtension->VbeInfo.OemProductRevPtr,
+         StringBuffer,
+         ARRAYSIZE(StringBuffer));
+   }
+   if (Length > 0)
+   {
+      VideoPortSetRegistryParameters(
+         DeviceExtension,
+         L"HardwareInformation.BiosString",
+         StringBuffer,
+         Length);
+   }
+}
+
+/*
  * VBEInitialize
  *
  * Performs the first initialization of the adapter, after the HAL has given
@@ -293,6 +422,9 @@ VBEInitialize(PVOID HwDeviceExtension)
       VideoPortDebugPrint(Error, "No VBE BIOS found.\n");
       return FALSE;
    }
+
+   /* Store adapter hardware details in the registry */
+   VBESetHardwareInformation(VBEDeviceExtension);
 
    /*
     * Build a mode list here that can be later used by
