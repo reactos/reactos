@@ -1421,6 +1421,14 @@ VOID CAutoComplete::RepositionDropDown()
     ::GetWindowRect(m_hwndEdit, &rcEdit);
     INT x = rcEdit.left, y = rcEdit.bottom;
 
+    // The edit control may have moved while the drop-down was hidden
+    // (the watch timer only runs while it is shown)
+    if (!::EqualRect(&rcEdit, &m_rcEdit))
+    {
+        m_rcEdit = rcEdit;
+        m_bResized = FALSE; // forget the old position and size
+    }
+
     // get list extent
     RECT rcMon = mi.rcMonitor;
     INT cx = rcEdit.right - rcEdit.left, cy = cItems * cyItem;
