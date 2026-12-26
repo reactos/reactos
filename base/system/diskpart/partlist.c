@@ -2199,13 +2199,11 @@ SortVolumeList(VOID)
             Entry = Entry->Blink;
 
             RemoveEntryList(TempEntry);
-            InsertTailList(&CdromVolumeListHead, TempEntry);
+            InsertAscendingList(&CdromVolumeListHead, VolumeEntry, VOLENTRY, ListEntry, DriveLetter);
         }
 
         Entry = Entry->Flink;
     }
-
-    /* FIXME: Sort CDROM drives */
 
     /* Move Removable volumes to the Removable list and sort them */
     Entry = VolumeListHead.Flink;
@@ -2219,13 +2217,11 @@ SortVolumeList(VOID)
             Entry = Entry->Blink;
 
             RemoveEntryList(TempEntry);
-            InsertTailList(&RemovableVolumeListHead, TempEntry);
+            InsertAscendingList(&RemovableVolumeListHead, VolumeEntry, VOLENTRY, ListEntry, DriveLetter);
         }
 
         Entry = Entry->Flink;
     }
-
-    /* FIXME: Sort Removable drives */
 
     /* Move remaining volumes to the Disk list and sort them */
     while (!IsListEmpty(&VolumeListHead))
