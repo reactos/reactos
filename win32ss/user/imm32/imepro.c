@@ -199,7 +199,7 @@ ImmIMPQueryIMEW(_Inout_ LPIMEPROW pImePro)
         {
             for (INT iKL = 0; iKL < nLayouts; ++iKL)
             {
-                if (phKLs[iKL] == ImeInfoEx.hkl)
+                if (HandleToLong(phKLs[iKL]) == HandleToLong(ImeInfoEx.hkl))
                 {
                     result = Imm32IMPGetIME(phKLs[iKL], pImePro);
                     break;
@@ -323,7 +323,7 @@ ImmIMPSetIMEW(
         ImmLocalFree(phKLs);
     }
 
-    if (hTargetKL && GetKeyboardLayout(0) != hTargetKL)
+    if (hTargetKL && HandleToLong(GetKeyboardLayout(0)) != HandleToLong(hTargetKL))
     {
         HWND hwndFocus = GetFocus();
         if (hwndFocus)

@@ -24,7 +24,7 @@ PIMEDPI Imm32FindImeDpi(HKL hKL)
     RtlEnterCriticalSection(&gcsImeDpi);
     for (pImeDpi = gpImeDpiList; pImeDpi != NULL; pImeDpi = pImeDpi->pNext)
     {
-        if (pImeDpi->hKL == hKL)
+        if (HandleToLong(pImeDpi->hKL) == HandleToLong(hKL))
             break;
     }
     RtlLeaveCriticalSection(&gcsImeDpi);
@@ -385,7 +385,7 @@ Imm32ReleaseIME(_In_ HKL hKL)
 
     for (pImeDpi0 = gpImeDpiList; pImeDpi0; pImeDpi0 = pImeDpi0->pNext)
     {
-        if (pImeDpi0->hKL == hKL)
+        if (HandleToLong(pImeDpi0->hKL) == HandleToLong(hKL))
             break;
     }
 
@@ -540,7 +540,7 @@ ImmLockImeDpi(_In_ HKL hKL)
     /* Find by hKL */
     for (pImeDpi = gpImeDpiList; pImeDpi; pImeDpi = pImeDpi->pNext)
     {
-        if (pImeDpi->hKL == hKL) /* found */
+        if (HandleToLong(pImeDpi->hKL) == HandleToLong(hKL)) /* found */
         {
             /* lock if possible */
             if (pImeDpi->dwFlags & IMEDPI_FLAG_UNLOADED)

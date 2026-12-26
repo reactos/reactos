@@ -31,7 +31,7 @@ Imm32ImeNonImeToggle(HIMC hIMC, HKL hKL, HWND hWnd, BOOL bNowIME, LANGID LangID)
     {
         for (iLayout = 0; iLayout < nLayoutCount; ++iLayout)
         {
-            if (LayoutList[iLayout] == hOldKL)
+            if (HandleToLong(LayoutList[iLayout]) == HandleToLong(hOldKL))
             {
                 hFoundKL = hOldKL;
                 break;
@@ -55,8 +55,9 @@ Imm32ImeNonImeToggle(HIMC hIMC, HKL hKL, HWND hWnd, BOOL bNowIME, LANGID LangID)
         }
     }
 
-    if (hFoundKL && hKL != hFoundKL) /* Found and different layout */
+    if (hFoundKL && HandleToLong(hKL) != HandleToLong(hFoundKL))
     {
+        /* Found and different layout */
         PostMessageW(hWnd, WM_INPUTLANGCHANGEREQUEST, 1, (LPARAM)hFoundKL);
     }
 

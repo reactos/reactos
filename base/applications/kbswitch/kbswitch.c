@@ -177,7 +177,7 @@ GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
         INT i;
         for (i = 0; i < g_cSpecialIds; ++i)
         {
-            if (g_SpecialIds[i].hKL == hKL)
+            if (HandleToLong(g_SpecialIds[i].hKL) == HandleToLong(hKL))
             {
                 StringCchCopy(szKLID, KLIDLength, g_SpecialIds[i].szKLID);
                 return;
@@ -243,7 +243,7 @@ GetLayoutIndexFromHKL(HKL hKL)
 {
     for (UINT iKL = 0; iKL < g_cKLs; ++iKL)
     {
-        if (g_ahKLs[iKL] == hKL)
+        if (HandleToLong(g_ahKLs[iKL]) == HandleToLong(hKL))
             return iKL;
     }
     return 0;
@@ -284,7 +284,7 @@ static VOID UpdateLayoutList(HKL hKL OPTIONAL)
         UINT iKL2;
         for (iKL2 = 0; iKL2 < g_cKLs; ++iKL2)
         {
-            if (ahKLs[iKL] == g_ahKLs[iKL2])
+            if (HandleToLong(ahKLs[iKL]) == HandleToLong(g_ahKLs[iKL2]))
             {
                 ahSysPenIcons[iKL] = g_ahSysPenIcons[iKL2];
                 aiSysPenIcons[iKL] = g_aiSysPenIcons[iKL2];
@@ -901,7 +901,7 @@ static UINT GetLayoutNum(HKL hKL)
 
     for (iKL = 0; iKL < g_cKLs; ++iKL)
     {
-        if (g_ahKLs[iKL] == hKL)
+        if (HandleToLong(g_ahKLs[iKL]) == HandleToLong(hKL))
             return iKL;
     }
 

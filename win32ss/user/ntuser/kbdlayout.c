@@ -65,7 +65,7 @@ PKL FASTCALL IntHKLtoPKL(_Inout_ PTHREADINFO pti, _In_ HKL hKL)
         /* No KL_UNLOAD check */
         do
         {
-            if (pKL->hkl == hKL)
+            if (HandleToLong(pKL->hkl) == HandleToLong(hKL))
                 return pKL;
 
             pKL = pKL->pklNext;
@@ -1413,7 +1413,7 @@ UserHklToKbl(HKL hKl)
 
     do
     {
-        if (pKl->hkl == hKl)
+        if (HandleToLong(pKl->hkl) == HandleToLong(hKl))
             return pKl;
 
         pKl = pKl->pklNext;
@@ -1595,7 +1595,7 @@ co_UserActivateKeyboardLayout(
     if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
     {
         /* Send the HKL if needed and remember it */
-        if (ghKLSentToShell != pKL->hkl)
+        if (HandleToLong(ghKLSentToShell) != HandleToLong(pKL->hkl))
         {
             co_IntShellHookNotify(HSHELL_LANGUAGE, 0, (LPARAM)pKL->hkl);
             ghKLSentToShell = pKL->hkl;
@@ -1766,7 +1766,7 @@ co_IntLoadKeyboardLayoutEx(
         return NULL;
 
     /* If hOldKL is specified, unload it and load new layput as default */
-    if (hOldKL && hOldKL != hNewKL)
+    if (hOldKL && HandleToLong(hOldKL) != HandleToLong(hNewKL))
     {
         pOldKL = UserHklToKbl(hOldKL);
         if (pOldKL)

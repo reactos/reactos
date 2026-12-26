@@ -161,7 +161,7 @@ Imm32AssignNewLayout(
             HKL hKL = LongToHandle(MAKELONG(wLangID, nID));
             for (iKL = 0; iKL < cKLs; ++iKL)
             {
-                if (pLayouts[iKL].hKL == hKL)
+                if (HandleToLong(pLayouts[iKL].hKL) == HandleToLong(hKL))
                     break;
             }
             if (iKL >= cKLs)

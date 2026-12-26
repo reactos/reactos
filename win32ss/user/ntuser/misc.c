@@ -753,7 +753,7 @@ void UserDbgAssertThreadInfo(BOOL showCaller)
     if (pti->pcti && pci->pDeskInfo)
         ASSERT(pci->pClientThreadInfo == (PVOID)((ULONG_PTR)pti->pcti - pci->ulClientDelta));
     if (pti->KeyboardLayout)
-        ASSERT(pci->hKL == pti->KeyboardLayout->hkl);
+        ASSERT(HandleToLong(pci->hKL) == HandleToLong(pti->KeyboardLayout->hkl));
     if(pti->rpdesk != NULL)
         ASSERT(pti->pDeskInfo == pti->rpdesk->pDeskInfo);
 
