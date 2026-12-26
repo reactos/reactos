@@ -443,38 +443,34 @@ VBEStartIO(
    PVOID HwDeviceExtension,
    PVIDEO_REQUEST_PACKET RequestPacket)
 {
-   BOOLEAN Result;
-
-   RequestPacket->StatusBlock->Status = ERROR_INVALID_FUNCTION;
+   VP_STATUS Status;
 
    switch (RequestPacket->IoControlCode)
    {
       case IOCTL_VIDEO_SET_CURRENT_MODE:
          if (RequestPacket->InputBufferLength < sizeof(VIDEO_MODE))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBESetCurrentMode(
+         Status = VBESetCurrentMode(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
-            (PVIDEO_MODE)RequestPacket->InputBuffer,
-            RequestPacket->StatusBlock);
+            (PVIDEO_MODE)RequestPacket->InputBuffer);
          break;
 
       case IOCTL_VIDEO_RESET_DEVICE:
-         Result = VBEResetDevice(
-            (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
-            RequestPacket->StatusBlock);
+         Status = VBEResetDevice(
+            (PVBE_DEVICE_EXTENSION)HwDeviceExtension);
          break;
 
       case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
          if (RequestPacket->OutputBufferLength < sizeof(VIDEO_MEMORY_INFORMATION) ||
              RequestPacket->InputBufferLength < sizeof(VIDEO_MEMORY))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBEMapVideoMemory(
+         Status = VBEMapVideoMemory(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
             (PVIDEO_MEMORY)RequestPacket->InputBuffer,
             (PVIDEO_MEMORY_INFORMATION)RequestPacket->OutputBuffer,
@@ -484,22 +480,21 @@ VBEStartIO(
       case IOCTL_VIDEO_UNMAP_VIDEO_MEMORY:
          if (RequestPacket->InputBufferLength < sizeof(VIDEO_MEMORY))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBEUnmapVideoMemory(
+         Status = VBEUnmapVideoMemory(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
-            (PVIDEO_MEMORY)RequestPacket->InputBuffer,
-            RequestPacket->StatusBlock);
+            (PVIDEO_MEMORY)RequestPacket->InputBuffer);
          break;
 
       case IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES:
          if (RequestPacket->OutputBufferLength < sizeof(VIDEO_NUM_MODES))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBEQueryNumAvailModes(
+         Status = VBEQueryNumAvailModes(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
             (PVIDEO_NUM_MODES)RequestPacket->OutputBuffer,
             RequestPacket->StatusBlock);
@@ -509,10 +504,10 @@ VBEStartIO(
          if (RequestPacket->OutputBufferLength <
              ((PVBE_DEVICE_EXTENSION)HwDeviceExtension)->ModeCount * sizeof(VIDEO_MODE_INFORMATION))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBEQueryAvailModes(
+         Status = VBEQueryAvailModes(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
             (PVIDEO_MODE_INFORMATION)RequestPacket->OutputBuffer,
             RequestPacket->StatusBlock);
@@ -524,35 +519,32 @@ VBEStartIO(
              (((PVIDEO_CLUT)RequestPacket->InputBuffer)->NumEntries * sizeof(ULONG)) +
              FIELD_OFFSET(VIDEO_CLUT, LookupTable))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBESetColorRegisters(
+         Status = VBESetColorRegisters(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
-            (PVIDEO_CLUT)RequestPacket->InputBuffer,
-            RequestPacket->StatusBlock);
+            (PVIDEO_CLUT)RequestPacket->InputBuffer);
          break;
 
       case IOCTL_VIDEO_QUERY_CURRENT_MODE:
          if (RequestPacket->OutputBufferLength < sizeof(VIDEO_MODE_INFORMATION))
          {
-            RequestPacket->StatusBlock->Status = ERROR_INSUFFICIENT_BUFFER;
-            return TRUE;
+            Status = ERROR_INSUFFICIENT_BUFFER;
+            break;
          }
-         Result = VBEQueryCurrentMode(
+         Status = VBEQueryCurrentMode(
             (PVBE_DEVICE_EXTENSION)HwDeviceExtension,
             (PVIDEO_MODE_INFORMATION)RequestPacket->OutputBuffer,
             RequestPacket->StatusBlock);
          break;
 
       default:
-         RequestPacket->StatusBlock->Status = ERROR_INVALID_FUNCTION;
-         return FALSE;
+         Status = ERROR_INVALID_FUNCTION;
+         break;
    }
 
-   if (Result)
-      RequestPacket->StatusBlock->Status = NO_ERROR;
-
+   RequestPacket->StatusBlock->Status = Status;
    return TRUE;
 }
 
@@ -701,37 +693,36 @@ VBESetPowerState(
  * Sets the adapter to the specified operating mode.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBESetCurrentMode(
    PVBE_DEVICE_EXTENSION DeviceExtension,
-   PVIDEO_MODE RequestedMode,
-   PSTATUS_BLOCK StatusBlock)
+   PVIDEO_MODE RequestedMode)
 {
    INT10_BIOS_ARGUMENTS BiosRegisters;
+   ULONG ModeRequested = RequestedMode->RequestedMode &
+      ~(VIDEO_MODE_NO_ZERO_MEMORY | VIDEO_MODE_MAP_MEM_LINEAR);
 
-   if (RequestedMode->RequestedMode >= DeviceExtension->ModeCount)
+   if (ModeRequested >= DeviceExtension->ModeCount)
    {
       return ERROR_INVALID_PARAMETER;
    }
 
    VideoPortZeroMemory(&BiosRegisters, sizeof(BiosRegisters));
    BiosRegisters.Eax = VBE_SET_VBE_MODE;
-   BiosRegisters.Ebx = DeviceExtension->ModeNumbers[RequestedMode->RequestedMode];
+   BiosRegisters.Ebx = DeviceExtension->ModeNumbers[ModeRequested];
    DeviceExtension->Int10Interface.Int10CallBios(
       DeviceExtension->Int10Interface.Context,
       &BiosRegisters);
 
    if (VBE_GETRETURNCODE(BiosRegisters.Eax) == VBE_SUCCESS)
    {
-      DeviceExtension->CurrentMode = RequestedMode->RequestedMode;
-   }
-   else
-   {
-      VideoPortDebugPrint(Error, "VBEMP: VBESetCurrentMode failed (%x)\n", BiosRegisters.Eax);
-      DeviceExtension->CurrentMode = -1;
+      DeviceExtension->CurrentMode = (USHORT)ModeRequested;
+      return NO_ERROR;
    }
 
-   return VBE_GETRETURNCODE(BiosRegisters.Eax) == VBE_SUCCESS;
+   VideoPortDebugPrint(Error, "VBEMP: VBESetCurrentMode failed (%x)\n", BiosRegisters.Eax);
+   DeviceExtension->CurrentMode = -1;
+   return ERROR_INVALID_FUNCTION;
 }
 
 /*
@@ -741,10 +732,9 @@ VBESetCurrentMode(
  * at system boot.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBEResetDevice(
-   PVBE_DEVICE_EXTENSION DeviceExtension,
-   PSTATUS_BLOCK StatusBlock)
+   PVBE_DEVICE_EXTENSION DeviceExtension)
 {
    INT10_BIOS_ARGUMENTS BiosRegisters;
 
@@ -755,7 +745,9 @@ VBEResetDevice(
       DeviceExtension->Int10Interface.Context,
       &BiosRegisters);
 
-   return VBE_GETRETURNCODE(BiosRegisters.Eax) == VBE_SUCCESS;
+   if (VBE_GETRETURNCODE(BiosRegisters.Eax) != VBE_SUCCESS)
+      return ERROR_INVALID_FUNCTION;
+   return NO_ERROR;
 }
 
 /*
@@ -765,7 +757,7 @@ VBEResetDevice(
  * space of the requestor.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBEMapVideoMemory(
    PVBE_DEVICE_EXTENSION DeviceExtension,
    PVIDEO_MEMORY RequestedAddress,
@@ -774,8 +766,10 @@ VBEMapVideoMemory(
 {
    PHYSICAL_ADDRESS FrameBuffer;
    ULONG inIoSpace = VIDEO_MEMORY_SPACE_MEMORY;
+   VP_STATUS Status;
 
-   StatusBlock->Information = sizeof(VIDEO_MEMORY_INFORMATION);
+   if (DeviceExtension->CurrentMode >= DeviceExtension->ModeCount)
+      return ERROR_INVALID_PARAMETER;
 
    if (DeviceExtension->ModeInfo[DeviceExtension->CurrentMode].ModeAttributes &
        VBE_MODEATTR_LINEAR)
@@ -806,14 +800,17 @@ VBEMapVideoMemory(
    }
 #endif
 
-   VideoPortMapMemory(DeviceExtension, FrameBuffer,
+   Status = VideoPortMapMemory(DeviceExtension, FrameBuffer,
       &MapInformation->VideoRamLength, &inIoSpace,
       &MapInformation->VideoRamBase);
+   if (Status != NO_ERROR)
+      return Status;
 
    MapInformation->FrameBufferBase = MapInformation->VideoRamBase;
    MapInformation->FrameBufferLength = MapInformation->VideoRamLength;
+   StatusBlock->Information = sizeof(VIDEO_MEMORY_INFORMATION);
 
-   return TRUE;
+   return NO_ERROR;
 }
 
 /*
@@ -823,15 +820,13 @@ VBEMapVideoMemory(
  * frame buffer and video RAM.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBEUnmapVideoMemory(
    PVBE_DEVICE_EXTENSION DeviceExtension,
-   PVIDEO_MEMORY VideoMemory,
-   PSTATUS_BLOCK StatusBlock)
+   PVIDEO_MEMORY VideoMemory)
 {
-   VideoPortUnmapMemory(DeviceExtension, VideoMemory->RequestedVirtualAddress,
+   return VideoPortUnmapMemory(DeviceExtension, VideoMemory->RequestedVirtualAddress,
       NULL);
-   return TRUE;
 }
 
 /*
@@ -842,7 +837,7 @@ VBEUnmapVideoMemory(
  * buffer for an IOCTL_VIDEO_QUERY_AVAIL_MODES request.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBEQueryNumAvailModes(
    PVBE_DEVICE_EXTENSION DeviceExtension,
    PVIDEO_NUM_MODES Modes,
@@ -851,7 +846,7 @@ VBEQueryNumAvailModes(
    Modes->NumModes = DeviceExtension->ModeCount;
    Modes->ModeInformationLength = sizeof(VIDEO_MODE_INFORMATION);
    StatusBlock->Information = sizeof(VIDEO_NUM_MODES);
-   return TRUE;
+   return NO_ERROR;
 }
 
 /*
@@ -939,7 +934,7 @@ VBEQueryMode(
  * Returns information about each video mode supported by the adapter.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBEQueryAvailModes(
    PVBE_DEVICE_EXTENSION DeviceExtension,
    PVIDEO_MODE_INFORMATION ReturnedModes,
@@ -960,7 +955,7 @@ VBEQueryAvailModes(
    StatusBlock->Information =
       sizeof(VIDEO_MODE_INFORMATION) * DeviceExtension->ModeCount;
 
-   return TRUE;
+   return NO_ERROR;
 }
 
 /*
@@ -969,20 +964,22 @@ VBEQueryAvailModes(
  * Returns information about current video mode.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBEQueryCurrentMode(
    PVBE_DEVICE_EXTENSION DeviceExtension,
    PVIDEO_MODE_INFORMATION VideoModeInfo,
    PSTATUS_BLOCK StatusBlock)
 {
-   StatusBlock->Information = sizeof(VIDEO_MODE_INFORMATION);
+   if (DeviceExtension->CurrentMode >= DeviceExtension->ModeCount)
+      return ERROR_INVALID_PARAMETER;
 
    VBEQueryMode(
       DeviceExtension,
       VideoModeInfo,
       DeviceExtension->CurrentMode);
 
-   return TRUE;
+   StatusBlock->Information = sizeof(VIDEO_MODE_INFORMATION);
+   return NO_ERROR;
 }
 
 /*
@@ -994,11 +991,10 @@ VBEQueryCurrentMode(
  * yet implemented.
  */
 
-BOOLEAN FASTCALL
+VP_STATUS FASTCALL
 VBESetColorRegisters(
    PVBE_DEVICE_EXTENSION DeviceExtension,
-   PVIDEO_CLUT ColorLookUpTable,
-   PSTATUS_BLOCK StatusBlock)
+   PVIDEO_CLUT ColorLookUpTable)
 {
    INT10_BIOS_ARGUMENTS BiosRegisters;
    ULONG Entry;
@@ -1006,7 +1002,7 @@ VBESetColorRegisters(
    ULONG OutputBuffer[256];
 
    if (ColorLookUpTable->NumEntries + ColorLookUpTable->FirstEntry > 256)
-      return FALSE;
+      return ERROR_INVALID_PARAMETER;
 
    /*
     * For VGA compatible adapters program the color registers directly.
@@ -1024,7 +1020,7 @@ VBESetColorRegisters(
          VideoPortWritePortUchar((PUCHAR)0x03c9, ColorLookUpTable->LookupTable[Entry].RgbArray.Blue);
       }
 
-      return TRUE;
+      return NO_ERROR;
    }
    else
    {
@@ -1062,6 +1058,8 @@ VBESetColorRegisters(
          DeviceExtension->Int10Interface.Context,
          &BiosRegisters);
 
-      return VBE_GETRETURNCODE(BiosRegisters.Eax) == VBE_SUCCESS;
+      if (VBE_GETRETURNCODE(BiosRegisters.Eax) != VBE_SUCCESS)
+         return ERROR_INVALID_FUNCTION;
+      return NO_ERROR;
    }
 }
