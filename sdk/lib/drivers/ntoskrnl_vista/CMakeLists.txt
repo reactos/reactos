@@ -1,4 +1,4 @@
-remove_definitions(-D_WIN32_WINNT=0x502)
+remove_definitions(-D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000200)
 add_definitions(-D_WIN32_WINNT=0x602)
 
 add_definitions(-DUNICODE -D_UNICODE -D_NTOSKRNL_ -D_NTSYSTEM_)
@@ -9,6 +9,7 @@ list(APPEND SOURCE
     etw.c
     fsrtl.c
     io.c
+    ioprop.c
     po.c
     pofx.c
     ke.c)

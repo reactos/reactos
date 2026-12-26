@@ -403,7 +403,8 @@ KiGetCacheInformation(VOID)
 #if (NTDDI_VERSION >= NTDDI_VISTA)
     /* Retrieve the cache descriptors */
     PKPRCB Prcb = KeGetCurrentPrcb();
-    CacheCount = KiGetCpuCacheDescriptors(Prcb->Cache,
+    PCACHE_DESCRIPTOR CacheDescriptors = Prcb->Cache;
+    CacheCount = KiGetCpuCacheDescriptors(CacheDescriptors,
                                           ARRAYSIZE(Prcb->Cache),
                                           KiGetCpuVendor());
     Prcb->CacheCount = CacheCount;

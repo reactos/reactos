@@ -103,8 +103,10 @@
 #define MI_MAKE_OWNER_PAGE(x)      ((x)->u.Hard.Owner = 1)
 #if !defined(CONFIG_SMP)
 #define MI_MAKE_WRITE_PAGE(x)      ((x)->u.Hard.Write = 1)
+#define MI_MAKE_READ_ONLY_PAGE(x)  ((x)->u.Hard.Write = 0)
 #else
 #define MI_MAKE_WRITE_PAGE(x)      ((x)->u.Hard.Writable = 1)
+#define MI_MAKE_READ_ONLY_PAGE(x)  ((x)->u.Hard.Writable = 0)
 #endif
 
 

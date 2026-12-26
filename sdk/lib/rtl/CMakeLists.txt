@@ -138,7 +138,7 @@ endif()
 
 add_asm_files(rtl_asm ${ASM_SOURCE})
 add_library(rtl ${SOURCE} ${rtl_asm})
-target_compile_definitions(rtl PRIVATE _WIN32_WINNT=0x502)
+target_compile_definitions(rtl PRIVATE _WIN32_WINNT=0x600)
 target_link_libraries(rtl PRIVATE pseh)
 add_pch(rtl rtl.h SOURCE)
 add_dependencies(rtl psdk asm)

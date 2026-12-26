@@ -30,9 +30,6 @@
 #define _INC_WINDOWS
 #define COBJMACROS
 
-#undef _WIN32_WINNT
-#define _WIN32_WINNT _WIN32_WINNT_WS03
-
 #include <wine/config.h>
 
 #include <windef.h>
