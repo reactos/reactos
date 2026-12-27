@@ -756,9 +756,8 @@ static UINT ICO_ExtractIconExW(
 
 #ifdef __REACTOS__
       /* If doing pairs and nIcons is an odd number */
-      if (cx2 && cy2 && nIcons % 2 == 1)
+      if (cx2 && cy2 && nIcons % 2 != 0)
           nIcons++;
-
 #endif
 	  for (i=0; i<nIcons; i++)
 	  {
@@ -850,9 +849,9 @@ static UINT ICO_ExtractIconExW(
 	      continue;
 	    }
 #ifdef __REACTOS__
-        if (cx2 && cy2 && nIcons % 2 == 0 && i % 2 == 1)
+        if (cx2 && cy2 && nIcons % 2 == 0 && i % 2 != 0)
         {
-            /* Handling pair icons */
+            /* Handling pair of icons */
             RetPtr[i] = CreateIconFromResourceEx(idata, idataent->Size, TRUE, 0x00030000, cx2, cy2, flags);
         }
         else
