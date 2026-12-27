@@ -275,7 +275,7 @@ ULONG
 SkipLines(VOID)
 {
     ULONG KeyWord;
-    CHAR KeyWordChars[32];
+    CHAR KeyWordChars[256];
 
     /* Scan each line, skipping it if it's not a keyword */
     while (NextLine(gBuf, sizeof(gBuf), gfpInput))
@@ -389,7 +389,7 @@ ULONG
 DoDESCRIPTIONS(IN PKEYNAME* DescriptionData)
 {
     ULONG KeyWord = 0;
-    CHAR Token[32];
+    CHAR Token[256];
     ULONG LanguageCode;
     PCHAR p, pp;
     PKEYNAME Description;
@@ -464,7 +464,7 @@ ULONG
 DoLANGUAGENAMES(IN PKEYNAME* LanguageData)
 {
     ULONG KeyWord = 0;
-    CHAR Token[32];
+    CHAR Token[256];
     ULONG LanguageCode;
     PCHAR p, pp;
     PKEYNAME Language;
@@ -539,7 +539,7 @@ ULONG
 DoKEYNAME(IN PKEYNAME* KeyNameData)
 {
     ULONG KeyWord = 0;
-    CHAR Token[32];
+    CHAR Token[256];
     ULONG CharacterCode;
     PCHAR p, pp;
     PKEYNAME KeyName;
@@ -617,7 +617,7 @@ DoSHIFTSTATE(IN PULONG StateCount,
     ULONG KeyWord;
     ULONG i;
     ULONG ShiftState;
-    CHAR Token[32];
+    CHAR Token[256];
 
     /* Reset the shift states */
     for (i = 0; i < 8; i++) ShiftStates[i] = -1;
@@ -714,8 +714,8 @@ DoLAYOUT(IN PLAYOUT LayoutData,
          IN PULONG ShiftStates,
          IN ULONG StateCount)
 {
-    CHAR Token[32];
-    CHAR Cap[8];
+    CHAR Token[256];
+    CHAR Cap[256];
     ULONG KeyWord;
     ULONG ScanCode, CurrentCode;
     ULONG TokenCount;
@@ -723,7 +723,7 @@ DoLAYOUT(IN PLAYOUT LayoutData,
     ULONG i;
     ULONG Count;
     BOOLEAN FullEntry;
-    CHAR State[8][8];
+    CHAR State[8][256];
     ULONG ScanCodeCount = -1;
     PLAYOUTENTRY Entry;
     UCHAR CharacterType;

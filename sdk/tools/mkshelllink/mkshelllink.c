@@ -388,6 +388,7 @@ int main(int argc, const char *argv[])
     const char *pszWorkingDir = NULL;
     const char *pszCmdLineArgs = NULL;
     const char *pszIcon = NULL;
+    const char *rest = NULL;
     char targetpath[MAX_PATH];
     int32_t IconIndex = 0;
     GUID Guid = CLSID_MyComputer;
@@ -627,7 +628,15 @@ int main(int argc, const char *argv[])
             CsidlBlock.dwSignature = EXP_SPECIAL_FOLDER_SIG;
             CsidlBlock.idSpecialFolder = special->csidl;
             specialPathLen = strlen(special->dummyPath);
-            sprintf(targetpath, "%s\\%s", special->dummyPath, pszOrgTarget + sizeof("shell:") + strlen(special->name));
+            rest = pszOrgTarget + sizeof("shell:") - 1 + strlen(special->name);
+            if (is_path_separator(*rest))
+                ++rest;
+            if (strlen(rest) + strlen(special->dummyPath) + 2 > sizeof(targetpath))
+            {
+                fprintf(stderr, "Target path is too long\n");
+                return 1;
+            }
+            sprintf(targetpath, "%s\\%s", special->dummyPath, rest);
             pszTarget = targetpath;
         }
         pszName = pszTarget;
@@ -725,7 +734,12 @@ int main(int argc, const char *argv[])
         /* Reset the target path to the actual unexpanded path */
         if (special)
         {
-            sprintf(targetpath, "%s\\%s", special->unexpPath, pszOrgTarget + sizeof("shell:") + strlen(special->name));
+            if (strlen(rest) + strlen(special->unexpPath) + 2 > sizeof(targetpath))
+            {
+                fprintf(stderr, "Target path is too long\n");
+                return 1;
+            }
+            sprintf(targetpath, "%s\\%s", special->unexpPath, rest);
             pszTarget = targetpath;
         }
     }
