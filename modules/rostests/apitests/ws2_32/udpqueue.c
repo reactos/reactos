@@ -2,7 +2,7 @@
  * PROJECT:     ReactOS API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check UDP reception after draining a full receive queue
- * COPYRIGHT:   Copyright 2026 ReactOS contributors
+ * COPYRIGHT:   Copyright 2026 Samuel Serapion <samcharly@hotmail.com>
  */
 
 #include "ws2_32.h"
