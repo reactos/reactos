@@ -1360,11 +1360,14 @@ co_IntGetPeekMessage( PMSG pMsg,
            if (!(RemoveMsg & PM_NOYIELD))
            {
               IdlePing();
-              // Yield this thread!
+
+              /*
+               * On final release, ERESOURCE reserves the USER lock for a
+               * queued waiter before PeekMessage can reacquire it
+               */
               UserLeave();
-              ZwYieldExecution();
               UserEnterExclusive();
-              // Fall through to exit.
+
               IdlePong();
            }
            break;
