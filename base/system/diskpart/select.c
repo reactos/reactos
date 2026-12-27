@@ -271,6 +271,8 @@ SelectVolume(
             if (towupper(VolumeEntry->DriveLetter) == towupper(DriveLetter))
             {
                 CurrentVolume = VolumeEntry;
+                CurrentPartition = GetPartitionFromVolume(VolumeEntry);
+                CurrentDisk = CurrentPartition ? CurrentPartition->DiskEntry : NULL;
                 ConResPrintf(StdOut, IDS_SELECT_VOLUME, CurrentVolume->VolumeNumber);
                 return EXIT_SUCCESS;
             }
@@ -301,6 +303,8 @@ SelectVolume(
             if (VolumeEntry->VolumeNumber == ulValue)
             {
                 CurrentVolume = VolumeEntry;
+                CurrentPartition = GetPartitionFromVolume(VolumeEntry);
+                CurrentDisk = CurrentPartition ? CurrentPartition->DiskEntry : NULL;
                 ConResPrintf(StdOut, IDS_SELECT_VOLUME, CurrentVolume->VolumeNumber);
                 return EXIT_SUCCESS;
             }

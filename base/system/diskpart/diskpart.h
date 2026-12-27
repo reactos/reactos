@@ -721,6 +721,10 @@ NTSTATUS
 DismountVolume(
     _In_ PPARTENTRY PartEntry);
 
+PPARTENTRY
+GetPartitionFromVolume(
+    _In_ PVOLENTRY VolumeEntry);
+
 PVOLENTRY
 GetVolumeFromPartition(
     _In_ PPARTENTRY PartEntry);

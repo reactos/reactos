@@ -1832,7 +1832,7 @@ GetVolumeSize(
 
 static
 PDISKENTRY
-GetDiskForVolume(
+GetDiskFromVolume(
     _In_ PVOLENTRY VolumeEntry)
 {
     PLIST_ENTRY Entry;
@@ -1866,9 +1866,8 @@ GetDiskForVolume(
 }
 
 
-static
 PPARTENTRY
-GetPartitionForVolume(
+GetPartitionFromVolume(
     _In_ PVOLENTRY VolumeEntry)
 {
     PLIST_ENTRY Entry1, Entry2;
@@ -1975,7 +1974,7 @@ IsVolumeSystem(
     {
         VolumeEntry->IsSystem = TRUE;
 
-        PartEntry = GetPartitionForVolume(VolumeEntry);
+        PartEntry = GetPartitionFromVolume(VolumeEntry);
         if (PartEntry)
             PartEntry->IsSystem = TRUE;
     }
@@ -2008,11 +2007,11 @@ IsVolumeBoot(
     {
         VolumeEntry->IsBoot = TRUE;
 
-        PartEntry = GetPartitionForVolume(VolumeEntry);
+        PartEntry = GetPartitionFromVolume(VolumeEntry);
         if (PartEntry)
             PartEntry->IsBoot = TRUE;
 
-        DiskEntry = GetDiskForVolume(VolumeEntry);
+        DiskEntry = GetDiskFromVolume(VolumeEntry);
         if (DiskEntry)
             DiskEntry->IsBoot = TRUE;
     }
