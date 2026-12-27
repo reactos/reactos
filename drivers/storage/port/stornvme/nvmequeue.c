@@ -165,8 +165,8 @@ NvmpSubmitAdminRequest(
 /**
  * @brief Submits an admin command and polls for its completion.
  *
- * Only one runs at a time, during startup or a reset. Once interrupts are connected the
- * interrupt routine may be the one to pick up the completion.
+ * Only one runs at a time, during startup or a reset. The caller holds the queue lock, or
+ * interrupts are not connected yet.
  */
 BOOLEAN
 NvmpIssueAdminCommand(
@@ -175,29 +175,20 @@ NvmpIssueAdminCommand(
     _Out_opt_ PNVME_COMPLETION_ENTRY Completion)
 {
     NVME_COMPLETION_ENTRY Result;
-    NVME_QUEUE_LOCK Lock;
     ULONG Attempts;
     ULONG Limit;
-    BOOLEAN Done;
 
     Command->CDW0.CID = NVME_POLLED_COMMAND_ID;
 
-    NvmpAcquireQueueLock(Adapter, &Lock);
     Adapter->PolledDone = FALSE;
     NvmpSubmitCommand(Adapter, &Adapter->AdminQueue, Command);
-    NvmpReleaseQueueLock(Adapter, &Lock);
 
     Limit = NVME_ADMIN_TIMEOUT_MS / (NVME_POLL_INTERVAL_US / 1000);
 
     for (Attempts = 0; ; Attempts++)
     {
-        NvmpAcquireQueueLock(Adapter, &Lock);
         NvmpDrainAdminQueue(Adapter);
-        Done = Adapter->PolledDone;
-        Result = Adapter->PolledCompletion;
-        NvmpReleaseQueueLock(Adapter, &Lock);
-
-        if (Done)
+        if (Adapter->PolledDone)
             break;
 
         if (Attempts >= Limit)
@@ -209,6 +200,7 @@ NvmpIssueAdminCommand(
         StorPortStallExecution(NVME_POLL_INTERVAL_US);
     }
 
+    Result = Adapter->PolledCompletion;
     if (Completion != NULL)
         *Completion = Result;
 

@@ -427,6 +427,7 @@ StorNvmeResetBus(
     _In_ ULONG PathId)
 {
     PNVME_ADAPTER_EXTENSION Adapter = DeviceExtension;
+    NVME_QUEUE_LOCK Lock;
     BOOLEAN Result;
 
     UNREFERENCED_PARAMETER(PathId);
@@ -438,7 +439,9 @@ StorNvmeResetBus(
         return TRUE;
 
     StorPortPause(Adapter, NVME_ADMIN_TIMEOUT_MS / 1000);
+    NvmpAcquireQueueLock(Adapter, &Lock);
     Result = NvmpResetController(Adapter);
+    NvmpReleaseQueueLock(Adapter, &Lock);
     StorPortResume(Adapter);
 
     return Result;
@@ -486,6 +489,7 @@ StorNvmeAdapterControl(
             return ScsiAdapterControlSuccess;
 
         case ScsiRestartAdapter:
+            /* Storport already holds the interrupt lock here, taking the queue lock would deadlock */
             if (!NvmpResetController(Adapter))
                 return ScsiAdapterControlUnsuccessful;
 
