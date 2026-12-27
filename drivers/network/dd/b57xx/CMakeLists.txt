@@ -9,6 +9,7 @@ list(APPEND SOURCE
     info.c
     interrupt.c
     nic.h
+    power.c
     send.c)
 
 add_library(b57xx MODULE ${SOURCE} b57xx.rc)

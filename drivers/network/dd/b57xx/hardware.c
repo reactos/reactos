@@ -1393,21 +1393,6 @@ NICDisableInterrupts(
     B57XXEnableReg(Adapter, B57XX_REG_MISC_HOST_CTRL, B57XX_MISC_HOST_CTRL_MASKINTOUT);
 }
 
-NDIS_STATUS
-NICFillPowerManagementCapabilities(
-    _In_ PB57XX_ADAPTER Adapter,
-    _Out_ PNDIS_PNP_CAPABILITIES Capabilities)
-{
-    /*
-     * TODO Fill with real power management capabilities.
-     * See the chapter "Power management" in corresponding manual.
-     */
-    Capabilities->WakeUpCapabilities.MinMagicPacketWakeUp = NdisDeviceStateUnspecified;
-    Capabilities->WakeUpCapabilities.MinPatternWakeUp = NdisDeviceStateUnspecified;
-
-    return NDIS_STATUS_SUCCESS;
-}
-
 VOID
 NICOutputDebugInfo(
     _In_ PB57XX_ADAPTER Adapter)

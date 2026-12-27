@@ -819,6 +819,9 @@ MiniportInitialize(
     NdisAllocateSpinLock(&Adapter->SendLock);
     NdisAllocateSpinLock(&Adapter->ReceiveLock);
     NdisInitializeWorkItem(&Adapter->ResetWorkItem, NICResetWorker, Adapter);
+    NdisInitializeWorkItem(&Adapter->PowerWorkItem, NICPowerWorker, Adapter);
+    Adapter->PowerState = NdisDeviceStateD0;
+    Adapter->PrevPowerState = Adapter->PowerState;
 
     /* Notify NDIS of some characteristics of our NIC */
     NdisMSetAttributesEx(Adapter->MiniportAdapterHandle,

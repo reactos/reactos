@@ -226,7 +226,11 @@ typedef struct _B57XX_ADAPTER
     B57XX_COALESCE_BUFFER CoalesceBuffer[B57XX_TRANSMIT_BUFFERS];
 
     ULONG PacketFilter;
+    ULONG WakeUpFlags;
+    NDIS_DEVICE_POWER_STATE PowerState;
+    NDIS_DEVICE_POWER_STATE PrevPowerState;
     USHORT LinkStatus;
+    NDIS_WORK_ITEM PowerWorkItem;
     NDIS_WORK_ITEM ResetWorkItem;
     _Interlocked_ volatile LONG ResetLock;
     NDIS_HANDLE BufferPool;
@@ -373,6 +377,22 @@ NICEnableInterrupts(
 VOID
 NICDisableInterrupts(
     _In_ PB57XX_ADAPTER Adapter);
+
+VOID
+NTAPI
+NICPowerWorker(
+    _In_ PNDIS_WORK_ITEM WorkItem,
+    _In_opt_ PVOID Context);
+
+NDIS_STATUS
+NICAddWakeUpPattern(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ PNDIS_PM_PACKET_PATTERN PmPattern);
+
+NDIS_STATUS
+NICRemoveWakeUpPattern(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ PNDIS_PM_PACKET_PATTERN PmPattern);
 
 NDIS_STATUS
 NICFillPowerManagementCapabilities(

@@ -44,6 +44,11 @@ static const NDIS_OID SupportedOidList[] =
 
     /* PnP and Power Management */
     OID_PNP_CAPABILITIES,
+    OID_PNP_SET_POWER,
+    OID_PNP_QUERY_POWER,
+    OID_PNP_ADD_WAKE_UP_PATTERN,
+    OID_PNP_REMOVE_WAKE_UP_PATTERN,
+    OID_PNP_ENABLE_WAKE_UP,
 
     /* Statistics */
     OID_GEN_XMIT_OK,
@@ -359,8 +364,15 @@ MiniportQueryInformation(
             return NDIS_STATUS_SUCCESS;
         }
 
+        case OID_PNP_QUERY_POWER:
+            return NDIS_STATUS_SUCCESS;
+
+        case OID_PNP_ENABLE_WAKE_UP:
+            GenericInfo.ULong = Adapter->WakeUpFlags;
+            break;
+
         default:
-            NDIS_MinDbgPrint("Unknown OID 0x%lx\n", Oid);
+            NDIS_DbgPrint(MID_TRACE, ("Unknown OID 0x%lx\n", Oid));
             Status = NDIS_STATUS_NOT_SUPPORTED;
             break;
     }
@@ -410,18 +422,21 @@ MiniportSetInformation(
     NDIS_STATUS Status = NDIS_STATUS_SUCCESS;
     ULONG GenericULong;
 
+    *BytesRead = 0;
+    *BytesNeeded = 0;
+
     switch (Oid)
     {
         case OID_GEN_CURRENT_PACKET_FILTER:
         {
             if (InformationBufferLength < sizeof(ULONG))
             {
-                *BytesRead = 0;
                 *BytesNeeded = sizeof(ULONG);
                 Status = NDIS_STATUS_INVALID_LENGTH;
                 break;
             }
 
+            *BytesRead = sizeof(ULONG);
             RtlCopyMemory(&GenericULong, InformationBuffer, sizeof(ULONG));
 
             if (GenericULong &
@@ -431,8 +446,6 @@ MiniportSetInformation(
                 NDIS_PACKET_TYPE_BROADCAST |
                 NDIS_PACKET_TYPE_PROMISCUOUS))
             {
-                *BytesRead = sizeof(ULONG);
-                *BytesNeeded = sizeof(ULONG);
                 Status = NDIS_STATUS_NOT_SUPPORTED;
                 break;
             }
@@ -458,13 +471,13 @@ MiniportSetInformation(
         {
             if (InformationBufferLength < sizeof(ULONG))
             {
-                *BytesRead = 0;
                 *BytesNeeded = sizeof(ULONG);
                 Status = NDIS_STATUS_INVALID_LENGTH;
                 break;
             }
 
             /* Nothing to do */
+            *BytesRead = sizeof(ULONG);
             break;
         }
 
@@ -472,7 +485,6 @@ MiniportSetInformation(
         {
             if (InformationBufferLength % ETH_LENGTH_OF_ADDRESS)
             {
-                *BytesRead = 0;
                 *BytesNeeded = InformationBufferLength +
                                (InformationBufferLength % ETH_LENGTH_OF_ADDRESS);
                 Status = NDIS_STATUS_INVALID_LENGTH;
@@ -482,11 +494,11 @@ MiniportSetInformation(
             if (InformationBufferLength > sizeof(Adapter->MulticastList))
             {
                 *BytesNeeded = sizeof(Adapter->MulticastList);
-                *BytesRead = 0;
                 Status = NDIS_STATUS_MULTICAST_FULL;
                 break;
             }
 
+            *BytesRead = InformationBufferLength;
             RtlCopyMemory(Adapter->MulticastList, InformationBuffer, InformationBufferLength);
 
             Adapter->MulticastListSize = InformationBufferLength / ETH_LENGTH_OF_ADDRESS;
@@ -495,26 +507,85 @@ MiniportSetInformation(
             break;
         }
 
+        case OID_PNP_ENABLE_WAKE_UP:
+        {
+            if (InformationBufferLength < sizeof(ULONG))
+            {
+                *BytesNeeded = sizeof(ULONG);
+                Status = NDIS_STATUS_INVALID_LENGTH;
+                break;
+            }
+
+            *BytesRead = sizeof(ULONG);
+            RtlCopyMemory(&GenericULong, InformationBuffer, sizeof(ULONG));
+
+            GenericULong &= (NDIS_PNP_WAKE_UP_MAGIC_PACKET |
+                             NDIS_PNP_WAKE_UP_PATTERN_MATCH |
+                             NDIS_PNP_WAKE_UP_LINK_CHANGE);
+            Adapter->WakeUpFlags = GenericULong;
+            break;
+        }
+
+        case OID_PNP_ADD_WAKE_UP_PATTERN:
+        case OID_PNP_REMOVE_WAKE_UP_PATTERN:
+        {
+            PNDIS_PM_PACKET_PATTERN PmPattern = InformationBuffer;
+
+            if (InformationBufferLength < sizeof(*PmPattern))
+            {
+                *BytesNeeded = sizeof(*PmPattern);
+                Status = NDIS_STATUS_INVALID_LENGTH;
+                break;
+            }
+
+            *BytesRead = sizeof(*PmPattern);
+
+            if (Oid == OID_PNP_ADD_WAKE_UP_PATTERN)
+                Status = NICAddWakeUpPattern(Adapter, PmPattern);
+            else
+                Status = NICRemoveWakeUpPattern(Adapter, PmPattern);
+            break;
+        }
+
+        case OID_PNP_SET_POWER:
+        {
+            if (InformationBufferLength < sizeof(NDIS_DEVICE_POWER_STATE))
+            {
+                *BytesNeeded = sizeof(NDIS_DEVICE_POWER_STATE);
+                Status = NDIS_STATUS_INVALID_LENGTH;
+                break;
+            }
+
+            *BytesRead = sizeof(ULONG);
+            RtlCopyMemory(&GenericULong, InformationBuffer, sizeof(ULONG));
+
+            if (GenericULong < NdisDeviceStateD0 || GenericULong > NdisDeviceStateD3)
+            {
+                ASSERT(FALSE);
+                Status = NDIS_STATUS_INVALID_DATA;
+                break;
+            }
+
+            Adapter->PowerState = GenericULong;
+
+            NdisScheduleWorkItem(&Adapter->PowerWorkItem);
+
+            Status = NDIS_STATUS_PENDING;
+            break;
+        }
+
         default:
-            NDIS_MinDbgPrint("Unknown OID 0x%lx\n", Oid);
+            NDIS_DbgPrint(MID_TRACE, ("Unknown OID 0x%lx\n", Oid));
             Status = NDIS_STATUS_NOT_SUPPORTED;
-            *BytesRead = 0;
-            *BytesNeeded = 0;
             break;
     }
 
-    if (Status == NDIS_STATUS_SUCCESS)
-    {
-        *BytesRead = InformationBufferLength;
-        *BytesNeeded = 0;
-    }
-
-    NDIS_MinDbgPrint("Set Info on OID 0x%lx: %s(0x%lx) (%lu, %lu)\n",
-                     Oid,
-                     Status == NDIS_STATUS_SUCCESS ? "Completed" : "Failed",
-                     (ULONG)Status,
-                     *BytesRead,
-                     *BytesNeeded);
+    NDIS_DbgPrint(MID_TRACE, ("Set Info on OID 0x%lx: %s(0x%lx) (%lu, %lu)\n",
+                              Oid,
+                              Status == NDIS_STATUS_SUCCESS ? "Completed" : "Failed",
+                              (ULONG)Status,
+                              *BytesRead,
+                              *BytesNeeded));
 
     return Status;
 }
