@@ -796,10 +796,11 @@ ConDrvWriteConsole(IN PCONSOLE Console,
         Buffer = ConsoleAllocHeap(0, Length * sizeof(WCHAR));
         if (Buffer)
         {
-            MultiByteToWideChar(Console->OutputCodePage, 0,
-                                (PCHAR)StringBuffer,
-                                NumCharsToWrite,
-                                (PWCHAR)Buffer, Length);
+            Length = MultiByteToWideChar(Console->OutputCodePage, 0,
+                                         (PCHAR)StringBuffer,
+                                         NumCharsToWrite,
+                                         (PWCHAR)Buffer, Length);
+            NumCharsToWrite = Length;
         }
         else
         {
