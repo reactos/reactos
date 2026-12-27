@@ -252,9 +252,9 @@ MiniportQueryInformation(
 
         case OID_GEN_VENDOR_ID:
             /* The 3 bytes of the MAC address is the vendor ID */
-            GenericInfo.ULong = ((ULONG)Adapter->MACAddresses[0][0] << 16) |
-                                ((ULONG)Adapter->MACAddresses[0][1] << 8) |
-                                ((ULONG)Adapter->MACAddresses[0][2] & 0xFF);
+            GenericInfo.ULong = ((ULONG)Adapter->PermanentMacAddress[0] << 16) |
+                                ((ULONG)Adapter->PermanentMacAddress[1] << 8) |
+                                ((ULONG)Adapter->PermanentMacAddress[2] & 0xFF);
             break;
 
         case OID_GEN_VENDOR_DESCRIPTION:
@@ -296,8 +296,12 @@ MiniportQueryInformation(
             break;
 
         case OID_802_3_PERMANENT_ADDRESS:
+            CopySource = Adapter->PermanentMacAddress;
+            CopyLength = ETH_LENGTH_OF_ADDRESS;
+            break;
+
         case OID_802_3_CURRENT_ADDRESS:
-            CopySource = Adapter->MACAddresses[0];
+            CopySource = Adapter->CurrentMacAddress;
             CopyLength = ETH_LENGTH_OF_ADDRESS;
             break;
 

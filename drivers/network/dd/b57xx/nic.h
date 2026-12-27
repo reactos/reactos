@@ -39,6 +39,13 @@
 #define MII_FLAG_FAILED     0x80000000
 #define MII_SUCCESS(Status) (((Status) & MII_FLAG_FAILED) == 0)
 
+#define ETH_IS_LOCALLY_ADMINISTERED(Address) \
+    ((((PUCHAR)(Address))[0] & 0x02) != 0)
+
+#define ETH_IS_EMPTY(Address) \
+    ((BOOLEAN)((((PUCHAR)(Address))[0] | ((PUCHAR)(Address))[1] | ((PUCHAR)(Address))[2] | \
+                ((PUCHAR)(Address))[3] | ((PUCHAR)(Address))[4] | ((PUCHAR)(Address))[5]) == 0))
+
 typedef UCHAR MAC_ADDRESS[ETH_LENGTH_OF_ADDRESS], *PMAC_ADDRESS;
 
 #include <pshpack1.h>
@@ -156,6 +163,7 @@ typedef struct _B57XX_ADAPTER
     BOOLEAN B5721Plus;
     BOOLEAN IsSerDes;
     BOOLEAN PciXMode;
+    BOOLEAN SoftwareAddressValid;
 
     struct _B57XX_PCI_STATE
     {
@@ -207,7 +215,9 @@ typedef struct _B57XX_ADAPTER
 
     /* NIC Info */
     ULONG MaxFrameSize;
-    MAC_ADDRESS MACAddresses[1];
+    MAC_ADDRESS PermanentMacAddress;
+    MAC_ADDRESS SoftwareMacAddress;
+    MAC_ADDRESS CurrentMacAddress;
     MAC_ADDRESS MulticastList[MAXIMUM_MULTICAST_ADDRESSES];
     ULONG MulticastListSize;
 
@@ -346,10 +356,6 @@ NICSetupFlowControl(
 
 NDIS_STATUS
 NICShutdown(
-    _In_ PB57XX_ADAPTER Adapter);
-
-VOID
-NICUpdateMACAddresses(
     _In_ PB57XX_ADAPTER Adapter);
 
 NDIS_STATUS

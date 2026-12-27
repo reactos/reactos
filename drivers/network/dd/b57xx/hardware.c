@@ -207,6 +207,66 @@ NICInitRxRing(
     Adapter->RxBuffersFree = StandardProducer->Count;
 }
 
+static
+VOID
+NICSetupMacAddres(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_reads_bytes_(ETH_LENGTH_OF_ADDRESS) PUCHAR MacAddress)
+{
+    ULONG Value;
+
+    Value = (MacAddress[0] << 8) |
+            (MacAddress[1] << 0);
+    B57XXWriteRegInd(Adapter, B57XX_REG_ETH_MAC_ADDR1_HI, Value);
+
+    Value = (MacAddress[2] << 24) |
+            (MacAddress[3] << 16) |
+            (MacAddress[4] << 8) |
+            (MacAddress[5] << 0);
+    B57XXWriteRegInd(Adapter, B57XX_REG_ETH_MAC_ADDR1_LO, Value);
+}
+
+static
+NDIS_STATUS
+NICGetPermanentMacAddress(
+    _In_ PB57XX_ADAPTER Adapter,
+    _Out_writes_bytes_all_(ETH_LENGTH_OF_ADDRESS) PUCHAR MacAddress)
+{
+    ULONG Value;
+
+    Value = B57XXReadRegInd(Adapter, B57XX_REG_ETH_MAC_ADDR1_HI);
+    MacAddress[0] = (Value >> 8) & 0xFF;
+    MacAddress[1] = (Value >> 0) & 0xFF;
+
+    Value = B57XXReadRegInd(Adapter, B57XX_REG_ETH_MAC_ADDR1_LO);
+    MacAddress[2] = (Value >> 24) & 0xFF;
+    MacAddress[3] = (Value >> 16) & 0xFF;
+    MacAddress[4] = (Value >> 8) & 0xFF;
+    MacAddress[5] = (Value >> 0) & 0xFF;
+
+    NDIS_DbgPrint(MID_TRACE, ("MAC address: %02x:%02x:%02x:%02x:%02x:%02x\n",
+                              MacAddress[0],
+                              MacAddress[1],
+                              MacAddress[2],
+                              MacAddress[3],
+                              MacAddress[4],
+                              MacAddress[5]));
+
+    if (ETH_IS_BROADCAST(MacAddress) || ETH_IS_EMPTY(MacAddress) || ETH_IS_MULTICAST(MacAddress))
+    {
+        NDIS_MinDbgPrint("Invalid permanent MAC address %02x:%02x:%02x:%02x:%02x:%02x\n",
+                         MacAddress[0],
+                         MacAddress[1],
+                         MacAddress[2],
+                         MacAddress[3],
+                         MacAddress[4],
+                         MacAddress[5]);
+        return NDIS_STATUS_DEVICE_FAILED;
+    }
+
+    return NDIS_STATUS_SUCCESS;
+}
+
 _Check_return_
 NDIS_STATUS
 NICPowerOn(
@@ -668,16 +728,40 @@ NICSoftReset(
     /* Initialization Procedure step 51: Receive Producer Ring mailbox */
     B57XXWriteMailbox(Adapter, B57XX_MBOX_STD_RXP_RING_INDEX, Adapter->StandardProducer.Index);
 
+    /* Read the permanent MAC address during first init period */
+    if (!Adapter->Interrupt.Interrupt.InterruptObject)
+    {
+        Status = NICGetPermanentMacAddress(Adapter, Adapter->PermanentMacAddress);
+        if (Status != NDIS_STATUS_SUCCESS)
+        {
+            return Status;
+        }
+
+        /* Assign the current MAC address */
+        if (Adapter->SoftwareAddressValid)
+        {
+            RtlCopyMemory(Adapter->CurrentMacAddress,
+                          Adapter->SoftwareMacAddress,
+                          ETH_LENGTH_OF_ADDRESS);
+        }
+        else
+        {
+            RtlCopyMemory(Adapter->CurrentMacAddress,
+                          Adapter->PermanentMacAddress,
+                          ETH_LENGTH_OF_ADDRESS);
+        }
+    }
+
     /* Initialization Procedure step 52: Configure the MAC unicast address */
-    NICUpdateMACAddresses(Adapter);
+    NICSetupMacAddres(Adapter, Adapter->CurrentMacAddress);
 
     /* Initialization Procedure step 53: Configure random backoff seed for transmit */
-    Value = (Adapter->MACAddresses[0][0] +
-             Adapter->MACAddresses[0][1] +
-             Adapter->MACAddresses[0][2] +
-             Adapter->MACAddresses[0][3] +
-             Adapter->MACAddresses[0][4] +
-             Adapter->MACAddresses[0][5]) & 0x3FF;
+    Value = (Adapter->CurrentMacAddress[0] +
+             Adapter->CurrentMacAddress[1] +
+             Adapter->CurrentMacAddress[2] +
+             Adapter->CurrentMacAddress[3] +
+             Adapter->CurrentMacAddress[4] +
+             Adapter->CurrentMacAddress[5]) & 0x3FF;
     B57XXWriteRegInd(Adapter, B57XX_REG_ETH_TX_RND_BACKOFF, Value);
 
     /* Initialization Procedure step 54: Configure the Message Transfer Unit MTU size */
@@ -1199,31 +1283,6 @@ NICShutdown(
     }
 
     return NDIS_STATUS_SUCCESS;
-}
-
-VOID
-NICUpdateMACAddresses(
-    _In_ PB57XX_ADAPTER Adapter)
-{
-    ULONG Value;
-
-    Value = B57XXReadRegInd(Adapter, B57XX_REG_ETH_MAC_ADDR1_HI);
-    Adapter->MACAddresses[0][0] = (Value >> 8) & 0xFF;
-    Adapter->MACAddresses[0][1] = (Value >> 0) & 0xFF;
-
-    Value = B57XXReadRegInd(Adapter, B57XX_REG_ETH_MAC_ADDR1_LO);
-    Adapter->MACAddresses[0][2] = (Value >> 24) & 0xFF;
-    Adapter->MACAddresses[0][3] = (Value >> 16) & 0xFF;
-    Adapter->MACAddresses[0][4] = (Value >> 8) & 0xFF;
-    Adapter->MACAddresses[0][5] = (Value >> 0) & 0xFF;
-
-    NDIS_MinDbgPrint("MAC address: %02x:%02x:%02x:%02x:%02x:%02x\n",
-                     Adapter->MACAddresses[0][0],
-                     Adapter->MACAddresses[0][1],
-                     Adapter->MACAddresses[0][2],
-                     Adapter->MACAddresses[0][3],
-                     Adapter->MACAddresses[0][4],
-                     Adapter->MACAddresses[0][5]);
 }
 
 static

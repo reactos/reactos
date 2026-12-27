@@ -14,6 +14,63 @@ ULONG DebugTraceLevel = MIN_TRACE;
 
 static
 NDIS_STATUS
+ReadConfiguration(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ NDIS_HANDLE WrapperConfigurationContext)
+{
+    NDIS_STATUS Status;
+    NDIS_HANDLE ConfigurationHandle;
+    PUCHAR NetworkAddress;
+    UINT Length;
+
+    NdisOpenConfiguration(&Status,
+                          &ConfigurationHandle,
+                          WrapperConfigurationContext);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+
+    NdisReadNetworkAddress(&Status,
+                           (PVOID*)&NetworkAddress,
+                           &Length,
+                           ConfigurationHandle);
+    if ((Status == NDIS_STATUS_SUCCESS) && (Length == ETH_LENGTH_OF_ADDRESS))
+    {
+        if (ETH_IS_MULTICAST(NetworkAddress) ||
+            ETH_IS_EMPTY(NetworkAddress) ||
+            ETH_IS_BROADCAST(NetworkAddress) ||
+            !ETH_IS_LOCALLY_ADMINISTERED(NetworkAddress))
+        {
+            NDIS_MinDbgPrint("Invalid software MAC address: %02x:%02x:%02x:%02x:%02x:%02x\n",
+                             NetworkAddress[0],
+                             NetworkAddress[1],
+                             NetworkAddress[2],
+                             NetworkAddress[3],
+                             NetworkAddress[4],
+                             NetworkAddress[5]);
+            Status = NDIS_STATUS_INVALID_ADDRESS;
+        }
+    }
+    else
+    {
+        Status = NDIS_STATUS_INVALID_ADDRESS;
+    }
+    if (Status == NDIS_STATUS_SUCCESS)
+    {
+        NDIS_DbgPrint(MID_TRACE, ("Using software MAC address\n"));
+
+        Adapter->SoftwareAddressValid = TRUE;
+        RtlCopyMemory(Adapter->SoftwareMacAddress,
+                      NetworkAddress,
+                      ETH_LENGTH_OF_ADDRESS);
+    }
+
+    NdisCloseConfiguration(ConfigurationHandle);
+
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+NDIS_STATUS
 InitAllocateSharedMemory(
     _In_ PB57XX_ADAPTER Adapter,
     _In_ ULONG Size,
@@ -786,6 +843,12 @@ MiniportInitialize(
     }
 
     Status = NICRecognizeHardware(Adapter);
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        goto Cleanup;
+    }
+
+    Status = ReadConfiguration(Adapter, WrapperConfigurationContext);
     if (Status != NDIS_STATUS_SUCCESS)
     {
         goto Cleanup;
