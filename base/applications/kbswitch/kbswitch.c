@@ -4,7 +4,7 @@
  * PURPOSE:     Switching Keyboard Layouts
  * COPYRIGHT:   Copyright Dmitry Chapyshev (dmitry@reactos.org)
  *              Copyright Colin Finck (mail@colinfinck.de)
- *              Copyright 2022-2025 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
+ *              Copyright 2022-2026 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
  */
 #include "kbswitch.h"
 #include <shlobj.h>
@@ -168,7 +168,7 @@ GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
 
     if (IS_IME_HKL(hKL))
     {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), (DWORD)(DWORD_PTR)hKL);
+        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), HandleToUlong(hKL));
         return;
     }
 
@@ -177,7 +177,7 @@ GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
         INT i;
         for (i = 0; i < g_cSpecialIds; ++i)
         {
-            if (HandleToLong(g_SpecialIds[i].hKL) == HandleToLong(hKL))
+            if (g_SpecialIds[i].hKL == hKL)
             {
                 StringCchCopy(szKLID, KLIDLength, g_SpecialIds[i].szKLID);
                 return;
@@ -243,7 +243,7 @@ GetLayoutIndexFromHKL(HKL hKL)
 {
     for (UINT iKL = 0; iKL < g_cKLs; ++iKL)
     {
-        if (HandleToLong(g_ahKLs[iKL]) == HandleToLong(hKL))
+        if (g_ahKLs[iKL] == hKL)
             return iKL;
     }
     return 0;
@@ -284,7 +284,7 @@ static VOID UpdateLayoutList(HKL hKL OPTIONAL)
         UINT iKL2;
         for (iKL2 = 0; iKL2 < g_cKLs; ++iKL2)
         {
-            if (HandleToLong(ahKLs[iKL]) == HandleToLong(g_ahKLs[iKL2]))
+            if (ahKLs[iKL] == g_ahKLs[iKL2])
             {
                 ahSysPenIcons[iKL] = g_ahSysPenIcons[iKL2];
                 aiSysPenIcons[iKL] = g_aiSysPenIcons[iKL2];
@@ -901,7 +901,7 @@ static UINT GetLayoutNum(HKL hKL)
 
     for (iKL = 0; iKL < g_cKLs; ++iKL)
     {
-        if (HandleToLong(g_ahKLs[iKL]) == HandleToLong(hKL))
+        if (g_ahKLs[iKL] == hKL)
             return iKL;
     }
 
