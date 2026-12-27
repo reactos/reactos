@@ -785,16 +785,6 @@ WSPSend(SOCKET Handle,
                 APCContext = (PMSAFD_SEND_APC_CONTEXT)lpOverlapped;
             }
         }
-        
-        Event = lpOverlapped->hEvent;
-        // APCContext is unsupported when using event
-        if (Event)
-        {
-            if (lpCompletionRoutine)
-                HeapFree(GetProcessHeap(), 0, APCContext);
-            APCContext = NULL;
-        }
-
         SendInfo.AfdFlags |= AFD_OVERLAPPED;
     }
 
@@ -882,9 +872,16 @@ WSPSendTo(SOCKET Handle,
         return SOCKET_ERROR;
     }
 
-    if (!(Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS))
+    /* A connected datagram socket already has a peer in AFD. */
+    if (!(Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS) || !SocketAddress)
     {
-        /* Use WSPSend for connection-oriented sockets */
+        if (!SocketAddress && (Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS) &&
+            Socket->SharedData->State != SocketConnected)
+        {
+            if (lpErrno)
+                *lpErrno = WSAENOTCONN;
+            return SOCKET_ERROR;
+        }
         return WSPSend(Handle,
                        lpBuffers,
                        dwBufferCount,
