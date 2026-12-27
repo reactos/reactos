@@ -89,6 +89,30 @@ test_IcmpCloseHandle(void)
 
 static
 void
+test_IcmpZeroTtl(HANDLE hIcmp)
+{
+    IP_OPTION_INFORMATION Options = {0};
+    ICMP_ECHO_REPLY Reply[4];
+    IPAddr Address = htonl(INADDR_LOOPBACK);
+    char Data[] = "echo";
+    DWORD Count, Error;
+
+    SetLastError(0xDEADBEEF);
+    Count = IcmpSendEcho(hIcmp, Address, Data, sizeof(Data), &Options, Reply, sizeof(Reply), 1000);
+    Error = GetLastError();
+    ok(Count == 0, "IcmpSendEcho returned %lu replies\n", Count);
+    ok(Error == IP_BAD_OPTION, "IcmpSendEcho returned error %lu\n", Error);
+
+    SetLastError(0xDEADBEEF);
+    Count = IcmpSendEcho2(hIcmp, NULL, NULL, NULL, Address, Data, sizeof(Data),
+                          &Options, Reply, sizeof(Reply), 1000);
+    Error = GetLastError();
+    ok(Count == 0, "IcmpSendEcho2 returned %lu replies\n", Count);
+    ok(Error == IP_BAD_OPTION, "IcmpSendEcho2 returned error %lu\n", Error);
+}
+
+static
+void
 test_IcmpSendEcho(void)
 {
     HANDLE hIcmp;
@@ -105,6 +129,8 @@ test_IcmpSendEcho(void)
         skip("IcmpCreateFile failed unexpectedly: %lu\n", GetLastError());
         return;
     }
+
+    test_IcmpZeroTtl(hIcmp);
 
     ipaddr = 0x08080808; // 8.8.8.8
     ReplyBuffer = malloc(sizeof(ICMP_ECHO_REPLY) + sizeof(SendData));
