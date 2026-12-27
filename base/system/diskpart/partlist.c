@@ -3236,16 +3236,18 @@ GetVolumeFromPartition(
     {
         VolumeEntry = CONTAINING_RECORD(Entry, VOLENTRY, ListEntry);
 
-        if (VolumeEntry->pExtents == NULL)
-            return NULL;
-
-        for (i = 0; i < VolumeEntry->pExtents->NumberOfDiskExtents; i++)
+        if (VolumeEntry->pExtents)
         {
-            if (VolumeEntry->pExtents->Extents[i].DiskNumber == PartEntry->DiskEntry->DiskNumber)
+            for (i = 0; i < VolumeEntry->pExtents->NumberOfDiskExtents; i++)
             {
-                if ((VolumeEntry->pExtents->Extents[i].StartingOffset.QuadPart == PartEntry->StartSector.QuadPart * PartEntry->DiskEntry->BytesPerSector) &&
-                    (VolumeEntry->pExtents->Extents[i].ExtentLength.QuadPart == PartEntry->SectorCount.QuadPart * PartEntry->DiskEntry->BytesPerSector))
-                    return VolumeEntry;
+                if (VolumeEntry->pExtents->Extents[i].DiskNumber == PartEntry->DiskEntry->DiskNumber)
+                {
+                    if ((VolumeEntry->pExtents->Extents[i].StartingOffset.QuadPart ==
+                         PartEntry->StartSector.QuadPart * PartEntry->DiskEntry->BytesPerSector) &&
+                        (VolumeEntry->pExtents->Extents[i].ExtentLength.QuadPart ==
+                         PartEntry->SectorCount.QuadPart * PartEntry->DiskEntry->BytesPerSector))
+                        return VolumeEntry;
+                }
             }
         }
 

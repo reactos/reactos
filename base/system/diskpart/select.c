@@ -171,6 +171,7 @@ SelectPartition(
                 if (PartNumber == ulValue)
                 {
                     CurrentPartition = PartEntry;
+                    CurrentVolume = GetVolumeFromPartition(PartEntry);
                     ConResPrintf(StdOut, IDS_SELECT_PARTITION, PartNumber);
                     return EXIT_SUCCESS;
                 }
@@ -191,6 +192,7 @@ SelectPartition(
                 if (PartNumber == ulValue)
                 {
                     CurrentPartition = PartEntry;
+                    CurrentVolume = GetVolumeFromPartition(PartEntry);
                     ConResPrintf(StdOut, IDS_SELECT_PARTITION, PartNumber);
                     return EXIT_SUCCESS;
                 }
@@ -212,6 +214,7 @@ SelectPartition(
                 if (PartNumber == ulValue)
                 {
                     CurrentPartition = PartEntry;
+                    CurrentVolume = GetVolumeFromPartition(PartEntry);
                     ConResPrintf(StdOut, IDS_SELECT_PARTITION, PartNumber);
                     return EXIT_SUCCESS;
                 }
