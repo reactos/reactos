@@ -958,8 +958,6 @@
 @ stdcall OutputDebugStringA(str)
 @ stdcall OutputDebugStringW(wstr)
 @ stdcall -version=0x602+ PackageIdFromFullName(wstr long ptr ptr) @KERNELBASE_NAME@.PackageIdFromFullName
-@ stdcall ParseURLA(str ptr)
-@ stdcall ParseURLW(wstr ptr)
 @ stdcall PathAddBackslashA(str)
 @ stdcall PathAddBackslashW(wstr)
 @ stdcall PathAddExtensionA(str str)
