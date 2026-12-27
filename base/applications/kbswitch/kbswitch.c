@@ -168,7 +168,7 @@ GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
 
     if (IS_IME_HKL(hKL))
     {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), HandleToUlong(hKL));
+        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), HandleToLong(hKL));
         return;
     }
 
