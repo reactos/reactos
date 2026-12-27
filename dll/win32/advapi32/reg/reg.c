@@ -5186,12 +5186,14 @@ RegLoadMUIStringW(
 
     if (pszDirectory && *pszDirectory)
     {
+#if 0
         static BOOL fixme_once;
         if (!fixme_once++)
             FIXME("BaseDir parameter not yet supported!\n");
+#endif
     }
 
-    /* Check for value existence and correctness of it's type, allocate a buffer and load it. */
+    /* Check for value existence and correctness of its type, allocate a buffer and load it. */
     result = RegQueryValueExW(hKey, pszValue, NULL, &dwValueType, NULL, &cbData);
     if (result != ERROR_SUCCESS) goto cleanup;
     if (!(dwValueType == REG_SZ || dwValueType == REG_EXPAND_SZ) || !cbData)
