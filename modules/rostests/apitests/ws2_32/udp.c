@@ -15,8 +15,8 @@ typedef struct
 } UDP_PAIR;
 
 static CHAR Payload[] = "ABCDEFGH";
-static WSAOVERLAPPED Overlapped;
-static DWORD Completions;
+static LPWSAOVERLAPPED ExpectedRequest;
+static DWORD Completions, BytesSent;
 
 static VOID
 ClosePair(UDP_PAIR *Pair)
@@ -131,40 +131,60 @@ SendCompleted(DWORD Error, DWORD Transferred, LPWSAOVERLAPPED Request, DWORD Fla
 {
     UNREFERENCED_PARAMETER(Flags);
     ++Completions;
-    ok(Request == &Overlapped, "Unexpected OVERLAPPED %p\n", Request);
+    BytesSent = Transferred;
+    ok(Request == ExpectedRequest, "Unexpected OVERLAPPED %p\n", Request);
     ok(!Error, "Send completion error %lu\n", Error);
-    ok(Transferred == 8, "Send completion reported %lu bytes\n", Transferred);
 }
 
 static VOID
-TestAsyncSend(UDP_PAIR *Pair)
+TestAsyncSend(UDP_PAIR *Pair, WSABUF *Buffers, DWORD Count, LPWSAOVERLAPPED Request)
 {
-    WSABUF Buffer = {8, Payload};
-    DWORD Start;
+    DWORD Start, Wait;
     INT Result, Error;
+    BOOL FirstOnly;
+    CHAR Extra[16];
 
     /* A completion routine must still run when hEvent is non-NULL. */
-    Overlapped.hEvent = WSACreateEvent();
-    ok(Overlapped.hEvent != NULL, "WSACreateEvent failed, error %d\n", WSAGetLastError());
-    if (!Overlapped.hEvent)
+    Request->hEvent = WSACreateEvent();
+    ok(Request->hEvent != NULL, "WSACreateEvent failed, error %d\n", WSAGetLastError());
+    if (!Request->hEvent)
         return;
 
-    Result = WSASendTo(Pair->Sender, &Buffer, 1, NULL, 0, NULL, 0, &Overlapped, SendCompleted);
+    ExpectedRequest = Request;
+    Completions = BytesSent = 0;
+    Result = WSASendTo(Pair->Sender, Buffers, Count, NULL, 0, NULL, 0, Request, SendCompleted);
     Error = WSAGetLastError();
-    ok(!Result || Error == WSA_IO_PENDING, "WSASendTo returned %d, error %d\n", Result, Error);
-    if (!Result || Error == WSA_IO_PENDING)
+    ok(!Result || (Result == SOCKET_ERROR && Error == WSA_IO_PENDING),
+       "%lu buffers: WSASendTo returned %d, error %d\n", Count, Result, Error);
+    if (!Result || (Result == SOCKET_ERROR && Error == WSA_IO_PENDING))
     {
         Start = GetTickCount();
         while (!Completions && GetTickCount() - Start < 3000)
             SleepEx(20, TRUE);
         SleepEx(0, TRUE);
-        ok(Completions == 1, "Got %lu send completions\n", Completions);
-        CheckPacket(Pair, Payload, 8);
+        ok(Completions == 1, "%lu buffers: got %lu send completions\n", Count, Completions);
+        Wait = WaitForSingleObject(Request->hEvent, 0);
+        ok(Wait == WAIT_TIMEOUT, "Event wait returned %lu\n", Wait);
+
+        /* AFD currently sends only the first WSABUF. Still verify what arrived. */
+        FirstOnly = Count == 2 && BytesSent == Buffers[0].len && is_reactos();
+        todo_if(FirstOnly)
+            ok(BytesSent == 8, "%lu buffers: send completed with %lu bytes\n", Count, BytesSent);
+        CheckPacket(Pair, Payload, FirstOnly ? Buffers[0].len : 8);
+
+        Result = recv(Pair->Receiver, Extra, sizeof(Extra), 0);
+        Error = WSAGetLastError();
+        ok(Result == SOCKET_ERROR && Error == WSAEWOULDBLOCK,
+           "Unexpected extra datagram: recv returned %d, error %d\n", Result, Error);
     }
 }
 
 START_TEST(sendto)
 {
+    static WSAOVERLAPPED SingleRequest, SplitRequest;
+    static CHAR First[] = "!ABC!", Last[] = "!DEFGH!";
+    WSABUF Single = {8, Payload};
+    WSABUF Split[] = {{3, First + 1}, {5, Last + 1}};
     UDP_PAIR Pair;
     INT Result, Error, Length;
     SOCKADDR_IN Alternate = {0};
@@ -205,12 +225,17 @@ START_TEST(sendto)
         Override.Receiver = Other;
         CheckPacket(&Override, "control", 7);
     }
-    TestAsyncSend(&Pair);
+    TestAsyncSend(&Pair, &Single, 1, &SingleRequest);
+    TestAsyncSend(&Pair, Split, ARRAYSIZE(Split), &SplitRequest);
+    ok(!memcmp(First, "!ABC!", sizeof(First)) && !memcmp(Last, "!DEFGH!", sizeof(Last)),
+       "Send buffers were modified\n");
 
 Cleanup:
     if (Other != INVALID_SOCKET)
         closesocket(Other);
     ClosePair(&Pair);
-    if (Overlapped.hEvent)
-        WSACloseEvent(Overlapped.hEvent);
+    if (SingleRequest.hEvent)
+        WSACloseEvent(SingleRequest.hEvent);
+    if (SplitRequest.hEvent)
+        WSACloseEvent(SplitRequest.hEvent);
 }
