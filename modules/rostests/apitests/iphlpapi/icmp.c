@@ -95,7 +95,7 @@ test_IcmpSendEcho(void)
     unsigned long ipaddr = INADDR_NONE;
     DWORD bRet = 0, error = 0;
     char SendData[32] = "Data Buffer";
-    PVOID ReplyBuffer;
+    PICMP_ECHO_REPLY ReplyBuffer;
     DWORD ReplySize = 0;
 
     SetLastError(0xDEADBEEF);
@@ -126,6 +126,17 @@ test_IcmpSendEcho(void)
         NULL, ReplyBuffer, ReplySize, 5000);
 
     ok(bRet, "IcmpSendEcho failed unexpectedly: %lu\n", GetLastError());
+    if (bRet)
+    {
+        ok_int(ReplyBuffer->Status, IP_SUCCESS);
+        if (ReplyBuffer->Status == IP_SUCCESS)
+        {
+            ok_hex(ReplyBuffer->Address, ipaddr);
+            ok(ReplyBuffer->Data && ReplyBuffer->DataSize == sizeof(SendData) &&
+               !memcmp(ReplyBuffer->Data, SendData, sizeof(SendData)),
+               "Unexpected echo data (%u bytes)\n", ReplyBuffer->DataSize);
+        }
+    }
 
     free(ReplyBuffer);
     IcmpCloseHandle(hIcmp);
