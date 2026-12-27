@@ -117,3 +117,6 @@
 @ cdecl mbedtls_dsa_verify(ptr ptr long ptr long)
 @ cdecl mbedtls_dsa_sign(ptr ptr long ptr ptr ptr ptr)
 @ cdecl mbedtls_dsa_free(ptr)
+@ cdecl mbedtls_ssl_close_notify(ptr)
+@ cdecl mbedtls_ssl_list_ciphersuites()
+@ cdecl mbedtls_ssl_conf_ciphersuites_for_version(ptr ptr long long)

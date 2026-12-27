@@ -75,6 +75,7 @@ typedef struct
     mbedtls_entropy_context  entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
     struct schan_transport  *transport;
+    BOOL                     shutdown_pending;
 } MBEDTLS_SESSION, *PMBEDTLS_SESSION;
 
 /* custom `net_recv` callback adapter, mbedTLS uses it in mbedtls_ssl_read for
@@ -185,11 +186,44 @@ static void schan_imp_debug(void *ctx, int level, const char *file, int line, co
     WARN("MBEDTLS schan_imp_debug: %s:%04d: %s\n", file, line, str);
 }
 
+/* Indexed by the TLS minor version in mbedTLS. */
+static const DWORD protocol_versions[] =
+{
+    SP_PROT_SSL3, SP_PROT_TLS1,
+    SP_PROT_TLS1_1_CLIENT | SP_PROT_TLS1_1_SERVER,
+    SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_2_SERVER
+};
+
+static const int disabled_ciphersuites[] = {0};
+
+static BOOL schannel_set_protocols(mbedtls_ssl_config *conf, DWORD protocols)
+{
+    unsigned int v, first = _countof(protocol_versions), last = 0;
+
+    for (v = 0; v < _countof(protocol_versions); ++v)
+    {
+        if (!(protocols & protocol_versions[v])) continue;
+        if (first == _countof(protocol_versions)) first = v;
+        last = v;
+    }
+    if (first > last) return FALSE;
+
+    mbedtls_ssl_conf_min_version(conf, MBEDTLS_SSL_MAJOR_VERSION_3, first);
+    mbedtls_ssl_conf_max_version(conf, MBEDTLS_SSL_MAJOR_VERSION_3, last);
+
+    /* mbedTLS 2.x checks the negotiated version's suite list in ServerHello. */
+    for (v = first + 1; v < last; ++v)
+        if (!(protocols & protocol_versions[v]))
+            mbedtls_ssl_conf_ciphersuites_for_version(conf, disabled_ciphersuites, MBEDTLS_SSL_MAJOR_VERSION_3, v);
+
+    return TRUE;
+}
+
 BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cred)
 {
     MBEDTLS_SESSION *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(MBEDTLS_SESSION));
 
-    WARN("MBEDTLS schan_imp_create_session: %p %p %p\n", session, *session, cred);
+    TRACE("MBEDTLS schan_imp_create_session: %p %p\n", session, cred);
 
     if (!(*session = (schan_imp_session)s))
     {
@@ -209,8 +243,10 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
 
     WARN("MBEDTLS init conf\n");
     mbedtls_ssl_config_init(&s->conf);
-    mbedtls_ssl_config_defaults(&s->conf, MBEDTLS_SSL_IS_CLIENT,
-                                          MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (mbedtls_ssl_config_defaults(&s->conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                    MBEDTLS_SSL_PRESET_DEFAULT) ||
+        !schannel_set_protocols(&s->conf, cred->enabled_protocols))
+        goto failed;
 
     TRACE("MBEDTLS set BIO callbacks\n");
     mbedtls_ssl_set_bio(&s->ssl, s, schan_push_adapter, schan_pull_adapter, NULL);
@@ -229,19 +265,21 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
     mbedtls_ssl_conf_dbg(&s->conf, schan_imp_debug, stdout);
 
     TRACE("MBEDTLS setup\n");
-    mbedtls_ssl_setup(&s->ssl, &s->conf);
+    if (mbedtls_ssl_setup(&s->ssl, &s->conf)) goto failed;
 
     TRACE("MBEDTLS schan_imp_create_session END!\n");
     return TRUE;
+
+failed:
+    schan_imp_dispose_session(*session);
+    *session = NULL;
+    return FALSE;
 }
 
 void schan_imp_dispose_session(schan_imp_session session)
 {
     MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
     WARN("MBEDTLS schan_imp_dispose_session: %p\n", session);
-
-    /* tell the other peer (a server) that we are going away */
-    //ssl_close_notify(&s->ssl);
 
     mbedtls_ssl_free(&s->ssl);
     mbedtls_ctr_drbg_free(&s->ctr_drbg);
@@ -275,6 +313,25 @@ void schan_imp_set_session_target(schan_imp_session session, const char *target)
     mbedtls_ssl_set_hostname(&s->ssl, target);
 }
 
+SECURITY_STATUS schan_imp_shutdown(schan_imp_session session)
+{
+    MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
+    int err;
+
+    if (s->ssl.state != MBEDTLS_SSL_HANDSHAKE_OVER)
+        return SEC_E_INCOMPLETE_MESSAGE;
+
+    /* close_notify flushes any pending record instead of generating an alert. */
+    if (s->ssl.out_left && !s->shutdown_pending)
+        return SEC_E_OUT_OF_SEQUENCE;
+    err = mbedtls_ssl_close_notify(&s->ssl);
+    s->shutdown_pending = ROS_SCHAN_IS_BLOCKING(err);
+    if (s->shutdown_pending)
+        return SEC_E_BUFFER_TOO_SMALL;
+
+    return err ? SEC_E_INTERNAL_ERROR : SEC_E_OK;
+}
+
 SECURITY_STATUS schan_imp_handshake(schan_imp_session session)
 {
     MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
@@ -288,7 +345,15 @@ SECURITY_STATUS schan_imp_handshake(schan_imp_session session)
         TRACE("Received ERR_NET_WANT_READ/WRITE... let's try again!\n");
         return SEC_I_CONTINUE_NEEDED;
     }
-    else if (err == MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE)
+
+    if (err == MBEDTLS_ERR_SSL_BAD_HS_PROTOCOL_VERSION ||
+        (err == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE && s->ssl.in_msglen == 2 &&
+         s->ssl.in_msg[1] == MBEDTLS_SSL_ALERT_MSG_PROTOCOL_VERSION) ||
+        (err == MBEDTLS_ERR_SSL_BAD_HS_SERVER_HELLO &&
+         (unsigned int)s->ssl.minor_ver < _countof(s->conf.ciphersuite_list) &&
+         s->conf.ciphersuite_list[s->ssl.minor_ver] == disabled_ciphersuites))
+        return SEC_E_ALGORITHM_MISMATCH;
+    if (err == MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE)
     {
         ERR("schan_imp_handshake: SSL Feature unavailable...\n");
         return SEC_E_UNSUPPORTED_FUNCTION;
@@ -376,11 +441,9 @@ static DWORD schannel_get_protocol(const mbedtls_ssl_context *ssl, const mbedtls
     }
 }
 
-static ALG_ID schannel_get_cipher_algid(int ciphersuite_id)
+static ALG_ID schannel_get_cipher_algid(mbedtls_cipher_type_t cipher)
 {
-    const mbedtls_ssl_ciphersuite_t *cipher_suite = mbedtls_ssl_ciphersuite_from_id(ciphersuite_id);
-
-    switch (cipher_suite->cipher)
+    switch (cipher)
     {
         case MBEDTLS_CIPHER_NONE:
         case MBEDTLS_CIPHER_NULL:
@@ -403,37 +466,6 @@ static ALG_ID schannel_get_cipher_algid(int ciphersuite_id)
         case MBEDTLS_CIPHER_DES_EDE3_ECB:
         case MBEDTLS_CIPHER_DES_EDE3_CBC:
             return CALG_3DES;
-#endif
-
-#ifdef MBEDTLS_BLOWFISH_C
-        /* BLOWFISH */
-        case MBEDTLS_CIPHER_BLOWFISH_ECB:
-        case MBEDTLS_CIPHER_BLOWFISH_CBC:
-        case MBEDTLS_CIPHER_BLOWFISH_CFB64:
-        case MBEDTLS_CIPHER_BLOWFISH_CTR:
-            return CALG_RC4;  // (as schannel does not support it fake it as RC4, which has a
-                              //  similar profile of low footprint and medium-high security) CALG_BLOWFISH;
-#endif
-
-#ifdef MBEDTLS_CAMELLIA_C
-        /* CAMELLIA */
-        case MBEDTLS_CIPHER_CAMELLIA_128_ECB:
-        case MBEDTLS_CIPHER_CAMELLIA_192_ECB:
-        case MBEDTLS_CIPHER_CAMELLIA_256_ECB:
-        case MBEDTLS_CIPHER_CAMELLIA_128_CBC:
-        case MBEDTLS_CIPHER_CAMELLIA_192_CBC:
-        case MBEDTLS_CIPHER_CAMELLIA_256_CBC:
-        case MBEDTLS_CIPHER_CAMELLIA_128_CFB128:
-        case MBEDTLS_CIPHER_CAMELLIA_192_CFB128:
-        case MBEDTLS_CIPHER_CAMELLIA_256_CFB128:
-        case MBEDTLS_CIPHER_CAMELLIA_128_CTR:
-        case MBEDTLS_CIPHER_CAMELLIA_192_CTR:
-        case MBEDTLS_CIPHER_CAMELLIA_256_CTR:
-        case MBEDTLS_CIPHER_CAMELLIA_128_GCM:
-        case MBEDTLS_CIPHER_CAMELLIA_192_GCM:
-        case MBEDTLS_CIPHER_CAMELLIA_256_GCM:
-            return CALG_AES_256;  // (as schannel does not support it fake it as AES, which has a
-                                  //  similar profile, offering modern high security) CALG_CAMELLIA;
 #endif
 
 #ifdef MBEDTLS_AES_C
@@ -469,12 +501,9 @@ static ALG_ID schannel_get_cipher_algid(int ciphersuite_id)
             return CALG_AES_256;
 #endif
 
-        /* nothing to show? fall through */
         default:
-        {
-            FIXME("MBEDTLS schannel_get_cipher_algid: unknown algorithm %d\n", ciphersuite_id);
+            /* Camellia and Blowfish have no corresponding CryptoAPI ALG_ID. */
             return 0;
-        }
     }
 }
 
@@ -538,6 +567,106 @@ static ALG_ID schannel_get_kx_algid(int ciphersuite_id)
     }
 }
 
+static ALG_ID schannel_get_signature_algid(const mbedtls_ssl_ciphersuite_t *suite)
+{
+    switch (suite->key_exchange)
+    {
+        case MBEDTLS_KEY_EXCHANGE_RSA:
+        case MBEDTLS_KEY_EXCHANGE_DHE_RSA:
+        case MBEDTLS_KEY_EXCHANGE_ECDH_RSA:
+        case MBEDTLS_KEY_EXCHANGE_ECDHE_RSA:
+            return CALG_RSA_SIGN;
+        case MBEDTLS_KEY_EXCHANGE_ECDH_ECDSA:
+        case MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA:
+            return CALG_ECDSA;
+        default:
+            return 0;
+    }
+}
+
+static void schannel_add_alg(SecPkgCred_SupportedAlgs *algs, ALG_ID id)
+{
+    DWORD i;
+
+    if (!id) return;
+    for (i = 0; i < algs->cSupportedAlgs; ++i)
+        if (algs->palgSupportedAlgs[i] == id) return;
+    algs->palgSupportedAlgs[algs->cSupportedAlgs++] = id;
+}
+
+SECURITY_STATUS schan_imp_get_algorithms(DWORD protocols, SecPkgCred_SupportedAlgs *algs,
+                                        SecPkgCred_CipherStrengths *strengths)
+{
+    const int *suites = mbedtls_ssl_list_ciphersuites(), *id;
+    DWORD min_bits = MAXDWORD, max_bits = 0;
+    SecPkgCred_SupportedAlgs result = {0};
+
+    if (algs)
+    {
+        for (id = suites; *id; ++id) ;
+        result.palgSupportedAlgs = HeapAlloc(GetProcessHeap(), 0, (id - suites) * 4 * sizeof(ALG_ID));
+        if (!result.palgSupportedAlgs) return SEC_E_INSUFFICIENT_MEMORY;
+    }
+
+    for (id = suites; *id; ++id)
+    {
+        const mbedtls_ssl_ciphersuite_t *suite = mbedtls_ssl_ciphersuite_from_id(*id);
+        ALG_ID cipher, signature;
+        DWORD bits;
+        unsigned int v;
+
+        if (!suite) continue;
+        for (v = suite->min_minor_ver; v <= suite->max_minor_ver && v < _countof(protocol_versions); ++v)
+            if (protocols & protocol_versions[v]) break;
+        if (v > suite->max_minor_ver || v >= _countof(protocol_versions)) continue;
+
+        signature = schannel_get_signature_algid(suite);
+        cipher = schannel_get_cipher_algid(suite->cipher);
+        if (!signature || !cipher) continue;
+
+        bits = schannel_get_cipher_key_size(*id);
+        if (bits < min_bits) min_bits = bits;
+        if (bits > max_bits) max_bits = bits;
+        if (algs)
+        {
+            schannel_add_alg(&result, cipher);
+            schannel_add_alg(&result, schannel_get_mac_algid(*id));
+            schannel_add_alg(&result, signature);
+            schannel_add_alg(&result, schannel_get_kx_algid(*id));
+        }
+    }
+
+    if (!max_bits)
+    {
+        if (result.palgSupportedAlgs) HeapFree(GetProcessHeap(), 0, result.palgSupportedAlgs);
+        return SEC_E_UNSUPPORTED_FUNCTION;
+    }
+    if (algs) *algs = result;
+    if (strengths)
+    {
+        strengths->dwMinimumCipherStrength = min_bits;
+        strengths->dwMaximumCipherStrength = max_bits;
+    }
+    return SEC_E_OK;
+}
+
+SECURITY_STATUS schan_imp_get_key_info(schan_imp_session session, SecPkgContext_KeyInfoW *info)
+{
+    MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
+    const mbedtls_ssl_ciphersuite_t *suite;
+
+    if (s->ssl.state != MBEDTLS_SSL_HANDSHAKE_OVER || !s->ssl.session)
+        return SEC_E_OUT_OF_SEQUENCE;
+    suite = mbedtls_ssl_ciphersuite_from_id(s->ssl.session->ciphersuite);
+    if (!suite) return SEC_E_INTERNAL_ERROR;
+
+    info->SignatureAlgorithm = schannel_get_signature_algid(suite);
+    info->EncryptAlgorithm = schannel_get_cipher_algid(suite->cipher);
+    if (!info->SignatureAlgorithm || !info->EncryptAlgorithm) return SEC_E_UNSUPPORTED_FUNCTION;
+    info->KeySize = schannel_get_cipher_key_size(suite->id);
+    return SEC_E_OK;
+}
+
 unsigned int schan_imp_get_session_cipher_block_size(schan_imp_session session)
 {
     MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
@@ -565,12 +694,19 @@ SECURITY_STATUS schan_imp_get_connection_info(schan_imp_session session,
 {
     MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
 
-    int ciphersuite_id = mbedtls_ssl_get_ciphersuite_id(mbedtls_ssl_get_ciphersuite(&s->ssl));
+    const mbedtls_ssl_ciphersuite_t *suite;
+    int ciphersuite_id;
+
+    if (s->ssl.state != MBEDTLS_SSL_HANDSHAKE_OVER || !s->ssl.session)
+        return SEC_E_OUT_OF_SEQUENCE;
+    ciphersuite_id = s->ssl.session->ciphersuite;
+    suite = mbedtls_ssl_ciphersuite_from_id(ciphersuite_id);
+    if (!suite) return SEC_E_INTERNAL_ERROR;
 
     TRACE("MBEDTLS schan_imp_get_connection_info %p %p.\n", session, info);
 
     info->dwProtocol       = schannel_get_protocol(&s->ssl, &s->conf);
-    info->aiCipher         = schannel_get_cipher_algid(ciphersuite_id);
+    info->aiCipher         = schannel_get_cipher_algid(suite->cipher);
     info->dwCipherStrength = schannel_get_cipher_key_size(ciphersuite_id);
     info->aiHash           = schannel_get_mac_algid(ciphersuite_id);
     info->dwHashStrength   = schannel_get_mac_key_size(ciphersuite_id);
@@ -685,8 +821,8 @@ SECURITY_STATUS schan_imp_recv(schan_imp_session session, void *buffer,
     else if (ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
     {
         *length = 0;
-        TRACE("MBEDTLS schan_imp_recv: ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY -> SEC_E_OK\n");
-        return SEC_E_OK;
+        TRACE("Received peer close_notify\n");
+        return SEC_I_CONTEXT_EXPIRED;
     }
     else
     {
