@@ -39,7 +39,6 @@ PRIORITIES = (
     'ntdll.dll',
     'ntdll_vista.dll',
     'kernel32.dll',
-    'kernel32_vista.dll',
     'kernelbase_ros.dll',
     'msvcrt.dll',
     'ucrtbase.dll',
