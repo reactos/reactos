@@ -39,6 +39,9 @@ SelectDisk(
         return EXIT_SUCCESS;
     }
 
+    CurrentPartition = NULL;
+    CurrentVolume = NULL;
+
     if (!_wcsicmp(argv[2], L"system"))
     {
         CurrentDisk = NULL;
@@ -47,7 +50,6 @@ SelectDisk(
         DiskEntry = CONTAINING_RECORD(Entry, DISKENTRY, ListEntry);
 
         CurrentDisk = DiskEntry;
-        CurrentPartition = NULL;
         ConResPrintf(StdOut, IDS_SELECT_DISK, CurrentDisk->DiskNumber);
         return EXIT_SUCCESS;
     }
@@ -55,7 +57,6 @@ SelectDisk(
     {
         if (CurrentDisk == NULL)
         {
-            CurrentPartition = NULL;
             ConResPuts(StdErr, IDS_SELECT_DISK_ENUM_NO_START);
             return EXIT_SUCCESS;
         }
@@ -63,7 +64,6 @@ SelectDisk(
         if (CurrentDisk->ListEntry.Flink == &DiskListHead)
         {
             CurrentDisk = NULL;
-            CurrentPartition = NULL;
             ConResPuts(StdErr, IDS_SELECT_DISK_ENUM_FINISHED);
             return EXIT_SUCCESS;
         }
@@ -73,7 +73,6 @@ SelectDisk(
         DiskEntry = CONTAINING_RECORD(Entry, DISKENTRY, ListEntry);
 
         CurrentDisk = DiskEntry;
-        CurrentPartition = NULL;
         ConResPrintf(StdOut, IDS_SELECT_DISK, CurrentDisk->DiskNumber);
         return EXIT_SUCCESS;
     }
@@ -96,7 +95,6 @@ SelectDisk(
             if (DiskEntry->DiskNumber == ulValue)
             {
                 CurrentDisk = DiskEntry;
-                CurrentPartition = NULL;
                 ConResPrintf(StdOut, IDS_SELECT_DISK, CurrentDisk->DiskNumber);
                 return EXIT_SUCCESS;
             }
