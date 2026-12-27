@@ -2,7 +2,7 @@
  * PROJECT:     ReactOS API Tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Tests for GetBestRoute and GetBestInterface
- * COPYRIGHT:   Copyright 2026 ReactOS contributors
+ * COPYRIGHT:   Copyright 2026 Samuel Serapion <samcharly@hotmail.com>
  */
 
 #include <apitest.h>
