@@ -125,7 +125,8 @@ FlushConnectQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status)
         Entry = RemoveHeadList(&Connection->ConnectRequest);
         Bucket = CONTAINING_RECORD( Entry, TDI_BUCKET, Entry );
 
-        Bucket->Status = Status;
+        /* A reset during the TCP handshake is a connection refusal. */
+        Bucket->Status = Status == STATUS_REMOTE_DISCONNECT ? STATUS_CONNECTION_REFUSED : Status;
         Bucket->Information = 0;
 
         CompleteBucket(Connection, Bucket, FALSE);
@@ -420,22 +421,8 @@ VOID
 TCPConnectEventHandler(void *arg, const err_t err)
 {
     PCONNECTION_ENDPOINT Connection = (PCONNECTION_ENDPOINT)arg;
-    PTDI_BUCKET Bucket;
-    PLIST_ENTRY Entry;
 
     LockObject(Connection);
-
-    while (!IsListEmpty(&Connection->ConnectRequest))
-    {
-        Entry = RemoveHeadList(&Connection->ConnectRequest);
-
-        Bucket = CONTAINING_RECORD( Entry, TDI_BUCKET, Entry );
-
-        Bucket->Status = TCPTranslateError(err);
-        Bucket->Information = 0;
-
-        CompleteBucket(Connection, Bucket, FALSE);
-    }
-
+    FlushConnectQueue(Connection, TCPTranslateError(err));
     UnlockObject(Connection);
 }
