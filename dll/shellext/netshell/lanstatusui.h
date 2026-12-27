@@ -28,6 +28,7 @@ typedef struct
     DWORD IpAddress;
     DWORD SubnetMask;
     DWORD Gateway;
+    UINT GatewayRetries;
     UINT uID;
     UINT Status;
 } LANSTATUSUI_CONTEXT;

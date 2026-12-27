@@ -575,6 +575,8 @@ LANStatusUiDetailsDlg(
     return FALSE;
 }
 
+VOID InitializePropertyDialog(LANSTATUSUI_CONTEXT *pContext, NETCON_PROPERTIES *pProperties);
+
 INT_PTR
 CALLBACK
 LANStatusUiAdvancedDlg(
@@ -584,18 +586,58 @@ LANStatusUiAdvancedDlg(
     LPARAM lParam)
 {
     WCHAR szBuffer[100] = {0};
-    PROPSHEETPAGE *page;
-    LANSTATUSUI_CONTEXT * pContext;
+    LANSTATUSUI_CONTEXT *pContext;
     DWORD dwIpAddr;
-
 
     switch (uMsg)
     {
         case WM_INITDIALOG:
-            page = (PROPSHEETPAGE*)lParam;
-            pContext = (LANSTATUSUI_CONTEXT*)page->lParam;
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (LONG_PTR)pContext);
-            if (pContext->DHCPEnabled)
+        case WM_TIMER:
+            if (uMsg == WM_INITDIALOG)
+            {
+                pContext = (LANSTATUSUI_CONTEXT*)((PROPSHEETPAGE*)lParam)->lParam;
+                SetWindowLongPtr(hwndDlg, DWLP_USER, (LONG_PTR)pContext);
+
+                /* DHCP may supply the gateway a few seconds after the address. */
+                pContext->GatewayRetries = 5;
+                if (pContext->DHCPEnabled && (!pContext->IpAddress || !pContext->Gateway))
+                    SetTimer(hwndDlg, NETTIMERID, NETTIMERINTERVAL, NULL);
+            }
+            else
+            {
+                pContext = (LANSTATUSUI_CONTEXT*)GetWindowLongPtr(hwndDlg, DWLP_USER);
+                if (wParam != NETTIMERID || !pContext)
+                    return FALSE;
+
+                if (pContext->IpAddress && pContext->GatewayRetries)
+                {
+                    if (--pContext->GatewayRetries == 0)
+                        KillTimer(hwndDlg, NETTIMERID);
+                }
+
+                NETCON_PROPERTIES *pProperties;
+                if (pContext->pNet->GetProperties(&pProperties) != S_OK)
+                    return TRUE;
+
+                InitializePropertyDialog(pContext, pProperties);
+                NcFreeNetconProperties(pProperties);
+                if (pContext->DHCPEnabled && !pContext->IpAddress)
+                    return TRUE;
+
+                if (!pContext->DHCPEnabled || pContext->Gateway)
+                    KillTimer(hwndDlg, NETTIMERID);
+            }
+
+            if (pContext->DHCPEnabled && !pContext->IpAddress)
+            {
+                if (!LoadStringW(netshell_hInstance, IDS_INVALID_IP_ADDRESS,
+                                 szBuffer, _countof(szBuffer)))
+                {
+                    LoadStringW(netshell_hInstance, IDS_STATUS_CONNECTING,
+                                szBuffer, _countof(szBuffer));
+                }
+            }
+            else if (pContext->DHCPEnabled)
                 LoadStringW(netshell_hInstance, IDS_ASSIGNED_DHCP, szBuffer, sizeof(szBuffer)/sizeof(WCHAR));
             else
                 LoadStringW(netshell_hInstance, IDS_ASSIGNED_MANUAL, szBuffer, sizeof(szBuffer)/sizeof(WCHAR));
@@ -619,9 +661,14 @@ LANStatusUiAdvancedDlg(
             {
                 _swprintf(szBuffer, L"%u.%u.%u.%u", FIRST_IPADDRESS(dwIpAddr), SECOND_IPADDRESS(dwIpAddr),
                           THIRD_IPADDRESS(dwIpAddr), FOURTH_IPADDRESS(dwIpAddr));
-                SendDlgItemMessageW(hwndDlg, IDC_DETAILSGATEWAY, WM_SETTEXT, 0, (LPARAM)szBuffer);
             }
+            else
+                szBuffer[0] = L'\0';
+            SetDlgItemTextW(hwndDlg, IDC_DETAILSGATEWAY, szBuffer);
             return TRUE;
+        case WM_DESTROY:
+            KillTimer(hwndDlg, NETTIMERID);
+            break;
         case WM_COMMAND:
             if (LOWORD(wParam) == IDC_DETAILS)
             {
@@ -776,6 +823,8 @@ InitializePropertyDialog(
     pContext->IpAddress = inet_addr(pCurAdapter->IpAddressList.IpAddress.String);
     pContext->SubnetMask = inet_addr(pCurAdapter->IpAddressList.IpMask.String);
     pContext->Gateway = inet_addr(pCurAdapter->GatewayList.IpAddress.String);
+    if (pContext->Gateway == INADDR_NONE)
+        pContext->Gateway = 0;
     pContext->DHCPEnabled = pCurAdapter->DhcpEnabled;
     CoTaskMemFree(pStr);
     CoTaskMemFree(pAdapterInfo);
