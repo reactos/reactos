@@ -848,9 +848,9 @@ DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDRO
   if (!pBestRoute)
     return ERROR_INVALID_PARAMETER;
 
-  AllocateAndGetIpForwardTableFromStack(&table, FALSE, GetProcessHeap(), 0);
-  if (table) {
-    DWORD ndx, minMaskSize, matchedNdx = 0;
+  ret = AllocateAndGetIpForwardTableFromStack(&table, FALSE, GetProcessHeap(), 0);
+  if (ret == NO_ERROR) {
+    DWORD ndx, minMaskSize, matchedNdx = table->dwNumEntries;
 
     for (ndx = 0, minMaskSize = 255; ndx < table->dwNumEntries; ndx++) {
       if ((dwDestAddr & table->table[ndx].dwForwardMask) ==
@@ -867,12 +867,12 @@ DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDRO
         }
       }
     }
-    memcpy(pBestRoute, &table->table[matchedNdx], sizeof(MIB_IPFORWARDROW));
+    if (matchedNdx < table->dwNumEntries)
+      memcpy(pBestRoute, &table->table[matchedNdx], sizeof(MIB_IPFORWARDROW));
+    else
+      ret = ERROR_CAN_NOT_COMPLETE;
     HeapFree(GetProcessHeap(), 0, table);
-    ret = ERROR_SUCCESS;
   }
-  else
-    ret = ERROR_OUTOFMEMORY;
   TRACE("returning %ld\n", ret);
   return ret;
 }
