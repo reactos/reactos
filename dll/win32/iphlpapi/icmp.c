@@ -314,6 +314,12 @@ IcmpSendEcho2(
         return 0;
     }
 
+    if (RequestOptions != NULL && RequestOptions->Ttl == 0)
+    {
+        SetLastError(IP_BAD_OPTION);
+        return 0;
+    }
+
     // IO_STATUS_BLOCK will be stored inside ReplyBuffer (in the end)
     // that's because the function may return before device request ends
     IoStatusBlock = (PIO_STATUS_BLOCK)((PUCHAR)ReplyBuffer + ReplySize - sizeof(IO_STATUS_BLOCK));
@@ -453,6 +459,12 @@ IcmpSendEcho(
     if (ReplySize < RequestSize + sizeof(ICMP_ECHO_REPLY))
     {
         SetLastError(IP_GENERAL_FAILURE);
+        return 0;
+    }
+
+    if (RequestOptions != NULL && RequestOptions->Ttl == 0)
+    {
+        SetLastError(IP_BAD_OPTION);
         return 0;
     }
 
