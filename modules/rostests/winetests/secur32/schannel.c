@@ -624,9 +624,10 @@ static int receive_data(SOCKET sock, SecBuffer *buf)
         }
         received += ret;
 
-        while (expected < received)
+        while (expected + 5 <= received)
         {
             unsigned frame_size = 5 + ((data[3]<<8) | data[4]);
+            if (frame_size > received - expected) break;
             expected += frame_size;
             data += frame_size;
         }
@@ -670,6 +671,73 @@ static void test_InitializeSecurityContext(void)
     FreeCredentialsHandle(&cred_handle);
 }
 
+static void test_incomplete_record(CtxtHandle *ctx, BYTE *data, unsigned size, unsigned missing)
+{
+    SecBuffer buf[4] = {{size, SECBUFFER_DATA, data}};
+    SecBufferDesc desc = {SECBUFFER_VERSION, 4, buf};
+    SECURITY_STATUS status;
+    unsigned i;
+
+    status = DecryptMessage(ctx, &desc, 0, NULL);
+    ok(status == SEC_E_INCOMPLETE_MESSAGE, "size %u, got %08x\n", size, status);
+    for (i = 0; i < 2; ++i)
+    {
+        ok(buf[i].BufferType == SECBUFFER_MISSING, "buffer %u type %lu\n", i, buf[i].BufferType);
+        ok(buf[i].cbBuffer == missing, "size %u, buffer %u missing %lu, expected %u\n",
+           size, i, buf[i].cbBuffer, missing);
+    }
+}
+
+/* Connection: close can put the alert in the same read as the response. */
+static void test_peer_shutdown(CtxtHandle *ctx, SOCKET sock, BYTE *data, unsigned size)
+{
+    BYTE input[8192];
+    unsigned i, len;
+    DWORD timeout = 2000;
+    SECURITY_STATUS status;
+
+    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout)))
+    {
+        skip("Cannot set receive timeout\n");
+        return;
+    }
+    for (i = 0; i < 8; ++i)
+    {
+        SecBuffer buf[4] = {{0}};
+        SecBufferDesc desc = {SECBUFFER_VERSION, 4, buf};
+        BOOL alert;
+
+        if (!size)
+        {
+            int ret;
+
+            buf[0].pvBuffer = data = input;
+            buf[0].cbBuffer = sizeof(input);
+            ret = receive_data(sock, buf);
+            if (ret < 0) return;
+            size = ret;
+        }
+        if (size < 5) break;
+        len = 5 + (data[3] << 8) + data[4];
+        if (len > size) break;
+        alert = data[0] == 21;
+        buf[0].pvBuffer = data;
+        buf[0].BufferType = SECBUFFER_DATA;
+        buf[0].cbBuffer = len;
+        status = DecryptMessage(ctx, &desc, 0, NULL);
+        if (alert)
+        {
+            ok(status == SEC_I_CONTEXT_EXPIRED, "Expected SEC_I_CONTEXT_EXPIRED, got %08x\n", status);
+            return;
+        }
+        ok(status == SEC_E_OK, "DecryptMessage failed: %08x\n", status);
+        if (status != SEC_E_OK) return;
+        data += len;
+        size -= len;
+    }
+    skip("Peer did not send a TLS shutdown alert\n");
+}
+
 static void test_communication(void)
 {
     int ret;
@@ -696,7 +764,7 @@ static void test_communication(void)
     SecBuffer *buf;
     unsigned buf_size = 8192;
     unsigned char *data;
-    unsigned data_size;
+    unsigned data_size, record_size;
 
     if (!pQueryContextAttributesA)
     {
@@ -881,6 +949,15 @@ todo_wine
     status = QueryCredentialsAttributesA(&cred_handle, SECPKG_CRED_ATTR_NAMES, &names);
     ok(status == SEC_E_NO_CREDENTIALS || status == SEC_E_UNSUPPORTED_FUNCTION /* before Vista */, "expected SEC_E_NO_CREDENTIALS, got %08x\n", status);
 
+    cert = (void *)0xdeadbeef;
+    status = pQueryContextAttributesA(&context, SECPKG_ATTR_LOCAL_CERT_CONTEXT, &cert);
+    ok(status == SEC_E_NO_CREDENTIALS, "Local certificate A returned %08x\n", status);
+    ok(cert == (void *)0xdeadbeef, "Local certificate A changed to %p\n", cert);
+    cert = (void *)0xdeadbeef;
+    status = QueryContextAttributesW(&context, SECPKG_ATTR_LOCAL_CERT_CONTEXT, &cert);
+    ok(status == SEC_E_NO_CREDENTIALS, "Local certificate W returned %08x\n", status);
+    ok(cert == (void *)0xdeadbeef, "Local certificate W changed to %p\n", cert);
+
     status = pQueryContextAttributesA(&context, SECPKG_ATTR_REMOTE_CERT_CONTEXT, (void*)&cert);
     ok(status == SEC_E_OK, "QueryContextAttributesW(SECPKG_ATTR_REMOTE_CERT_CONTEXT) failed: %08x\n", status);
     if(status == SEC_E_OK) {
@@ -982,7 +1059,12 @@ todo_wine
 
     reset_buffers(&buffers[0]);
     buf->cbBuffer = buf_size;
-    data_size = receive_data(sock, buf);
+    ret = receive_data(sock, buf);
+    if (ret < 5) goto done;
+    data_size = ret;
+    record_size = 5 + (data[3] << 8) + data[4];
+    test_incomplete_record(&context, data, 3, 2);
+    test_incomplete_record(&context, data, record_size - 1, 1);
 
     /* Too few buffers */
     --buffers[0].cBuffers;
@@ -1024,10 +1106,10 @@ todo_wine
         ok(buffers[0].pBuffers[1].BufferType == SECBUFFER_DATA, "Expected second buffer to be SECBUFFER_DATA\n");
         ok(buffers[0].pBuffers[2].BufferType == SECBUFFER_STREAM_TRAILER, "Expected third buffer to be SECBUFFER_STREAM_TRAILER\n");
 
-        data = buffers[0].pBuffers[1].pvBuffer;
-        data[buffers[0].pBuffers[1].cbBuffer] = 0;
+        test_peer_shutdown(&context, sock, data + record_size, data_size - record_size);
     }
 
+done:
     DeleteSecurityContext(&context);
     FreeCredentialsHandle(&cred_handle);
 
