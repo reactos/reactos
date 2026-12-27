@@ -200,7 +200,7 @@ VBEReadOemString(
       return 0;
    }
 
-   for (i = 0; i < MaxRead && AnsiStr[i] != '\0'; i++)
+   for (i = 0; i < MaxRead && AnsiStr[i] != ANSI_NULL; i++)
    {
       Buffer[i] = (UCHAR)AnsiStr[i];
    }
