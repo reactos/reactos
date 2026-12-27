@@ -781,36 +781,33 @@ CcpMarkDirtyVacbPages(
     NewBits = DirtyMask & ~Vacb->DirtyPageMap;
     NewPages = CcpPopCount64(NewBits);
 
-    if (Vacb->Dirty)
+    /* Dirty but off the list means it's being torn down */
+    if (Vacb->Dirty && IsListEmpty(&Vacb->DirtyVacbListEntry))
     {
-        /* Already on the dirty list, only account for the new pages */
-        if (!IsListEmpty(&Vacb->DirtyVacbListEntry))
-        {
-            Vacb->DirtyPageMap |= NewBits;
-            CcTotalDirtyPages += NewPages;
-            SharedCacheMap->DirtyPages += NewPages;
-        }
-
         KeReleaseSpinLockFromDpcLevel(&SharedCacheMap->CacheMapLock);
         KeReleaseQueuedSpinLock(LockQueueMasterLock, oldIrql);
         return;
     }
 
-    InsertTailList(&DirtyVacbListHead, &Vacb->DirtyVacbListEntry);
+    if (!Vacb->Dirty)
+    {
+        InsertTailList(&DirtyVacbListHead, &Vacb->DirtyVacbListEntry);
+        CcRosVacbIncRefCount(Vacb);
+
+        /* Move to the tail of the LRU list */
+        RemoveEntryList(&Vacb->VacbLruListEntry);
+        InsertTailList(&VacbLruListHead, &Vacb->VacbLruListEntry);
+
+        Vacb->Dirty = TRUE;
+    }
+
     Vacb->DirtyPageMap |= NewBits;
     CcTotalDirtyPages += NewPages;
     SharedCacheMap->DirtyPages += NewPages;
-    CcRosVacbIncRefCount(Vacb);
-
-    /* Move to the tail of the LRU list */
-    RemoveEntryList(&Vacb->VacbLruListEntry);
-    InsertTailList(&VacbLruListHead, &Vacb->VacbLruListEntry);
-
-    Vacb->Dirty = TRUE;
 
     KeReleaseSpinLockFromDpcLevel(&SharedCacheMap->CacheMapLock);
 
-    /* Schedule a lazy writer run to now that we have dirty VACB */
+    /* Schedule a lazy writer run now that we have dirty pages */
     if (!LazyWriter.ScanActive)
     {
         CcScheduleLazyWriteScan(FALSE);
