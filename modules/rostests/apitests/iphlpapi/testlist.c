@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_GetBestRoute(void);
 extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetInterfaceName(void);
@@ -13,6 +14,7 @@ extern void func_SendARP(void);
 
 const struct test winetest_testlist[] =
 {
+    { "GetBestRoute",               func_GetBestRoute },
     { "GetExtendedTcpTable",        func_GetExtendedTcpTable },
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetInterfaceName",           func_GetInterfaceName },
