@@ -1595,7 +1595,7 @@ co_UserActivateKeyboardLayout(
     if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
     {
         /* Send the HKL if needed and remember it */
-        if (HandleToLong(ghKLSentToShell) != HandleToLong(pKL->hkl))
+        if (ghKLSentToShell != pKL->hkl)
         {
             co_IntShellHookNotify(HSHELL_LANGUAGE, 0, (LPARAM)pKL->hkl);
             ghKLSentToShell = pKL->hkl;

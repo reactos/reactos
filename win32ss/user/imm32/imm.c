@@ -716,7 +716,7 @@ Imm32DestroyInputContext(HIMC hIMC, HKL hKL, BOOL bKeep)
 
     CtfImmTIMDestroyInputContext(hIMC);
 
-    if (HandleToLong(pClientImc->hKL) == HandleToLong(hKL))
+    if (pClientImc->hKL == hKL)
     {
         pImeDpi = ImmLockImeDpi(hKL);
         if (pImeDpi)

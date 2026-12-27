@@ -1022,7 +1022,7 @@ UserGetImeInfoEx(
     {
         do
         {
-            if (HandleToLong(pInfoEx->hkl) == HandleToLong(pkl->hkl))
+            if (HandleToLong(pkl->hkl) == HandleToLong(pInfoEx->hkl))
             {
                 if (!pkl->piiex)
                 {

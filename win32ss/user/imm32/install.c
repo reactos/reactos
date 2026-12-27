@@ -161,7 +161,7 @@ Imm32AssignNewLayout(
             HKL hKL = LongToHandle(MAKELONG(wLangID, nID));
             for (iKL = 0; iKL < cKLs; ++iKL)
             {
-                if (HandleToLong(pLayouts[iKL].hKL) == HandleToLong(hKL))
+                if (pLayouts[iKL].hKL == hKL)
                     break;
             }
             if (iKL >= cKLs)
@@ -586,7 +586,7 @@ ImmInstallIMEW(
         if (Imm32WriteImeLayout(hNewKL, pchFileTitle, lpszLayoutText))
         {
             /* Replace the current keyboard layout */
-            StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToUlong(hNewKL));
+            StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToLong(hNewKL));
             hNewKL = LoadKeyboardLayoutW(szImeKey, KLF_REPLACELANG);
         }
         else

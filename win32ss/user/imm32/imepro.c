@@ -323,7 +323,7 @@ ImmIMPSetIMEW(
         ImmLocalFree(phKLs);
     }
 
-    if (hTargetKL && HandleToLong(GetKeyboardLayout(0)) != HandleToLong(hTargetKL))
+    if (hTargetKL && GetKeyboardLayout(0) != hTargetKL)
     {
         HWND hwndFocus = GetFocus();
         if (hwndFocus)
