@@ -28,6 +28,7 @@
 
 #include "resource.h"
 
+/* The maximum volume label length is 32 characters */
 #define MAX_LABEL_LENGTH 32
 #define MAX_DRIVE_LENGTH  2
 
@@ -138,8 +139,8 @@ int wmain(int argc, WCHAR *argv[])
     WCHAR szBuffer[80] = L"";
     WCHAR szLabel[80] = L"";
     WCHAR szOldLabel[80];
+    WCHAR fileSystem[MAX_PATH+1];
     DWORD dwSerialNr;
-    INT i;
 
     /* Initialize the Console Standard Streams */
     ConInitStdStreams();
@@ -153,7 +154,8 @@ int wmain(int argc, WCHAR *argv[])
 
     if (argc > 1)
     {
-        size_t len = 0;
+        SIZE_T len = 0;
+        INT i;
         for (i = 1; i < argc; i++)
         {
             if (i > 1)
@@ -209,30 +211,44 @@ int wmain(int argc, WCHAR *argv[])
         return 1;
     }
 
-    if (wcslen(szLabel) == 0)
+    if (!*szLabel)
     {
-        GetVolumeInformationW(szRootPath, szOldLabel, ARRAYSIZE(szOldLabel), &dwSerialNr,
-                              NULL, NULL, NULL, 0);
+        SIZE_T len;
+
+        GetVolumeInformationW(szRootPath, szOldLabel, ARRAYSIZE(szOldLabel),
+                              &dwSerialNr, NULL, NULL,
+                              fileSystem, ARRAYSIZE(fileSystem));
 
         /* print drive info */
-        if (szOldLabel[0] != UNICODE_NULL)
-        {
+        if (szOldLabel[0])
             ConResPrintf(StdOut, STRING_LABEL_TEXT1, towupper(szRootPath[0]), szOldLabel);
-        }
         else
-        {
             ConResPrintf(StdOut, STRING_LABEL_TEXT2, towupper(szRootPath[0]));
-        }
 
         /* print the volume serial number */
         ConResPrintf(StdOut, STRING_LABEL_TEXT3, HIWORD(dwSerialNr), LOWORD(dwSerialNr));
 
-        ConResPuts(StdOut, STRING_LABEL_TEXT4);
-
-        ConInString(szLabel, ARRAYSIZE(szLabel));
+        if (_wcsicmp(fileSystem, L"FAT")   == 0 ||
+            _wcsicmp(fileSystem, L"FAT32") == 0)
+        {
+            len = 11;
+            ConResPuts(StdOut, STRING_ENTER_LABEL_11);
+        }
+        else
+        if (_wcsicmp(fileSystem, L"EXFAT") == 0)
+        {
+            len = 15; // Windows allows up to 15 characters for EXFAT
+            ConResPuts(StdOut, STRING_ENTER_LABEL_15);
+        }
+        else
+        {
+            len = MAX_LABEL_LENGTH; // == 32
+            ConResPuts(StdOut, STRING_ENTER_LABEL_32);
+        }
+        ConInString(szLabel, len + 1);
         ConPuts(StdOut, L"\n");
 
-        if (wcslen(szLabel) == 0)
+        if (!*szLabel)
         {
             if (PromptYesNo() == FALSE)
                 return 0;

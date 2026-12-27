@@ -58,7 +58,8 @@
 
 #define FMIFS_IMPORT_DLL
 
-#define LABEL_INPUT_LENGTH (11 + 1)
+/* The maximum volume label length is 32 characters */
+#define MAX_LABEL_LENGTH 32
 
 // Globals
 BOOL    Error = FALSE;
@@ -358,8 +359,8 @@ int wmain(int argc, WCHAR *argv[])
     DEVICE_INFORMATION DeviceInformation;
     FMIFS_MEDIA_FLAG media = FMIFS_HARDDISK;
     DWORD driveType;
-    WCHAR fileSystem[1024];
-    WCHAR volumeName[1024];
+    WCHAR volumeName[80];
+    WCHAR fileSystem[MAX_PATH+1];
     WCHAR input[1024];
     DWORD serialNumber;
     ULARGE_INTEGER totalNumberOfBytes, totalNumberOfFreeBytes;
@@ -601,8 +602,24 @@ int wmain(int argc, WCHAR *argv[])
     {
         SIZE_T len;
 
-        ConResPuts(StdOut, STRING_ENTER_LABEL);
-        fgetws(input, LABEL_INPUT_LENGTH, stdin);
+        if (_wcsicmp(FileSystem, L"FAT")   == 0 ||
+            _wcsicmp(FileSystem, L"FAT32") == 0)
+        {
+            len = 11;
+            ConResPuts(StdOut, STRING_ENTER_LABEL_11);
+        }
+        else
+        if (_wcsicmp(FileSystem, L"EXFAT") == 0)
+        {
+            len = 15; // Windows allows up to 15 characters for EXFAT
+            ConResPuts(StdOut, STRING_ENTER_LABEL_15);
+        }
+        else
+        {
+            len = MAX_LABEL_LENGTH; // == 32
+            ConResPuts(StdOut, STRING_ENTER_LABEL_32);
+        }
+        fgetws(input, len + 1, stdin);
         // Remove ending LF, if present.
         len = wcslen(input);
         if (len && input[len - 1] == L'\n')
