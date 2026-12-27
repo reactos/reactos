@@ -181,14 +181,13 @@ VBEReadOemString(
    PWCHAR Buffer,
    ULONG MaxChars)
 {
+   ULONG MaxRead, i;
    CHAR AnsiStr[128];
-   ULONG MaxRead;
-   ULONG i;
 
    if (RealModePtr == 0 || RealModePtr == 0xFFFFFFFF || MaxChars < 2)
       return 0;
 
-   MaxRead = min(sizeof(AnsiStr) - 1, MaxChars - 1);
+   MaxRead = min(sizeof(AnsiStr), MaxChars) - 1;
    VideoPortZeroMemory(AnsiStr, sizeof(AnsiStr));
 
    if (DeviceExtension->Int10Interface.Int10ReadMemory(
