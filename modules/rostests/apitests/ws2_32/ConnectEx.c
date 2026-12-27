@@ -2,6 +2,7 @@
  * PROJECT:     ReactOS API tests
  * LICENSE:     GPL-2.0-or-later
  * PURPOSE:     ConnectEx completion and initial data on loopback (CORE-17174)
+ * COPYRIGHT:   Copyright 2026 Samuel Serapion <samcharly@hotmail.com>
  */
 
 #include "ws2_32.h"
