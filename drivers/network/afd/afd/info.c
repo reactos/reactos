@@ -55,7 +55,11 @@ AfdGetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
         break;
 
     case AFD_INFO_RECEIVE_CONTENT_SIZE:
-        InfoReq->Information.Ulong = FCB->Recv.Content - FCB->Recv.BytesUsed;
+        /* A shrunken UDP queue still owns the complete datagrams. */
+        if (FCB->MaxDatagramSize)
+            InfoReq->Information.Ulong = min(FCB->Recv.Content, FCB->Recv.Size);
+        else
+            InfoReq->Information.Ulong = FCB->Recv.Content - FCB->Recv.BytesUsed;
         break;
 
         case AFD_INFO_SENDS_IN_PROGRESS:
@@ -124,6 +128,22 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                 FCB->OobInline = InfoReq->Information.Boolean;
                 break;
             case AFD_INFO_RECEIVE_WINDOW_SIZE:
+                if ((FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && !(FCB->Flags & AFD_ENDPOINT_RAW))
+                {
+                    UINT OldSize = FCB->Recv.Size;
+                    UINT NewSize = InfoReq->Information.Ulong;
+
+                    /* The queue owns the data. Leave the pending receive alone. */
+                    if (NewSize && NewSize <= MAXLONG)
+                    {
+                        FCB->Recv.Size = NewSize;
+                        Status = RefillDatagramBuffer(FCB);
+                        if (!NT_SUCCESS(Status))
+                            FCB->Recv.Size = OldSize;
+                    }
+                    break;
+                }
+
                 if (FCB->SharedData.State == SOCKET_STATE_CONNECTED ||
                     FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
                 {

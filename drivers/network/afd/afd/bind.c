@@ -35,36 +35,25 @@ NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType ) {
 
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
     {
-        if (!FCB->Recv.Size)
+        /* A datagram must fit even when the queue limit is smaller. */
+        if (!(FCB->Flags & AFD_ENDPOINT_RAW))
         {
-            Status = TdiQueryMaxDatagramLength(FCB->AddressFile.Object,
-                                               &FCB->Recv.Size);
+            Status = TdiQueryMaxDatagramLength(FCB->AddressFile.Object, &FCB->MaxDatagramSize);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            if (!FCB->MaxDatagramSize)
+                return STATUS_INVALID_BUFFER_SIZE;
         }
 
-        if (NT_SUCCESS(Status) && !FCB->Recv.Window)
+        if (!FCB->Recv.Window)
         {
-            FCB->Recv.Window = ExAllocatePoolWithTag(PagedPool,
-                                                     FCB->Recv.Size,
-                                                     TAG_AFD_DATA_BUFFER);
-
+            UINT Length = FCB->MaxDatagramSize ? FCB->MaxDatagramSize : FCB->Recv.Size;
+            FCB->Recv.Window = ExAllocatePoolWithTag(PagedPool, Length, TAG_AFD_DATA_BUFFER);
             if (!FCB->Recv.Window)
-                Status = STATUS_NO_MEMORY;
+                return STATUS_NO_MEMORY;
         }
 
-        if (NT_SUCCESS(Status) && FCB->Recv.Content < FCB->Recv.Size)
-        {
-            Status = TdiReceiveDatagram(&FCB->ReceiveIrp.InFlightRequest,
-                                        FCB->AddressFile.Object,
-                                        0,
-                                        FCB->Recv.Window,
-                                        FCB->Recv.Size,
-                                        FCB->AddressFrom,
-                                        PacketSocketRecvComplete,
-                                        FCB);
-
-            /* We don't want to wait for this read to complete. */
-            if( Status == STATUS_PENDING ) Status = STATUS_SUCCESS;
-        }
+        Status = RefillDatagramBuffer(FCB);
     }
 
     AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));

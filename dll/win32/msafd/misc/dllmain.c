@@ -3325,32 +3325,34 @@ WSPSetSockOpt(
               return NO_ERROR;
 
            case SO_RCVBUF:
-              if (optlen < sizeof(ULONG))
+           {
+              BOOL Datagram = Socket->SharedData->SocketType == SOCK_DGRAM;
+              ULONG Window;
+
+              if (optlen < sizeof(Window))
               {
                   if (lpErrno) *lpErrno = WSAEFAULT;
                   return SOCKET_ERROR;
               }
 
-              /* FIXME: We should not have to limit the packet receive buffer size like this. workaround for CORE-15804 */
-              if (*(PULONG)optval > 0x2000)
-                  *(PULONG)optval = 0x2000;
+              RtlCopyMemory(&Window, optval, sizeof(Window));
+              /* Keep the CORE-15804 workaround for streams. */
+              if (!Datagram && Window > 0x2000)
+                  Window = 0x2000;
 
-              SetSocketInformation(Socket,
-                                   AFD_INFO_RECEIVE_WINDOW_SIZE,
-                                   NULL,
-                                   (PULONG)optval,
-                                   NULL,
-                                   NULL,
-                                   NULL);
-              GetSocketInformation(Socket,
-                                   AFD_INFO_RECEIVE_WINDOW_SIZE,
-                                   NULL,
-                                   &Socket->SharedData->SizeOfRecvBuffer,
-                                   NULL,
-                                   NULL,
-                                   NULL);
-
+              Errno = SetSocketInformation(Socket, AFD_INFO_RECEIVE_WINDOW_SIZE,
+                                           NULL, &Window, NULL, NULL, NULL);
+              if (!Datagram || Errno == NO_ERROR)
+                  Errno = GetSocketInformation(Socket, AFD_INFO_RECEIVE_WINDOW_SIZE, NULL,
+                                               &Socket->SharedData->SizeOfRecvBuffer,
+                                               NULL, NULL, NULL);
+              if (Datagram && Errno != NO_ERROR)
+              {
+                  if (lpErrno) *lpErrno = WSAENOBUFS;
+                  return SOCKET_ERROR;
+              }
               return NO_ERROR;
+           }
 
            case SO_UPDATE_CONNECT_CONTEXT:
            case SO_UPDATE_ACCEPT_CONTEXT:
