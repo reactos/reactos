@@ -1037,6 +1037,75 @@ todo_wine
     closesocket(sock);
 }
 
+/* SSPI control token compatibility checks for the two Schannel packages. */
+static void test_control_tokens(const char *package)
+{
+    DWORD code[2] = {SCHANNEL_SHUTDOWN, 0};
+    SecBuffer token[2] = {{sizeof(DWORD), SECBUFFER_TOKEN, code},
+                          {sizeof(DWORD), SECBUFFER_TOKEN, code}};
+    SecBufferDesc input = {SECBUFFER_VERSION, 2, token};
+    SecBuffer out = {0, SECBUFFER_TOKEN, NULL};
+    SecBufferDesc output = {SECBUFFER_VERSION, 1, &out};
+    SCHANNEL_CRED settings;
+    CredHandle cred;
+    CtxtHandle ctx;
+    SECURITY_STATUS status;
+    ULONG attrs;
+
+    init_cred(&settings);
+    settings.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_CRED_MANUAL_CRED_VALIDATION;
+    status = AcquireCredentialsHandleA(NULL, (SEC_CHAR *)package, SECPKG_CRED_OUTBOUND,
+                                       NULL, &settings, NULL, NULL, &cred, NULL);
+    ok(status == SEC_E_OK, "%s credentials returned %08x\n", package, status);
+    if (status != SEC_E_OK) return;
+
+    status = InitializeSecurityContextA(&cred, NULL, NULL, ISC_REQ_CONFIDENTIALITY |
+                                        ISC_REQ_STREAM | ISC_REQ_ALLOCATE_MEMORY,
+                                        0, 0, NULL, 0, &ctx, &output, &attrs, NULL);
+    ok(status == SEC_I_CONTINUE_NEEDED, "%s client hello returned %08x\n", package, status);
+    if (out.pvBuffer) FreeContextBuffer(out.pvBuffer);
+    if (status != SEC_I_CONTINUE_NEEDED && status != SEC_E_OK)
+    {
+        FreeCredentialsHandle(&cred);
+        return;
+    }
+    if (status == SEC_I_CONTINUE_NEEDED)
+    {
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == SEC_E_INVALID_TOKEN, "two tokens returned %08x\n", status);
+        token[1].BufferType = SECBUFFER_EMPTY;
+        token[1].cbBuffer = 0;
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == SEC_E_INVALID_TOKEN, "extra buffer returned %08x\n", status);
+
+        input.cBuffers = 1;
+        code[0] = SCHANNEL_RENEGOTIATE;
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == SEC_E_UNSUPPORTED_FUNCTION, "renegotiation returned %08x\n", status);
+        status = ApplyControlToken(NULL, &input);
+        ok(status == SEC_E_INVALID_HANDLE, "NULL context returned %08x\n", status);
+        /* Windows Server 2003 dereferences a NULL buffer descriptor. */
+        code[0] = SCHANNEL_SHUTDOWN;
+        token[0].BufferType = SECBUFFER_DATA;
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == ((GetVersion() & 0xffff) == 0x0205 ? SEC_E_UNSUPPORTED_FUNCTION :
+                      SEC_E_INVALID_TOKEN), "data buffer returned %08x\n", status);
+        token[0].BufferType = SECBUFFER_TOKEN;
+        token[0].cbBuffer = 2;
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == SEC_E_UNSUPPORTED_FUNCTION, "short token returned %08x\n", status);
+
+        token[0].cbBuffer = sizeof(DWORD) + 1;
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == SEC_E_OK, "padded shutdown returned %08x\n", status);
+        status = ApplyControlToken(&ctx, &input);
+        ok(status == SEC_E_OK, "repeated shutdown returned %08x\n", status);
+    }
+    status = DeleteSecurityContext(&ctx);
+    ok(status == SEC_E_OK, "context cleanup returned %08x\n", status);
+    FreeCredentialsHandle(&cred);
+}
+
 START_TEST(schannel)
 {
     pQueryContextAttributesA = (void*)GetProcAddress(GetModuleHandleA("secur32.dll"), "QueryContextAttributesA");
@@ -1044,5 +1113,7 @@ START_TEST(schannel)
     test_cread_attrs();
     testAcquireSecurityContext();
     test_InitializeSecurityContext();
+    test_control_tokens(UNISP_NAME_A);
+    test_control_tokens(SCHANNEL_NAME_A);
     test_communication();
 }
