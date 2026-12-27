@@ -116,6 +116,31 @@ typedef struct _B57XX_SEND_BLOCK
     ULONG PendingDescriptors; // Busy buffer descriptors
 } B57XX_SEND_BLOCK, *PB57XX_SEND_BLOCK;
 
+typedef struct _B57XX_STATISTICS
+{
+    PB57XX_STATISTICS_BLOCK pBlock;
+    NDIS_PHYSICAL_ADDRESS HostAddress;
+    ULONG64 TransmitUnicast;
+    ULONG64 TransmitMulticast;
+    ULONG64 TransmitBroadcast;
+    ULONG64 TransmitDeferred;
+    ULONG64 TransmitOneRetry;
+    ULONG64 TransmitMoreCollisions;
+    ULONG64 TransmitErrors;
+    ULONG64 TransmitExcessiveCollisions;
+    ULONG64 TransmitUnderrunErrors;
+    ULONG64 TransmitLostCarrierSense;
+    ULONG64 TransmitLateCollisions;
+    ULONG64 ReceiveUnicast;
+    ULONG64 ReceiveMulticast;
+    ULONG64 ReceiveBroadcast;
+    ULONG64 ReceiveErrors;
+    ULONG64 ReceiveOverrunErrors;
+    ULONG64 ReceiveNoBuffers;
+    ULONG64 ReceiveCrcErrors;
+    ULONG64 ReceiveAlignmentErrors;
+} B57XX_STATISTICS, *PB57XX_STATISTICS;
+
 typedef struct _B57XX_ADAPTER
 {
     /* NIC Memory */
@@ -178,15 +203,7 @@ typedef struct _B57XX_ADAPTER
     } Status;
 
     /* Statistics */
-    struct _B57XX_STATISTICS
-    {
-        PB57XX_STATISTICS_BLOCK pBlock;
-        NDIS_PHYSICAL_ADDRESS HostAddress;
-        ULONG64 TransmitSuccesses;
-        ULONG64 ReceiveSuccesses;
-        ULONG64 ReceiveErrors;
-        ULONG64 ReceiveBufferErrors;
-    } Statistics;
+    B57XX_STATISTICS Statistics;
 
     /* NIC Info */
     ULONG MaxFrameSize;
@@ -350,12 +367,6 @@ NICEnableInterrupts(
 VOID
 NICDisableInterrupts(
     _In_ PB57XX_ADAPTER Adapter);
-
-VOID
-NICQueryStatisticCounter(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ NDIS_OID Oid,
-    _Out_ PULONG64 pValue64);
 
 NDIS_STATUS
 NICFillPowerManagementCapabilities(
@@ -634,13 +645,5 @@ B57XXReadAndClearPHYInterrupts(
 VOID
 B57XXClearMACAttentions(
     _In_ PB57XX_ADAPTER Adapter);
-
-VOID
-B57XXReadStatistic(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG BlockOffset,
-    _In_ ULONG RegOffset,
-    _In_ BOOLEAN Is64Bit,
-    _Out_ PULONG64 pValue64);
 
 /* EOF */

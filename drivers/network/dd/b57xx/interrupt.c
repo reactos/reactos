@@ -126,12 +126,8 @@ B57XXHandleRxReceivedFrames(
             NDIS_MinDbgPrint("RX error (0x%x)\n", ReceiveDescriptor->Flags);
 
             B57XXReturnHostBuffer(Adapter, RxContext);
-
-            Adapter->Statistics.ReceiveErrors++;
             continue;
         }
-
-        Adapter->Statistics.ReceiveSuccesses++;
 
         NdisAdjustBufferLength(RxContext->Mdl, ReceiveDescriptor->Length);
 
@@ -202,8 +198,6 @@ B57XXHandleTxCompletedFrames(
         PB57XX_TX_CONTEXT TxContext = &SendProducer->TxContext[ConsumerIndex];
 
         InsertTailList(SendReadyList, B57XX_LIST_ENTRY_FROM_PACKET(TxContext->Packet));
-
-        Adapter->Statistics.TransmitSuccesses++;
 
         B57XX_RELEASE_TX_CONTEXT(Adapter, SendProducer, TxContext);
 

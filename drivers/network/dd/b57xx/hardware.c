@@ -1334,58 +1334,6 @@ NICDisableInterrupts(
     B57XXEnableReg(Adapter, B57XX_REG_MISC_HOST_CTRL, B57XX_MISC_HOST_CTRL_MASKINTOUT);
 }
 
-VOID
-NICQueryStatisticCounter(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ NDIS_OID Oid,
-    _Out_ PULONG64 pValue64)
-{
-    *pValue64 = 0;
-
-    if (!Adapter->AdapterActive)
-        return;
-
-    switch (Oid)
-    {
-        case OID_GEN_XMIT_OK:
-            *pValue64 = Adapter->Statistics.TransmitSuccesses;
-            break;
-        case OID_GEN_RCV_OK:
-            *pValue64 = Adapter->Statistics.ReceiveSuccesses;
-            break;
-        case OID_GEN_XMIT_ERROR:            // dot3StatsInternalMacTransmitErrors
-            B57XXReadStatistic(Adapter, 0x330, 0x0818, FALSE, pValue64);
-            break;
-        case OID_GEN_RCV_ERROR:
-            *pValue64 = Adapter->Statistics.ReceiveErrors;
-            break;
-        case OID_GEN_RCV_NO_BUFFER:
-            *pValue64 = Adapter->Statistics.ReceiveBufferErrors;
-            break;
-        case OID_GEN_DIRECTED_FRAMES_XMIT:  // ifHCOutUcastPkts
-            B57XXReadStatistic(Adapter, 0x3D8, 0x086C, FALSE, pValue64);
-            break;
-        case OID_GEN_MULTICAST_FRAMES_XMIT: // ifHCOutMulticastPkts
-            B57XXReadStatistic(Adapter, 0x3E0, 0x0870, FALSE, pValue64);
-            break;
-        case OID_GEN_BROADCAST_FRAMES_XMIT: // ifHCOutBroadcastPkts
-            B57XXReadStatistic(Adapter, 0x3E8, 0x0874, FALSE, pValue64);
-            break;
-        case OID_GEN_DIRECTED_FRAMES_RCV:   // ifHCInUcastPkts
-            B57XXReadStatistic(Adapter, 0x118, 0x088C, FALSE, pValue64);
-            break;
-        case OID_GEN_MULTICAST_FRAMES_RCV:   // ifHCInMulticastPkts
-            B57XXReadStatistic(Adapter, 0x120, 0x0890, FALSE, pValue64);
-            break;
-        case OID_GEN_BROADCAST_FRAMES_RCV:   // ifHCInBroadcastPkts
-            B57XXReadStatistic(Adapter, 0x120, 0x0894, FALSE, pValue64);
-            break;
-        default:
-            NDIS_MinDbgPrint("Unknown statistic (0x%lx)\n", Oid);
-            break;
-    }
-}
-
 NDIS_STATUS
 NICFillPowerManagementCapabilities(
     _In_ PB57XX_ADAPTER Adapter,
@@ -1429,6 +1377,76 @@ NICOutputDebugInfo(
 }
 
 static
+ULONG64
+B57XXReadCounter(
+    _In_ PB57XX_PHYSICAL_ADDRESS Register)
+{
+    return ((ULONG64)Register->HighPart << 32) | Register->LowPart;
+}
+
+static
+VOID
+NICReadStatisticsMemory(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    PB57XX_STATISTICS Statistics = &Adapter->Statistics;
+    PB57XX_STATISTICS_BLOCK Counters = Adapter->Statistics.pBlock;
+
+    Statistics->TransmitUnicast = B57XXReadCounter(&Counters->Tx.ifHCOutUcastPkts);
+    Statistics->TransmitMulticast = B57XXReadCounter(&Counters->Tx.ifHCOutMulticastPkts);
+    Statistics->TransmitBroadcast = B57XXReadCounter(&Counters->Tx.ifHCOutBroadcastPkts);
+    Statistics->TransmitErrors = B57XXReadCounter(&Counters->Tx.ifOutErrors);
+    Statistics->TransmitOneRetry = B57XXReadCounter(&Counters->Tx.dot3StatsSingleCollisionFrames);
+    Statistics->TransmitMoreCollisions =
+        B57XXReadCounter(&Counters->Tx.dot3StatsMultipleCollisionFrames);
+    Statistics->TransmitDeferred = B57XXReadCounter(&Counters->Tx.dot3StatsDeferredTransmissions);
+    Statistics->TransmitExcessiveCollisions =
+        B57XXReadCounter(&Counters->Tx.dot3StatsExcessiveCollisions);
+    Statistics->TransmitUnderrunErrors = B57XXReadCounter(&Counters->Tx.ifOutDiscards);
+    Statistics->TransmitLostCarrierSense =
+        B57XXReadCounter(&Counters->Tx.dot3StatsCarrierSenseErrors);
+    Statistics->TransmitLateCollisions = B57XXReadCounter(&Counters->Tx.dot3StatsLateCollisions);
+
+    Statistics->ReceiveUnicast = B57XXReadCounter(&Counters->Rx.ifHCInUcastPkts);
+    Statistics->ReceiveMulticast = B57XXReadCounter(&Counters->Rx.ifHCInMulticastPkts);
+    Statistics->ReceiveBroadcast = B57XXReadCounter(&Counters->Rx.ifHCInBroadcastPkts);
+    Statistics->ReceiveErrors = B57XXReadCounter(&Counters->RxListPlacement.ifInErrors);
+    Statistics->ReceiveNoBuffers = B57XXReadCounter(&Counters->RxListPlacement.nicNoMoreRXBDs);
+    Statistics->ReceiveCrcErrors = B57XXReadCounter(&Counters->Rx.dot3StatsFCSErrors);
+    Statistics->ReceiveAlignmentErrors = B57XXReadCounter(&Counters->Rx.dot3StatsAlignmentErrors);
+    Statistics->ReceiveOverrunErrors = B57XXReadCounter(&Counters->RxListPlacement.ifInDiscards);
+}
+
+static
+VOID
+NICReadStatisticRegisters(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    PB57XX_STATISTICS Statistics = &Adapter->Statistics;
+
+    Statistics->TransmitUnicast += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_UNICAST);
+    Statistics->TransmitMulticast += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_MULTICAST);
+    Statistics->TransmitBroadcast += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_BROADCAST);
+    Statistics->TransmitErrors += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_ERRORS);
+    Statistics->TransmitOneRetry += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_SINGLE_COL);
+    Statistics->TransmitMoreCollisions += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_MULTIPLE_COL);
+    Statistics->TransmitDeferred += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_DEF);
+    Statistics->TransmitExcessiveCollisions += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_EXCESS_TX);
+    // Statistics->TransmitUnderrunErrors Not supported
+    Statistics->TransmitLostCarrierSense += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_LOSS_CARRIER);
+    Statistics->TransmitLateCollisions += B57XXReadReg(Adapter, B57XX_REG_TX_STATS_LATE_COL);
+
+    Statistics->ReceiveUnicast += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_UNICAST);
+    Statistics->ReceiveMulticast += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_MULTICAST);
+    Statistics->ReceiveBroadcast += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_BROADCAST);
+    Statistics->ReceiveErrors += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_ERRORS);
+    Statistics->ReceiveNoBuffers += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_NO_MORE_BD);
+    Statistics->ReceiveCrcErrors += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_FCS_ERR);
+    Statistics->ReceiveAlignmentErrors += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_ALIGN_ERR);
+    Statistics->ReceiveOverrunErrors += B57XXReadReg(Adapter, B57XX_REG_RX_STATS_DISCARDS);
+}
+
+static
 BOOLEAN
 NICCheckForTxHang(
     _In_ PB57XX_ADAPTER Adapter)
@@ -1467,6 +1485,11 @@ MiniportCheckForHang(
         NICOutputDebugInfo(Adapter);
         return TRUE;
     }
+
+    if (!Adapter->B5705Plus)
+        NICReadStatisticsMemory(Adapter);
+    else
+        NICReadStatisticRegisters(Adapter);
 
     return FALSE;
 }
@@ -1578,40 +1601,4 @@ B57XXReadAndClearPHYInterrupts(
     B57XXReadPHY(Adapter, B57XX_MII_REG_INT_STATUS);
     // Read again to clear
     B57XXReadPHY(Adapter, B57XX_MII_REG_INT_STATUS);
-}
-
-VOID
-B57XXReadStatistic(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG BlockOffset,
-    _In_ ULONG RegOffset,
-    _In_ BOOLEAN Is64Bit,
-    _Out_ PULONG64 pValue64)
-{
-    PULARGE_INTEGER pLargeInt = (PULARGE_INTEGER)pValue64;
-
-    if (!Adapter->B5705Plus)
-    {
-        if (Is64Bit)
-        {
-            pLargeInt->HighPart = *(PULONG)((PUCHAR)Adapter->Statistics.pBlock + BlockOffset + 0);
-            pLargeInt->LowPart = *(PULONG)((PUCHAR)Adapter->Statistics.pBlock + BlockOffset + 4);
-        }
-        else
-        {
-            pLargeInt->LowPart = *(PULONG)((PUCHAR)Adapter->Statistics.pBlock + BlockOffset);
-        }
-    }
-    else
-    {
-        if (Is64Bit)
-        {
-            pLargeInt->HighPart = B57XXReadReg(Adapter, RegOffset + 0);
-            pLargeInt->LowPart = B57XXReadReg(Adapter, RegOffset + 4);
-        }
-        else
-        {
-            pLargeInt->LowPart = B57XXReadReg(Adapter, RegOffset);
-        }
-    }
 }

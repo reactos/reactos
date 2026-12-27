@@ -135,7 +135,115 @@ typedef struct _B57XX_STATUS_BLOCK
 } B57XX_STATUS_BLOCK, *PB57XX_STATUS_BLOCK;
 C_ASSERT(sizeof(B57XX_STATUS_BLOCK) == 20);
 
-typedef ULONG B57XX_STATISTICS_BLOCK[512], *PB57XX_STATISTICS_BLOCK;
+typedef struct _B57XX_STATISTICS_BLOCK
+{
+    UCHAR Reserved[256];
+
+    struct
+    {
+        B57XX_PHYSICAL_ADDRESS ifHCInOctets;
+        B57XX_PHYSICAL_ADDRESS Reserved2;
+        B57XX_PHYSICAL_ADDRESS etherStatsFragments;
+        B57XX_PHYSICAL_ADDRESS ifHCInUcastPkts;
+        B57XX_PHYSICAL_ADDRESS ifHCInMulticastPkts;
+        B57XX_PHYSICAL_ADDRESS ifHCInBroadcastPkts;
+        B57XX_PHYSICAL_ADDRESS dot3StatsFCSErrors;
+        B57XX_PHYSICAL_ADDRESS dot3StatsAlignmentErrors;
+        B57XX_PHYSICAL_ADDRESS xonPauseFramesReceived;
+        B57XX_PHYSICAL_ADDRESS xoffPauseFramesReceived;
+        B57XX_PHYSICAL_ADDRESS macControlFramesReceived;
+        B57XX_PHYSICAL_ADDRESS xoffStateEntered;
+        B57XX_PHYSICAL_ADDRESS dot3StatsFrameTooLongs;
+        B57XX_PHYSICAL_ADDRESS etherStatsJabbers;
+        B57XX_PHYSICAL_ADDRESS etherStatsUndersizePkts;
+        B57XX_PHYSICAL_ADDRESS inRangeLengthError;
+        B57XX_PHYSICAL_ADDRESS outRangeLengthError;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts64Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts65Octetsto127Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts128Octetsto255Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts256Octetsto511Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts512Octetsto1023Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts1024Octetsto1522Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts1523Octetsto2047Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts2048Octetsto4095Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts4096Octetsto8191Octets;
+        B57XX_PHYSICAL_ADDRESS etherStatsPkts8192Octetsto9022Octets;
+    } Rx;
+
+    B57XX_PHYSICAL_ADDRESS Reserved3[37];
+
+    struct
+    {
+        B57XX_PHYSICAL_ADDRESS ifHCOutOctets;
+        B57XX_PHYSICAL_ADDRESS Reserved4;
+        B57XX_PHYSICAL_ADDRESS etherStatsCollisions;
+        B57XX_PHYSICAL_ADDRESS outXonSent;
+        B57XX_PHYSICAL_ADDRESS outXoffSent;
+        B57XX_PHYSICAL_ADDRESS flowControlDone;
+        B57XX_PHYSICAL_ADDRESS dot3StatsInternalMacTransmitErrors;
+        B57XX_PHYSICAL_ADDRESS dot3StatsSingleCollisionFrames;
+        B57XX_PHYSICAL_ADDRESS dot3StatsMultipleCollisionFrames;
+        B57XX_PHYSICAL_ADDRESS dot3StatsDeferredTransmissions;
+        B57XX_PHYSICAL_ADDRESS Reserved5;
+        B57XX_PHYSICAL_ADDRESS dot3StatsExcessiveCollisions;
+        B57XX_PHYSICAL_ADDRESS dot3StatsLateCollisions;
+        B57XX_PHYSICAL_ADDRESS dot3Collided2Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided3Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided4Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided5Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided6Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided7Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided8Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided9Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided10Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided11Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided12Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided13Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided14Times;
+        B57XX_PHYSICAL_ADDRESS dot3Collided15Times;
+        B57XX_PHYSICAL_ADDRESS ifHCOutUcastPkts;
+        B57XX_PHYSICAL_ADDRESS ifHCOutMulticastPkts;
+        B57XX_PHYSICAL_ADDRESS ifHCOutBroadcastPkts;
+        B57XX_PHYSICAL_ADDRESS dot3StatsCarrierSenseErrors;
+        B57XX_PHYSICAL_ADDRESS ifOutDiscards;
+        B57XX_PHYSICAL_ADDRESS ifOutErrors;
+    } Tx;
+
+    B57XX_PHYSICAL_ADDRESS Reserved6[31];
+
+    struct
+    {
+        B57XX_PHYSICAL_ADDRESS COSIfHCInPkts[16];
+        B57XX_PHYSICAL_ADDRESS COSFramesDroppedDueToFilters;
+        B57XX_PHYSICAL_ADDRESS nicDmaWriteQueueFull;
+        B57XX_PHYSICAL_ADDRESS nicDmaWriteHighPriQueueFull;
+        B57XX_PHYSICAL_ADDRESS nicNoMoreRXBDs;
+        B57XX_PHYSICAL_ADDRESS ifInDiscards;
+        B57XX_PHYSICAL_ADDRESS ifInErrors;
+        B57XX_PHYSICAL_ADDRESS nicRecvThresholdHit;
+    } RxListPlacement;
+
+    B57XX_PHYSICAL_ADDRESS Reserved7[9];
+
+    struct
+    {
+        B57XX_PHYSICAL_ADDRESS COSIfHCOutPkts[16];
+        B57XX_PHYSICAL_ADDRESS nicDmaReadQueueFull;
+        B57XX_PHYSICAL_ADDRESS nicDmaReadHighPriQueueFull;
+        B57XX_PHYSICAL_ADDRESS nicSendDataCompQueueFull;
+    } SendDataInitiator;
+
+    struct
+    {
+        B57XX_PHYSICAL_ADDRESS nicRingSetSendProdIndex;
+        B57XX_PHYSICAL_ADDRESS nicRingStatusUpdate;
+        B57XX_PHYSICAL_ADDRESS nicInterrupts;
+        B57XX_PHYSICAL_ADDRESS nicAvoidedInterrupts;
+        B57XX_PHYSICAL_ADDRESS nicSendThresholdHit;
+    } HostCoalescing;
+
+    UCHAR Reserved8[320];
+} B57XX_STATISTICS_BLOCK, *PB57XX_STATISTICS_BLOCK;
 C_ASSERT(sizeof(B57XX_STATISTICS_BLOCK) == 2048);
 
 #include <poppack.h>
@@ -301,6 +409,21 @@ typedef enum _B57XX_DEVICE_ID
 #define B57XX_REG_ETH_RX_RULES_VALUE    0x0484  /* ULong, 8 of them to 0x4BC */
 #define B57XX_REG_ETH_RX_RULES_CONFIG   0x0500  /* ULong */
 #define B57XX_REG_ETH_RX_LOW_WM_MAX     0x0504  /* ULong */
+#define B57XX_REG_TX_STATS_ERRORS       0x0818  /* ULong */
+#define B57XX_REG_TX_STATS_SINGLE_COL   0x081C  /* ULong */
+#define B57XX_REG_TX_STATS_MULTIPLE_COL 0x0820  /* ULong */
+#define B57XX_REG_TX_STATS_DEF          0x0824  /* ULong */
+#define B57XX_REG_TX_STATS_EXCESS_TX    0x082C  /* ULong */
+#define B57XX_REG_TX_STATS_LATE_COL     0x0830  /* ULong */
+#define B57XX_REG_TX_STATS_UNICAST      0x086C  /* ULong */
+#define B57XX_REG_TX_STATS_MULTICAST    0x0870  /* ULong */
+#define B57XX_REG_TX_STATS_BROADCAST    0x0874  /* ULong */
+#define B57XX_REG_TX_STATS_LOSS_CARRIER 0x0878  /* ULong */
+#define B57XX_REG_RX_STATS_UNICAST      0x088C  /* ULong */
+#define B57XX_REG_RX_STATS_MULTICAST    0x0890  /* ULong */
+#define B57XX_REG_RX_STATS_BROADCAST    0x0894  /* ULong */
+#define B57XX_REG_RX_STATS_FCS_ERR      0x0898  /* ULong */
+#define B57XX_REG_RX_STATS_ALIGN_ERR    0x089C  /* ULong */
 #define B57XX_REG_TX_DATA_MODE          0x0C00  /* ULong */
 #define B57XX_REG_TX_DATA_STAT_CTRL     0x0C08  /* ULong */
 #define B57XX_REG_TX_DATA_STAT_MASK     0x0C0C  /* ULong */
@@ -313,6 +436,9 @@ typedef enum _B57XX_DEVICE_ID
 #define B57XX_REG_RX_LIST_PLACE_CONFIG  0x2010  /* ULong */
 #define B57XX_REG_RX_LIST_STAT_CTRL     0x2014  /* ULong */
 #define B57XX_REG_RX_LIST_STAT_MASK     0x2018  /* ULong */
+#define B57XX_REG_RX_STATS_NO_MORE_BD   0x224C  /* ULong */
+#define B57XX_REG_RX_STATS_DISCARDS     0x2250  /* ULong */
+#define B57XX_REG_RX_STATS_ERRORS       0x2254  /* ULong */
 #define B57XX_REG_RX_DATA_BD_MODE       0x2400  /* ULong */
 #define B57XX_REG_RX_DATA_BD_STATUS     0x2404  /* ULong */
 #define B57XX_REG_JUMB_RXP_RING_HOST_HI 0x2440  /* ULong */

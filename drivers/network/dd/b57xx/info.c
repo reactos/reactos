@@ -45,21 +45,113 @@ static const NDIS_OID SupportedOidList[] =
     /* PnP and Power Management */
     OID_PNP_CAPABILITIES,
 
-    /* Required statistics */
+    /* Statistics */
     OID_GEN_XMIT_OK,
     OID_GEN_RCV_OK,
     OID_GEN_XMIT_ERROR,
     OID_GEN_RCV_ERROR,
     OID_GEN_RCV_NO_BUFFER,
-
-    /* Optional statistics */
     OID_GEN_DIRECTED_FRAMES_XMIT,
     OID_GEN_MULTICAST_FRAMES_XMIT,
     OID_GEN_BROADCAST_FRAMES_XMIT,
     OID_GEN_DIRECTED_FRAMES_RCV,
     OID_GEN_MULTICAST_FRAMES_RCV,
-    OID_GEN_BROADCAST_FRAMES_RCV
+    OID_GEN_BROADCAST_FRAMES_RCV,
+    OID_GEN_RCV_CRC_ERROR,
+    OID_802_3_RCV_ERROR_ALIGNMENT,
+    OID_802_3_XMIT_ONE_COLLISION,
+    OID_802_3_XMIT_MORE_COLLISIONS,
+    OID_802_3_XMIT_DEFERRED,
+    OID_802_3_XMIT_MAX_COLLISIONS,
+    OID_802_3_RCV_OVERRUN,
+    OID_802_3_XMIT_UNDERRUN,
+    OID_802_3_XMIT_TIMES_CRS_LOST,
+    OID_802_3_XMIT_LATE_COLLISIONS,
 };
+
+static
+VOID
+NICQueryStatisticCounter(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ NDIS_OID Oid,
+    _Out_ PULONG64 Counter)
+{
+    switch (Oid)
+    {
+        case OID_GEN_XMIT_OK:
+            *Counter = Adapter->Statistics.TransmitUnicast +
+                       Adapter->Statistics.TransmitMulticast +
+                       Adapter->Statistics.TransmitBroadcast;
+            break;
+        case OID_GEN_RCV_OK:
+            *Counter = Adapter->Statistics.ReceiveUnicast +
+                       Adapter->Statistics.ReceiveMulticast +
+                       Adapter->Statistics.ReceiveBroadcast;
+            break;
+        case OID_GEN_XMIT_ERROR:
+            *Counter = Adapter->Statistics.TransmitErrors;
+            break;
+        case OID_GEN_RCV_ERROR:
+            *Counter = Adapter->Statistics.ReceiveErrors;
+            break;
+        case OID_GEN_RCV_NO_BUFFER:
+            *Counter = Adapter->Statistics.ReceiveNoBuffers;
+            break;
+        case OID_GEN_DIRECTED_FRAMES_XMIT:
+            *Counter = Adapter->Statistics.TransmitUnicast;
+            break;
+        case OID_GEN_MULTICAST_FRAMES_XMIT:
+            *Counter = Adapter->Statistics.TransmitMulticast;
+            break;
+        case OID_GEN_BROADCAST_FRAMES_XMIT:
+            *Counter = Adapter->Statistics.TransmitBroadcast;
+            break;
+        case OID_GEN_DIRECTED_FRAMES_RCV:
+            *Counter = Adapter->Statistics.ReceiveUnicast;
+            break;
+        case OID_GEN_MULTICAST_FRAMES_RCV:
+            *Counter = Adapter->Statistics.ReceiveMulticast;
+            break;
+        case OID_GEN_BROADCAST_FRAMES_RCV:
+            *Counter = Adapter->Statistics.ReceiveBroadcast;
+            break;
+        case OID_GEN_RCV_CRC_ERROR:
+            *Counter = Adapter->Statistics.ReceiveCrcErrors;
+            break;
+        case OID_802_3_RCV_ERROR_ALIGNMENT:
+            *Counter = Adapter->Statistics.ReceiveAlignmentErrors;
+            break;
+        case OID_802_3_XMIT_ONE_COLLISION:
+            *Counter = Adapter->Statistics.TransmitOneRetry;
+            break;
+        case OID_802_3_XMIT_MORE_COLLISIONS:
+            *Counter = Adapter->Statistics.TransmitMoreCollisions;
+            break;
+        case OID_802_3_XMIT_DEFERRED:
+            *Counter = Adapter->Statistics.TransmitDeferred;
+            break;
+        case OID_802_3_XMIT_MAX_COLLISIONS:
+            *Counter = Adapter->Statistics.TransmitExcessiveCollisions;
+            break;
+        case OID_802_3_RCV_OVERRUN:
+            *Counter = Adapter->Statistics.ReceiveOverrunErrors;
+            break;
+        case OID_802_3_XMIT_UNDERRUN:
+            *Counter = Adapter->Statistics.TransmitUnderrunErrors;
+            break;
+        case OID_802_3_XMIT_TIMES_CRS_LOST:
+            *Counter = Adapter->Statistics.TransmitLostCarrierSense;
+            break;
+        case OID_802_3_XMIT_LATE_COLLISIONS:
+            *Counter = Adapter->Statistics.TransmitLateCollisions;
+            break;
+
+        default:
+            ASSERT(FALSE);
+            UNREACHABLE;
+            break;
+    }
+}
 
 NDIS_STATUS
 NTAPI
@@ -230,6 +322,16 @@ MiniportQueryInformation(
         case OID_GEN_DIRECTED_FRAMES_RCV:
         case OID_GEN_MULTICAST_FRAMES_RCV:
         case OID_GEN_BROADCAST_FRAMES_RCV:
+        case OID_GEN_RCV_CRC_ERROR:
+        case OID_802_3_RCV_ERROR_ALIGNMENT:
+        case OID_802_3_XMIT_ONE_COLLISION:
+        case OID_802_3_XMIT_MORE_COLLISIONS:
+        case OID_802_3_XMIT_DEFERRED:
+        case OID_802_3_XMIT_MAX_COLLISIONS:
+        case OID_802_3_RCV_OVERRUN:
+        case OID_802_3_XMIT_UNDERRUN:
+        case OID_802_3_XMIT_TIMES_CRS_LOST:
+        case OID_802_3_XMIT_LATE_COLLISIONS:
         {
             NICQueryStatisticCounter(Adapter, Oid, &GenericInfo.ULong64);
 

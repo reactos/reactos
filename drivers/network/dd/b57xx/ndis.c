@@ -366,7 +366,7 @@ AllocateStatisticsBlock(
     _In_ PB57XX_ADAPTER Adapter)
 {
     InitAllocateSharedMemory(Adapter,
-                             sizeof(B57XX_STATISTICS_BLOCK),
+                             sizeof(*Adapter->Statistics.pBlock),
                              0,
                              FALSE, /* Non-cached */
                              NULL,
