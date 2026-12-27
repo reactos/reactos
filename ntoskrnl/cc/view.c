@@ -110,6 +110,11 @@ ULONG CcRosVacbGetRefCount_(PROS_VACB vacb, PCSTR file, INT line)
 }
 #endif
 
+static
+VOID
+CcpMarkDirtyVacbPages(
+    _In_ PROS_VACB Vacb,
+    _In_ ULONG64 DirtyMask);
 
 /* FUNCTIONS *****************************************************************/
 
@@ -166,20 +171,20 @@ CcRosFlushVacb (
 {
     NTSTATUS Status;
     BOOLEAN HaveLock = FALSE;
-    BOOLEAN WasMarked;
+    ULONG64 DirtyMap;
     PROS_SHARED_CACHE_MAP SharedCacheMap = Vacb->SharedCacheMap;
 
     /*
      * Remove the VACB from the dirty list before flushing. The return value
-     * tells us whether the VACB was actually dirty at this point.
-     * If WasMarked is FALSE a concurrent flush already removed it from the
+     * is the pages that were dirty at this point.
+     * If DirtyMap is zero a concurrent flush already removed it from the
      * dirty list. We still call MmFlushSegment because the caller expects a
      * reliable status: if we returned STATUS_SUCCESS immediately, the caller
      * would believe the data was safely written when in fact the concurrent
      * flush may have failed. We must not re-mark dirty on failure in this
      * case, however, as we were not the one who removed the VACB from the list.
      */
-    WasMarked = CcRosUnmarkDirtyVacb(Vacb, TRUE);
+    DirtyMap = CcRosUnmarkDirtyVacb(Vacb, TRUE);
 
     /* Lock for flush, if we are not already the top-level */
     if (IoGetTopLevelIrp() != (PIRP)FSRTL_CACHE_TOP_LEVEL_IRP)
@@ -205,13 +210,13 @@ quit:
     {
         /*
          * Only re-mark dirty if we were the thread that removed it from the
-         * dirty list. If WasMarked is FALSE, another thread already removed it,
+         * dirty list. If DirtyMap is zero, another thread already removed it,
          * so we must not change dirty tracking here (that thread will re-mark on failure).
-         * CcRosMarkDirtyVacb itself guards against double-insertion should
+         * CcpMarkDirtyVacbPages itself guards against double-insertion should
          * another thread have concurrently re-marked the VACB dirty.
          */
-        if (WasMarked)
-            CcRosMarkDirtyVacb(Vacb, 0, VACB_MAPPING_GRANULARITY);
+        if (DirtyMap != 0)
+            CcpMarkDirtyVacbPages(Vacb, DirtyMap);
     }
     else
     {
@@ -757,26 +762,23 @@ CcpVacbDirtyMask(
 }
 
 
+static
 VOID
-CcRosMarkDirtyVacb (
+CcpMarkDirtyVacbPages(
     _In_ PROS_VACB Vacb,
-    _In_ ULONG VacbOffset,
-    _In_ ULONG Length)
+    _In_ ULONG64 DirtyMask)
 {
     KIRQL oldIrql;
     PROS_SHARED_CACHE_MAP SharedCacheMap;
     ULONG64 NewBits;
     ULONG NewPages;
 
-    if (Length == 0)
-        return;
-
     SharedCacheMap = Vacb->SharedCacheMap;
 
     oldIrql = KeAcquireQueuedSpinLock(LockQueueMasterLock);
     KeAcquireSpinLockAtDpcLevel(&SharedCacheMap->CacheMapLock);
 
-    NewBits = CcpVacbDirtyMask(VacbOffset, Length) & ~Vacb->DirtyPageMap;
+    NewBits = DirtyMask & ~Vacb->DirtyPageMap;
     NewPages = CcpPopCount64(NewBits);
 
     if (Vacb->Dirty)
@@ -816,13 +818,26 @@ CcRosMarkDirtyVacb (
     KeReleaseQueuedSpinLock(LockQueueMasterLock, oldIrql);
 }
 
-BOOLEAN
+VOID
+CcRosMarkDirtyVacb (
+    _In_ PROS_VACB Vacb,
+    _In_ ULONG VacbOffset,
+    _In_ ULONG Length)
+{
+    if (Length == 0)
+        return;
+
+    CcpMarkDirtyVacbPages(Vacb, CcpVacbDirtyMask(VacbOffset, Length));
+}
+
+ULONG64
 CcRosUnmarkDirtyVacb (
     _In_ PROS_VACB Vacb,
     _In_ BOOLEAN LockViews)
 {
     KIRQL oldIrql;
     PROS_SHARED_CACHE_MAP SharedCacheMap;
+    ULONG64 DirtyMap;
     ULONG DirtyCount;
 
     SharedCacheMap = Vacb->SharedCacheMap;
@@ -845,7 +860,7 @@ CcRosUnmarkDirtyVacb (
         KeReleaseSpinLockFromDpcLevel(&SharedCacheMap->CacheMapLock);
         KeReleaseQueuedSpinLock(LockQueueMasterLock, oldIrql);
 
-        return FALSE;
+        return 0;
     }
 
     Vacb->Dirty = FALSE;
@@ -853,7 +868,8 @@ CcRosUnmarkDirtyVacb (
     RemoveEntryList(&Vacb->DirtyVacbListEntry);
     InitializeListHead(&Vacb->DirtyVacbListEntry);
 
-    DirtyCount = CcpPopCount64(Vacb->DirtyPageMap);
+    DirtyMap = Vacb->DirtyPageMap;
+    DirtyCount = CcpPopCount64(DirtyMap);
     Vacb->DirtyPageMap = 0;
 
     ASSERT(CcTotalDirtyPages >= DirtyCount);
@@ -869,7 +885,7 @@ CcRosUnmarkDirtyVacb (
         KeReleaseQueuedSpinLock(LockQueueMasterLock, oldIrql);
     }
 
-    return TRUE;
+    return DirtyMap;
 }
 
 BOOLEAN

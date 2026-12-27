@@ -365,7 +365,7 @@ CcRosMarkDirtyVacb(
     _In_ ULONG VacbOffset,
     _In_ ULONG Length);
 
-BOOLEAN
+ULONG64
 CcRosUnmarkDirtyVacb(
     _In_ PROS_VACB Vacb,
     _In_ BOOLEAN LockViews);
