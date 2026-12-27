@@ -24,11 +24,11 @@ WaitReadable(SOCKET Socket, const char *What)
 static void
 TestQueue(int Window, int Size, int Count, BOOL Peek, BOOL Pending)
 {
-    static char Data[8192], Buffer[8193];
+    static char Data[65507], Buffer[65508];
     SOCKADDR_IN Address = {0}, Source;
     SOCKET Sender, Receiver;
     int Length = sizeof(Address), FromLength = sizeof(Source);
-    int Ret, Error, i;
+    int Ret, Error, i, Requested = Window, Actual = 0, OptLen = sizeof(Actual);
     ULONG NonBlocking = 1, Available = 0;
     DWORD Bytes, Flags = 0, Start;
     WSABUF Buf = {sizeof(Buffer), Buffer};
@@ -42,14 +42,20 @@ TestQueue(int Window, int Size, int Count, BOOL Peek, BOOL Pending)
     Address.sin_family = AF_INET;
     Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (Sender == INVALID_SOCKET || Receiver == INVALID_SOCKET ||
-        setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window)) ||
+        (!Pending && setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window))) ||
         bind(Receiver, (SOCKADDR *)&Address, Length) ||
+        (Pending && setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window))) ||
         getsockname(Receiver, (SOCKADDR *)&Address, &Length) ||
         ioctlsocket(Receiver, FIONBIO, &NonBlocking))
     {
         ok(0, "Socket setup failed: %d\n", WSAGetLastError());
         goto done;
     }
+
+    ok(Window == Requested, "setsockopt modified %d to %d\n", Requested, Window);
+    Ret = getsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Actual, &OptLen);
+    ok(!Ret && Actual == Requested, "SO_RCVBUF returned %d, got %d, expected %d\n",
+       Ret, Actual, Requested);
 
     if (Pending)
     {
@@ -70,6 +76,7 @@ TestQueue(int Window, int Size, int Count, BOOL Peek, BOOL Pending)
     for (i = 0; i < Count; i++)
     {
         memset(Data, 'A' + i, Size);
+        Data[Size - 1] = (char)i;
         Ret = sendto(Sender, Data, Size, 0, (SOCKADDR *)&Address, Length);
         ok(Ret == Size, "sendto returned %d, expected %d\n", Ret, Size);
         if (Ret != Size)
@@ -122,6 +129,7 @@ TestQueue(int Window, int Size, int Count, BOOL Peek, BOOL Pending)
                                (SOCKADDR *)&Source, &FromLength);
         }
         memset(Data, 'A' + i, Size);
+        Data[Size - 1] = (char)i;
         ok(Ret == Size && !memcmp(Data, Buffer, Size),
            "Datagram %d: got %d bytes, expected %d with matching data\n", i, Ret, Size);
         if (Ret != Size)
@@ -148,6 +156,85 @@ done:
         WSACloseEvent(Overlapped.hEvent);
 }
 
+static void
+TestResize(void)
+{
+    static char Data[8192], Buffer[8192];
+    SOCKADDR_IN Address = {0};
+    SOCKET Sender, Receiver;
+    int Length = sizeof(Address), Window = 8192, Ret;
+    ULONG Available = 0, NonBlocking = 1;
+    DWORD Start;
+
+    Sender = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    Receiver = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (Sender == INVALID_SOCKET || Receiver == INVALID_SOCKET ||
+        setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window)) ||
+        bind(Receiver, (SOCKADDR *)&Address, Length) ||
+        getsockname(Receiver, (SOCKADDR *)&Address, &Length) ||
+        ioctlsocket(Receiver, FIONBIO, &NonBlocking))
+    {
+        ok(0, "Socket setup failed: %d\n", WSAGetLastError());
+        goto done;
+    }
+
+    memset(Data, 'Q', sizeof(Data));
+    Ret = sendto(Sender, Data, sizeof(Data), 0, (SOCKADDR *)&Address, Length);
+    ok(Ret == sizeof(Data), "sendto returned %d\n", Ret);
+    if (!WaitReadable(Receiver, "before resize"))
+        goto done;
+
+    Window = 4096;
+    Ret = setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window));
+    ok(!Ret, "Shrink failed: %d\n", WSAGetLastError());
+    Ret = ioctlsocket(Receiver, FIONREAD, &Available);
+    ok(!Ret && Available == 4096, "After shrink: %lu bytes\n", Available);
+
+    Window = 262144;
+    Ret = setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window));
+    ok(!Ret && Window == 262144, "Grow returned %d, argument %d\n", Ret, Window);
+    Length = sizeof(Window);
+    Ret = getsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, &Length);
+    ok(!Ret && Window == 262144, "Post-bind receive size: %d\n", Window);
+    Length = sizeof(Address);
+    Ret = sendto(Sender, "!", 1, 0, (SOCKADDR *)&Address, Length);
+    ok(Ret == 1, "Marker send returned %d\n", Ret);
+    Start = GetTickCount();
+    do
+    {
+        Ret = ioctlsocket(Receiver, FIONREAD, &Available);
+        if (Ret || Available == sizeof(Data) + 1)
+            break;
+        Sleep(10);
+    } while (GetTickCount() - Start < 2000);
+    ok(!Ret && Available == sizeof(Data) + 1, "After grow: %lu bytes\n", Available);
+
+    Ret = recv(Receiver, Buffer, sizeof(Buffer), 0);
+    ok(Ret == sizeof(Data) && !memcmp(Data, Buffer, sizeof(Data)), "Queued data: %d\n", Ret);
+    Ret = recv(Receiver, Buffer, sizeof(Buffer), 0);
+    ok(Ret == 1 && Buffer[0] == '!', "Queued marker: %d\n", Ret);
+
+    /* Change the limit while a receive is outstanding, then close a full queue. */
+    Window = 8192;
+    Ret = setsockopt(Receiver, SOL_SOCKET, SO_RCVBUF, (char *)&Window, sizeof(Window));
+    ok(!Ret, "Resize after drain failed: %d\n", WSAGetLastError());
+    Ret = sendto(Sender, Data, sizeof(Data), 0, (SOCKADDR *)&Address, Length);
+    ok(Ret == sizeof(Data), "Final send returned %d\n", Ret);
+    if (WaitReadable(Receiver, "full queue"))
+    {
+        Ret = recv(Receiver, Buffer, sizeof(Buffer), MSG_PEEK);
+        ok(Ret == sizeof(Data) && !memcmp(Data, Buffer, sizeof(Data)), "Peek: %d\n", Ret);
+    }
+
+done:
+    if (Receiver != INVALID_SOCKET)
+        closesocket(Receiver);
+    if (Sender != INVALID_SOCKET)
+        closesocket(Sender);
+}
+
 START_TEST(udpqueue)
 {
     WSADATA Data;
@@ -162,5 +249,14 @@ START_TEST(udpqueue)
     TestQueue(8192, 4096, 2, FALSE, FALSE);
     TestQueue(4096, 4096, 1, TRUE, FALSE);
     TestQueue(8192, 8192, 1, FALSE, TRUE);
+    TestQueue(262144, 8193, 1, FALSE, FALSE);
+    TestQueue(262144, 32768, 1, FALSE, FALSE);
+    TestQueue(262144, 32768, 1, FALSE, TRUE);
+    TestQueue(262144, 32768, 2, FALSE, FALSE);
+    TestQueue(8192, 8193, 1, FALSE, FALSE);
+    TestQueue(8192, 65507, 1, FALSE, FALSE);
+    TestQueue(262144, 65507, 1, FALSE, FALSE);
+    TestQueue(262144, 65507, 1, FALSE, TRUE);
+    TestResize();
     WSACleanup();
 }
