@@ -380,7 +380,7 @@ DispEchoRequest(
     ((PICMP_HEADER)Buffer)->Seq = InterlockedIncrement16(&IcmpSequence);
     memcpy(Buffer + sizeof(ICMP_HEADER), (PUCHAR)Request + Request->DataOffset, Request->DataSize);
     ((PICMP_HEADER)Buffer)->Checksum = IPv4Checksum(Buffer, RequestSize, 0);
-    SavedTtl = Request->Ttl;
+    SavedTtl = Request->HasOptions ? Request->Ttl : AddrFile->TTL;
 
     RtlZeroMemory(Irp->AssociatedIrp.SystemBuffer, OutputBufferLength);
 
