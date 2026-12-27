@@ -2,6 +2,7 @@
  * PROJECT:     ReactOS API Tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Schannel security interface and client shutdown
+ * COPYRIGHT:   Copyright 2026 Samuel Serapion <samcharly@hotmail.com>
  */
 
 #define SECURITY_WIN32
