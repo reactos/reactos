@@ -56,10 +56,7 @@ Imm32ImeNonImeToggle(HIMC hIMC, HKL hKL, HWND hWnd, BOOL bNowIME, LANGID LangID)
     }
 
     if (hFoundKL && hKL != hFoundKL) /* Found and different layout */
-    {
-        /* Found and different layout */
         PostMessageW(hWnd, WM_INPUTLANGCHANGEREQUEST, 1, (LPARAM)hFoundKL);
-    }
 
     return ImmIsIME(hFoundKL);
 }
