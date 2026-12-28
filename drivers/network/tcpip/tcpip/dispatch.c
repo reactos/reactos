@@ -1068,14 +1068,28 @@ NTSTATUS DispTdiSendDatagram(
         (PDRIVER_CANCEL)DispCancelRequest);
 
     if (NT_SUCCESS(Status)) {
-	PVOID DataBuffer;
-	UINT BufferSize;
+        PVOID DataBuffer = NULL;
 
-	TI_DbgPrint(MID_TRACE,("About to query buffer %x\n", Irp->MdlAddress));
-
-	NdisQueryBuffer( (PNDIS_BUFFER)Irp->MdlAddress,
-			 &DataBuffer,
-			 &BufferSize );
+        if (DgramInfo->SendLength)
+        {
+            if (!Irp->MdlAddress ||
+                MmGetMdlByteCount(Irp->MdlAddress) < DgramInfo->SendLength)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                goto done;
+            }
+            DataBuffer = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority);
+            if (!DataBuffer)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto done;
+            }
+        }
+        else if (((PADDRESS_FILE)Request.Handle.AddressHandle)->Protocol != IPPROTO_UDP)
+        {
+            Status = STATUS_SUCCESS;
+            goto done;
+        }
 
         /* FIXME: DgramInfo->SendDatagramInformation->RemoteAddress
            must be of type PTDI_ADDRESS_IP */
@@ -1090,7 +1104,7 @@ NTSTATUS DispTdiSendDatagram(
                 Request.Handle.AddressHandle,
                 DgramInfo->SendDatagramInformation,
                 DataBuffer,
-                BufferSize,
+                DgramInfo->SendLength,
                 &DataUsed);
             Irp->IoStatus.Information = DataUsed;
         }
