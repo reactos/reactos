@@ -153,6 +153,16 @@ DGDeliverData(
 
                 LockObject(AddrFile);
                 DereferenceObject(AddrFile);
+
+                /* A shared UDP port receives only one copy of a unicast datagram. */
+                if (CurrentEntry != &AddrFile->ReceiveQueue &&
+                    AddrFile->Protocol == IPPROTO_UDP &&
+                    !IP_MULTICAST(DN2H(DstAddress->Address.IPv4Address)) &&
+                    !AddrIsEqualIPv4(DstAddress, LOOPBACK_BCASTADDR_IPv4) &&
+                    !UDPIsBroadcastAddress(DstAddress))
+                {
+                    break;
+                }
             }
         }
 
