@@ -52,7 +52,15 @@ typedef int
     _In_ int ixOffset,
     _In_ int iyOffset);
 
+typedef HRESULT
+(WINAPI* TASKDIALOGINDIRECT)(
+    _In_ const TASKDIALOGCONFIG *pTaskConfig,
+    _Out_opt_ int *pnButton,
+    _Out_opt_ int *pnRadioButton,
+    _Out_opt_ BOOL *pfVerificationFlagChecked);
+
 extern DRAWSHADOWTEXT pDrawShadowText;
+extern TASKDIALOGINDIRECT pTaskDialogIndirect;
 
 UINT
 ErrorBox(HWND hOwner, UINT Error = GetLastError());
