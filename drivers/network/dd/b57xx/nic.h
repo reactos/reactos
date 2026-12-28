@@ -15,6 +15,7 @@
 
 #define MAXIMUM_MULTICAST_ADDRESSES 32
 #define B57XX_TRANSMIT_BUFFERS      4
+#define B57XX_MAXIMUM_VLAN_ID       0xFFF
 
 #define PAYLOAD_SIZE_MINI       500
 #define PAYLOAD_SIZE_STANDARD   1500
@@ -148,6 +149,16 @@ typedef struct _B57XX_STATISTICS
     ULONG64 ReceiveAlignmentErrors;
 } B57XX_STATISTICS, *PB57XX_STATISTICS;
 
+typedef union _B57XX_OFFLOAD_FLAGS
+{
+    struct
+    {
+        ULONG VlanTagging:1;
+        ULONG PacketPriority:1;
+    };
+    ULONG Value;
+} B57XX_OFFLOAD_FLAGS, *PB57XX_OFFLOAD_FLAGS;
+
 typedef struct _B57XX_ADAPTER
 {
     /* NIC Memory */
@@ -164,6 +175,8 @@ typedef struct _B57XX_ADAPTER
     BOOLEAN IsSerDes;
     BOOLEAN PciXMode;
     BOOLEAN SoftwareAddressValid;
+
+    B57XX_OFFLOAD_FLAGS Offload;
 
     struct _B57XX_PCI_STATE
     {
@@ -200,6 +213,7 @@ typedef struct _B57XX_ADAPTER
     NDIS_SPIN_LOCK SendLock;
     B57XX_SEND_BLOCK SendProducer[1];
     ULONG TxTimeOut;
+    ULONG VlanId;
     LIST_ENTRY SendQueueList;
 
     /* Status */

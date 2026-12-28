@@ -25,6 +25,46 @@ B57XXStartTransmit(
 
 static
 VOID
+B57XXInsertVlanTag(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ PNDIS_PACKET Packet,
+    _Out_ PUSHORT Flags,
+    _Out_ PUSHORT Vlan)
+{
+    NDIS_PACKET_8021Q_INFO VlanTag;
+
+    VlanTag.Value = NDIS_PER_PACKET_INFO_FROM_PACKET(Packet, Ieee8021QInfo);
+
+    if (Adapter->Offload.VlanTagging)
+    {
+        if (!VlanTag.TagHeader.VlanId)
+            VlanTag.TagHeader.VlanId = Adapter->VlanId;
+    }
+    else
+    {
+        VlanTag.TagHeader.VlanId = 0;
+    }
+
+    if (!Adapter->Offload.PacketPriority)
+    {
+        VlanTag.TagHeader.UserPriority = 0;
+    }
+
+    if (VlanTag.TagHeader.VlanId || VlanTag.TagHeader.UserPriority)
+    {
+        USHORT Control;
+
+        Control = VlanTag.TagHeader.VlanId;
+        Control |= VlanTag.TagHeader.CanonicalFormatId << 12;
+        Control |= VlanTag.TagHeader.UserPriority << 13;
+
+        *Vlan = Control;
+        *Flags |= B57XX_RBD_VLAN_TAG;
+    }
+}
+
+static
+VOID
 B57XXTransmitPacket(
     _In_ PB57XX_ADAPTER Adapter,
     _In_ PNDIS_PACKET Packet,
@@ -33,6 +73,12 @@ B57XXTransmitPacket(
     PB57XX_SEND_BLOCK SendProducer = &Adapter->SendProducer[0];
     PB57XX_SEND_BUFFER_DESCRIPTOR BufferDescriptor;
     ULONG Index;
+    USHORT Flags = 0, VlanTag = 0;
+
+    if (Adapter->Offload.VlanTagging || Adapter->Offload.PacketPriority)
+    {
+        B57XXInsertVlanTag(Adapter, Packet, &Flags, &VlanTag);
+    }
 
     Index = SendProducer->ProducerIndex;
 
@@ -45,9 +91,10 @@ B57XXTransmitPacket(
 
         ASSERT(SGList->Elements[i].Length <= Adapter->MaxFrameSize);
 
-        BufferDescriptor->Flags = 0;
-        BufferDescriptor->Length = SGList->Elements[i].Length;
         B57XXConvertAddress(&BufferDescriptor->HostAddress, &SGList->Elements[i].Address);
+        BufferDescriptor->Length = SGList->Elements[i].Length;
+        BufferDescriptor->Flags = Flags;
+        BufferDescriptor->VLANTag = VlanTag;
 
         Index = (Index + 1) % SendProducer->Count;
     }

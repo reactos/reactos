@@ -13,6 +13,51 @@
 ULONG DebugTraceLevel = MIN_TRACE;
 
 static
+VOID
+ConfigQueryInteger(
+    _In_ NDIS_HANDLE ConfigurationHandle,
+    _In_ PCWSTR EntryName,
+    _Out_ PULONG EntryContext,
+    _In_ ULONG DefaultValue,
+    _In_ ULONG Minimum,
+    _In_ ULONG Maximum)
+{
+    NDIS_STATUS Status;
+    UNICODE_STRING Keyword;
+    PNDIS_CONFIGURATION_PARAMETER ConfigurationParameter;
+
+    NdisInitUnicodeString(&Keyword, EntryName);
+    NdisReadConfiguration(&Status,
+                          &ConfigurationParameter,
+                          ConfigurationHandle,
+                          &Keyword,
+                          NdisParameterInteger);
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        NDIS_DbgPrint(MID_TRACE, ("'%S' request failed, default to %lu\n",
+                                  EntryName, DefaultValue));
+
+        *EntryContext = DefaultValue;
+        return;
+    }
+
+    if (ConfigurationParameter->ParameterData.IntegerData >= Minimum &&
+        ConfigurationParameter->ParameterData.IntegerData <= Maximum)
+    {
+        *EntryContext = ConfigurationParameter->ParameterData.IntegerData;
+    }
+    else
+    {
+        NDIS_MinDbgPrint("'%S' value out of range %lu\n",
+                         EntryName, ConfigurationParameter->ParameterData.IntegerData);
+
+        *EntryContext = DefaultValue;
+    }
+
+    NDIS_DbgPrint(MID_TRACE, ("Set '%S' to %lu\n", EntryName, *EntryContext));
+}
+
+static
 NDIS_STATUS
 ReadConfiguration(
     _In_ PB57XX_ADAPTER Adapter,
@@ -22,12 +67,47 @@ ReadConfiguration(
     NDIS_HANDLE ConfigurationHandle;
     PUCHAR NetworkAddress;
     UINT Length;
+    ULONG GenericUlong;
 
     NdisOpenConfiguration(&Status,
                           &ConfigurationHandle,
                           WrapperConfigurationContext);
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
+
+    ConfigQueryInteger(ConfigurationHandle,
+                       L"*PriorityVLANTag",
+                       &GenericUlong,
+                       3,
+                       0,
+                       3);
+    switch (GenericUlong)
+    {
+        case 0:
+            break;
+        case 1:
+            Adapter->Offload.PacketPriority = 1;
+            break;
+        case 2:
+            Adapter->Offload.VlanTagging = 1;
+            break;
+        case 3:
+            Adapter->Offload.VlanTagging = 1;
+            Adapter->Offload.PacketPriority = 1;
+            break;
+
+        default:
+            ASSERT(FALSE);
+            UNREACHABLE;
+    }
+
+    ConfigQueryInteger(ConfigurationHandle,
+                       L"VlanID",
+                       &GenericUlong,
+                       0,
+                       0,
+                       B57XX_MAXIMUM_VLAN_ID);
+    Adapter->VlanId = GenericUlong;
 
     NdisReadNetworkAddress(&Status,
                            (PVOID*)&NetworkAddress,

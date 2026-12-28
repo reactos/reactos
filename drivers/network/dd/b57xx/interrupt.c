@@ -91,6 +91,32 @@ B57XXIndicateReceivePackets(
 
 static
 VOID
+B57XXHandleRxVlan(
+    _In_ PB57XX_RECEIVE_BUFFER_DESCRIPTOR ReceiveDescriptor,
+    _Out_ PNDIS_PACKET Packet)
+{
+    NDIS_PACKET_8021Q_INFO VlanTag;
+
+    VlanTag.Value = NDIS_PER_PACKET_INFO_FROM_PACKET(Packet, Ieee8021QInfo);
+
+    if (ReceiveDescriptor->Flags & B57XX_RBD_VLAN_TAG)
+    {
+        USHORT Control = ReceiveDescriptor->VLANTag;
+
+        VlanTag.TagHeader.VlanId = Control & 0xFFF;
+        VlanTag.TagHeader.CanonicalFormatId = (Control >> 12) & 1;
+        VlanTag.TagHeader.UserPriority = (Control >> 13) & 7;
+    }
+    else
+    {
+        VlanTag.Value = NULL;
+    }
+
+    NDIS_PER_PACKET_INFO_FROM_PACKET(Packet, Ieee8021QInfo) = VlanTag.Value;
+}
+
+static
+VOID
 B57XXHandleRxReceivedFrames(
     _In_ PB57XX_ADAPTER Adapter)
 {
@@ -135,6 +161,12 @@ B57XXHandleRxReceivedFrames(
         NdisFlushBuffer(RxContext->Mdl, FALSE);
 
         Packet = RxContext->Packet;
+
+        /* Check VLAN tag stripping */
+        if (Adapter->Offload.VlanTagging || Adapter->Offload.PacketPriority)
+        {
+            B57XXHandleRxVlan(ReceiveDescriptor, Packet);
+        }
 
         if (Adapter->RxBuffersFree > 8)
         {

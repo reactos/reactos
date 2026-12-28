@@ -35,6 +35,7 @@ static const NDIS_OID SupportedOidList[] =
     OID_GEN_MAXIMUM_TOTAL_SIZE,
     OID_GEN_MAC_OPTIONS,
     OID_GEN_MEDIA_CONNECT_STATUS,
+    OID_GEN_VLAN_ID,
     OID_802_3_PERMANENT_ADDRESS,
     OID_802_3_CURRENT_ADDRESS,
     OID_802_3_MAXIMUM_LIST_SIZE,
@@ -314,6 +315,18 @@ MiniportQueryInformation(
             GenericInfo.ULong = NdisPhysicalMedium802_3;
             break;
 
+        case OID_GEN_VLAN_ID:
+        {
+            if (!Adapter->Offload.VlanTagging)
+            {
+                Status = NDIS_STATUS_NOT_SUPPORTED;
+                break;
+            }
+
+            GenericInfo.ULong = Adapter->VlanId;
+            break;
+        }
+
         case OID_PNP_CAPABILITIES:
             CopyLength = sizeof(NDIS_PNP_CAPABILITIES);
 
@@ -478,6 +491,34 @@ MiniportSetInformation(
 
             /* Nothing to do */
             *BytesRead = sizeof(ULONG);
+            break;
+        }
+
+        case OID_GEN_VLAN_ID:
+        {
+            if (InformationBufferLength < sizeof(ULONG))
+            {
+                *BytesNeeded = sizeof(ULONG);
+                Status = NDIS_STATUS_INVALID_LENGTH;
+                break;
+            }
+
+            if (!Adapter->Offload.VlanTagging)
+            {
+                Status = NDIS_STATUS_NOT_SUPPORTED;
+                break;
+            }
+
+            *BytesRead = sizeof(ULONG);
+            RtlCopyMemory(&GenericULong, InformationBuffer, sizeof(ULONG));
+
+            if (GenericULong > B57XX_MAXIMUM_VLAN_ID)
+            {
+                Status = NDIS_STATUS_FAILURE;
+                break;
+            }
+
+            Adapter->VlanId = GenericULong;
             break;
         }
 

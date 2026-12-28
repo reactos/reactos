@@ -95,6 +95,22 @@ HKR,Ndi\params\NetworkAddress, UpperCase, 0, "1"
 HKR,Ndi\params\NetworkAddress, default,   0, " "
 HKR,Ndi\params\NetworkAddress, optional,  0, "1"
 
+HKR,Ndi\params\*PriorityVLANTag,      ParamDesc, 0, %PVT%
+HKR,Ndi\params\*PriorityVLANTag,      type,      0, "enum"
+HKR,Ndi\params\*PriorityVLANTag,      default,   0, "3"
+HKR,Ndi\params\*PriorityVLANTag\enum, "0",       0, "%No%"
+HKR,Ndi\params\*PriorityVLANTag\enum, "1",       0, "%PP%"
+HKR,Ndi\params\*PriorityVLANTag\enum, "2",       0, "%VT%"
+HKR,Ndi\params\*PriorityVLANTag\enum, "3",       0, "%PVT%"
+
+HKR,Ndi\params\VlanID, ParamDesc, 0, %VI%
+HKR,Ndi\params\VlanID, type,      0, "long"
+HKR,Ndi\params\VlanID, default,   0, "0"
+HKR,Ndi\params\VlanID, min,       0, "0"
+HKR,Ndi\params\VlanID, max,       0, "4095"
+HKR,Ndi\params\VlanID, step,      0, "1"
+HKR,Ndi\params\VlanID, base,      0, "10"
+
 [B57XX.Inst.AddEventLog.AddReg]
 HKR,,EventMessageFile, 0x00020000, "%%SystemRoot%%\System32\netevent.dll"
 HKR,,TypesSupported,   0x00010001, 7
@@ -105,8 +121,13 @@ HKR,,TypesSupported,   0x00010001, 7
 ; Non-localizable
 ReactOS="ReactOS Team"
 BroadcomMfg="Broadcom"
+VI="VLAN ID"
 
 NA="Network Address"
+No="No"
+PVT="Packet Priority & VLAN"
+PP="Packet Priority"
+VT="VLAN"
 
 B5700="Broadcom NetXtreme 5700 Gigabit Ethernet MAC"
 B5701="Broadcom NetXtreme 5701 Gigabit Ethernet Adapter"
@@ -142,6 +163,10 @@ B5764M="Broadcom NetXtreme 5764M Gigabit Ethernet Adapter"
 
 [Strings.0419]
 NA="Сетевой адрес"
+No="Нет"
+PVT="Приоритет кадров & VLAN"
+PP="Приоритет кадров"
+VT="VLAN"
 
 B5700="Broadcom NetXtreme 5700 Gigabit сетевой контроллер"
 B5701="Broadcom NetXtreme 5701 Gigabit сетевой адаптер"
