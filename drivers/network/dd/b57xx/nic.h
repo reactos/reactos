@@ -570,8 +570,6 @@ B57XXWriteRegInd(
 {
     B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
     B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
-
-    B57XXWriteReg(Adapter, Address, Value);
 }
 
 FORCEINLINE
