@@ -317,7 +317,8 @@ GetDeviceManufacturerString(IN HDEVINFO DeviceInfoSet,
 BOOL
 GetDeviceLocationString(IN HDEVINFO DeviceInfoSet,
                         IN PSP_DEVINFO_DATA DeviceInfoData,
-                        IN DEVINST dnParentDevInst  OPTIONAL,
+                        IN DEVINST dnParentDevInst OPTIONAL,
+                        IN HMACHINE hMachine OPTIONAL,
                         OUT LPWSTR szBuffer,
                         IN DWORD BufferSize)
 {
@@ -327,7 +328,14 @@ GetDeviceLocationString(IN HDEVINFO DeviceInfoSet,
     LPWSTR szFormatted;
     HKEY hKey;
     DWORD dwSize, dwType;
+    UINT i;
     BOOL Ret = FALSE;
+    static const ULONG ParentNames[] =
+    {
+        CM_DRP_FRIENDLYNAME,
+        CM_DRP_DEVICEDESC,
+        CM_DRP_CLASS
+    };
 
     DataSize = BufferSize * sizeof(WCHAR);
     szBuffer[0] = L'\0';
@@ -364,38 +372,16 @@ GetDeviceLocationString(IN HDEVINFO DeviceInfoSet,
 
     if (!Ret)
     {
-        if (dnParentDevInst != 0)
+        if (DeviceInfoData->DevInst != 0)
         {
-            /* query the parent node name */
-            if (CM_Get_DevNode_Registry_Property(dnParentDevInst,
-                                                 CM_DRP_DEVICEDESC,
-                                                 &RegDataType,
-                                                 szBuffer,
-                                                 &DataSize,
-                                                 0) == CR_SUCCESS &&
-                 RegDataType == REG_SZ &&
-                 LoadAndFormatString(hDllInstance,
-                                     IDS_DEVONPARENT,
-                                     &szFormatted,
-                                     szBuffer) != 0)
-            {
-                wcsncpy(szBuffer,
-                        szFormatted,
-                        BufferSize - 1);
-                szBuffer[BufferSize - 1] = L'\0';
-                LocalFree((HLOCAL)szFormatted);
-                Ret = TRUE;
-            }
-        }
-        else if (DeviceInfoData->DevInst != 0)
-        {
-            cRet = CM_Get_DevNode_Registry_Property(DeviceInfoData->DevInst,
-                                                    CM_DRP_LOCATION_INFORMATION,
-                                                    &RegDataType,
-                                                    szBuffer,
-                                                    &DataSize,
-                                                    0);
-            if (cRet == CR_SUCCESS && RegDataType == REG_SZ)
+            cRet = CM_Get_DevNode_Registry_Property_Ex(DeviceInfoData->DevInst,
+                                                       CM_DRP_LOCATION_INFORMATION,
+                                                       &RegDataType,
+                                                       szBuffer,
+                                                       &DataSize,
+                                                       0,
+                                                       hMachine);
+            if (cRet == CR_SUCCESS && RegDataType == REG_SZ && szBuffer[0] != L'\0')
             {
                 /* FIXME - check string for NULL termination! */
                 Ret = TRUE;
@@ -422,6 +408,42 @@ GetDeviceLocationString(IN HDEVINFO DeviceInfoSet,
                 }
                 else
                     Ret = FALSE;
+            }
+        }
+
+        /* The bus reported no location, name the parent device instead */
+        if (!Ret &&
+            (dnParentDevInst != 0 ||
+             CM_Get_Parent_Ex(&dnParentDevInst,
+                              DeviceInfoData->DevInst,
+                              0,
+                              hMachine) == CR_SUCCESS))
+        {
+            for (i = 0; i < _countof(ParentNames) && !Ret; i++)
+            {
+                DataSize = BufferSize * sizeof(WCHAR);
+                cRet = CM_Get_DevNode_Registry_Property_Ex(dnParentDevInst,
+                                                           ParentNames[i],
+                                                           &RegDataType,
+                                                           szBuffer,
+                                                           &DataSize,
+                                                           0,
+                                                           hMachine);
+                if (cRet != CR_SUCCESS || RegDataType != REG_SZ || szBuffer[0] == L'\0')
+                    continue;
+
+                if (LoadAndFormatString(hDllInstance,
+                                        IDS_DEVONPARENT,
+                                        &szFormatted,
+                                        szBuffer) != 0)
+                {
+                    wcsncpy(szBuffer,
+                            szFormatted,
+                            BufferSize - 1);
+                    szBuffer[BufferSize - 1] = L'\0';
+                    LocalFree((HLOCAL)szFormatted);
+                    Ret = TRUE;
+                }
             }
         }
     }

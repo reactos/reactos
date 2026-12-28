@@ -2387,6 +2387,7 @@ GetParentNode:
     if (GetDeviceLocationString(DeviceInfoSet,
                                 DeviceInfoData,
                                 dap->ParentDevInst,
+                                dap->hMachine,
                                 dap->szTemp,
                                 sizeof(dap->szTemp) / sizeof(dap->szTemp[0])))
     {
