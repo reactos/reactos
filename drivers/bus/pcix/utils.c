@@ -479,51 +479,39 @@ PciGetDeviceProperty(IN PDEVICE_OBJECT DeviceObject,
     NTSTATUS Status;
     ULONG BufferLength, ResultLength;
     PVOID Buffer;
-    do
+
+    *OutputBuffer = NULL;
+
+    /* Query the size first, a device may not have the property at all */
+    Status = IoGetDeviceProperty(DeviceObject,
+                                 DeviceProperty,
+                                 0,
+                                 NULL,
+                                 &BufferLength);
+    if (Status != STATUS_BUFFER_TOO_SMALL)
     {
-        /* Query the requested property size */
-        Status = IoGetDeviceProperty(DeviceObject,
-                                     DeviceProperty,
-                                     0,
-                                     NULL,
-                                     &BufferLength);
-        if (Status != STATUS_BUFFER_TOO_SMALL)
-        {
-            /* Call should've failed with buffer too small! */
-            DPRINT1("PCIX - Unexpected status from GetDeviceProperty, saw %08X, expected %08X.\n",
-                    Status,
-                    STATUS_BUFFER_TOO_SMALL);
-            *OutputBuffer = NULL;
-            ASSERTMSG("PCI Successfully did the impossible!\n", FALSE);
-            break;
-        }
+        DPRINT("PCIX - Device %p has no property %d (0x%08lx)\n",
+               DeviceObject, DeviceProperty, Status);
+        return NT_SUCCESS(Status) ? STATUS_NOT_FOUND : Status;
+    }
 
-        /* Allocate the required buffer */
-        Buffer = ExAllocatePoolWithTag(PagedPool, BufferLength, 'BicP');
-        if (!Buffer)
-        {
-            /* No memory, fail the request */
-            DPRINT1("PCIX - Failed to allocate DeviceProperty buffer (%u bytes).\n", BufferLength);
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            break;
-        }
+    Buffer = ExAllocatePoolWithTag(PagedPool, BufferLength, PCI_POOL_TAG);
+    if (!Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
-        /* Do the actual property query call */
-        Status = IoGetDeviceProperty(DeviceObject,
-                                     DeviceProperty,
-                                     BufferLength,
-                                     Buffer,
-                                     &ResultLength);
-        if (!NT_SUCCESS(Status)) break;
+    Status = IoGetDeviceProperty(DeviceObject,
+                                 DeviceProperty,
+                                 BufferLength,
+                                 Buffer,
+                                 &ResultLength);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, PCI_POOL_TAG);
+        return Status;
+    }
 
-        /* Return the buffer to the caller */
-        ASSERT(BufferLength == ResultLength);
-        *OutputBuffer = Buffer;
-        return STATUS_SUCCESS;
-    } while (FALSE);
-
-    /* Failure path */
-    return STATUS_UNSUCCESSFUL;
+    *OutputBuffer = Buffer;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
