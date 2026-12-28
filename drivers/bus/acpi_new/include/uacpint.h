@@ -399,6 +399,11 @@ NTAPI
 UacpiNtTearDownInterpreter(
     _In_ PUACPINT_FDO Fdo);
 
+/* Public API version of uACPI's internal uacpi_clear_all_events */
+uacpi_status
+NTAPI
+UacpiNtClearAllEvents(VOID);
+
 /* fwtable.c */
 
 VOID
@@ -411,10 +416,11 @@ NTAPI
 UacpiNtUnregisterFirmwareTables(
     _In_ PDRIVER_OBJECT DriverObject);
 
-/* Public API version of uACPI's internal uacpi_clear_all_events */
-uacpi_status
+/* tablereg.c */
+
+VOID
 NTAPI
-UacpiNtClearAllEvents(VOID);
+UacpiNtMirrorTablesToRegistry(VOID);
 
 /* enum.c */
 
