@@ -468,10 +468,8 @@ IopInitializePlugPlayServices(VOID)
     }
     RtlZeroMemory(PnpBusTypeGuidList.Guids, PnpBusTypeGuidList.AllocatedCount * sizeof(GUID));
 
-    /* Initialize PnP root relations (this is a syncronous operation) */
-    PiQueueDeviceAction(Pdo, PiActionEnumRootDevices, NULL, NULL);
-
-    /* Launch the firmware mapper */
+    /* Launch the firmware mapper. It must run before the root devices are
+     * enumerated, because their boot resources are only read once. */
     Status = IopUpdateRootKey();
     if (!NT_SUCCESS(Status)) return Status;
 
