@@ -455,27 +455,71 @@ UacpiNtBuildChildPdosForNode(
     }
 }
 
+/* ACPI 1.0 firmware keeps its Processor() objects in \_PR */
+static const uacpi_predefined_namespace UacpiNtRootScopes[] =
+{
+    UACPI_PREDEFINED_NAMESPACE_SB,
+    UACPI_PREDEFINED_NAMESPACE_PR,
+    UACPI_PREDEFINED_NAMESPACE_TZ
+};
+
+/**
+ * @brief Tells whether the children of a scope are reported by the root FDO.
+ */
+BOOLEAN
+NTAPI
+UacpiNtIsRootScope(
+    _In_opt_ uacpi_namespace_node *Node)
+{
+    ULONG Index;
+
+    if (!Node)
+        return FALSE;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(UacpiNtRootScopes); Index++)
+    {
+        if (Node == uacpi_namespace_get_predefined(UacpiNtRootScopes[Index]))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static
+VOID
+NTAPI
+UacpiNtBuildRootPdos(
+    _In_ PUACPINT_FDO Fdo)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(UacpiNtRootScopes); Index++)
+        UacpiNtBuildChildPdosForNode(Fdo, uacpi_namespace_get_predefined(UacpiNtRootScopes[Index]));
+}
+
 static
 BOOLEAN
 NTAPI
 UacpiNtPdoBelongsTo(
     _In_ PUACPINT_PDO Pdo,
-    _In_opt_ uacpi_namespace_node *Parent,
-    _In_opt_ uacpi_namespace_node *SecondParent)
+    _In_opt_ uacpi_namespace_node *Parent)
 {
     if (!Pdo->Present)
         return FALSE;
 
-    return Pdo->ScopeNode == Parent || (SecondParent && Pdo->ScopeNode == SecondParent);
+    return Parent ? (Pdo->ScopeNode == Parent) : UacpiNtIsRootScope(Pdo->ScopeNode);
 }
 
-/* Appends present children not already listed, each with a reference */
+/**
+ * @brief
+ * Appends present children not already listed, each with a reference.
+ * No Parent means the root scopes.
+ */
 NTSTATUS
 NTAPI
 UacpiNtMergeChildRelations(
     _In_ PUACPINT_FDO Fdo,
-    _In_ uacpi_namespace_node *Parent,
-    _In_opt_ uacpi_namespace_node *SecondParent,
+    _In_opt_ uacpi_namespace_node *Parent,
     _In_ PIRP Irp)
 {
     PDEVICE_RELATIONS Existing = (PDEVICE_RELATIONS)Irp->IoStatus.Information;
@@ -492,7 +536,7 @@ UacpiNtMergeChildRelations(
     for (Entry = Fdo->ChildList.Flink; Entry != &Fdo->ChildList; Entry = Entry->Flink)
     {
         Pdo = CONTAINING_RECORD(Entry, UACPINT_PDO, Link);
-        if (UacpiNtPdoBelongsTo(Pdo, Parent, SecondParent))
+        if (UacpiNtPdoBelongsTo(Pdo, Parent))
             Added++;
 
     }
@@ -517,7 +561,7 @@ UacpiNtMergeChildRelations(
     for (Entry = Fdo->ChildList.Flink; Entry != &Fdo->ChildList; Entry = Entry->Flink)
     {
         Pdo = CONTAINING_RECORD(Entry, UACPINT_PDO, Link);
-        if (!UacpiNtPdoBelongsTo(Pdo, Parent, SecondParent))
+        if (!UacpiNtPdoBelongsTo(Pdo, Parent))
             continue;
 
         /* Once reported a device stays, dropping it would read as a removal */
@@ -734,24 +778,18 @@ NTAPI
 UacpiNtEnumerateNamespace(
     _In_ PUACPINT_FDO Fdo)
 {
-    uacpi_namespace_node *Sb;
-    uacpi_namespace_node *Tz;
-
     PAGED_CODE();
 
     if (!Fdo->InterpreterReady)
         return STATUS_UNSUCCESSFUL;
 
-    Sb = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_SB);
-    if (!Sb)
+    if (!uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_SB))
     {
         DPRINT1("uACPI-NT: \\_SB not found\n");
         return STATUS_UNSUCCESSFUL;
     }
-    Tz = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_TZ);
 
-    UacpiNtBuildChildPdosForNode(Fdo, Sb);
-    UacpiNtBuildChildPdosForNode(Fdo, Tz);
+    UacpiNtBuildRootPdos(Fdo);
 
     UacpiNtEnumDiagDump(Fdo, FALSE);
     UacpiNtEnumDiagArm(Fdo);
@@ -764,15 +802,12 @@ UacpiNtBuildBusRelations(
     _In_ PUACPINT_FDO Fdo,
     _In_ PIRP Irp)
 {
-    uacpi_namespace_node *Sb = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_SB);
-    uacpi_namespace_node *Tz = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_TZ);
     ULONG Count = 0;
     NTSTATUS Status;
 
-    UacpiNtBuildChildPdosForNode(Fdo, Sb);
-    UacpiNtBuildChildPdosForNode(Fdo, Tz);
+    UacpiNtBuildRootPdos(Fdo);
 
-    Status = UacpiNtMergeChildRelations(Fdo, Sb, Tz, Irp);
+    Status = UacpiNtMergeChildRelations(Fdo, NULL, Irp);
     if (NT_SUCCESS(Status) && Irp->IoStatus.Information)
         Count = ((PDEVICE_RELATIONS)Irp->IoStatus.Information)->Count;
 
