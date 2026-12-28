@@ -502,14 +502,14 @@ KeStartThread(IN OUT PKTHREAD Thread)
 #if defined(_M_IX86)
     Thread->Iopl = Process->Iopl;
 #endif
-    Thread->Quantum = Process->QuantumReset;
-    Thread->QuantumReset = Process->QuantumReset;
     Thread->SystemAffinityActive = FALSE;
 
     /* Lock the process */
     KiAcquireProcessLockRaiseToSynch(Process, &LockHandle);
 
-    /* Setup volatile data */
+    /* Inherit the process scheduling parameters */
+    Thread->Quantum = Process->QuantumReset;
+    Thread->QuantumReset = Process->QuantumReset;
     Thread->Priority = Process->BasePriority;
     Thread->BasePriority = Process->BasePriority;
     Thread->Affinity = Process->Affinity;
