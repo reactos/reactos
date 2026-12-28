@@ -3437,3 +3437,19 @@ BroadcastSystemMessageExW(
   return IntBroadcastSystemMessage( dwflags, lpdwRecipients, uiMessage, wParam, lParam , pBSMInfo, FALSE );
 }
 
+/*
+ * @implemented
+ */
+LONG
+WINAPI
+CsrBroadcastSystemMessageExW(
+    DWORD dwflags,
+    LPDWORD lpdwRecipients,
+    UINT uiMessage,
+    WPARAM wParam,
+    LPARAM lParam,
+    PBSMINFO pBSMInfo)
+{
+  return BroadcastSystemMessageExW(dwflags, lpdwRecipients, uiMessage,
+                                   wParam, lParam, pBSMInfo);
+}

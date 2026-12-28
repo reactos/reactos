@@ -2137,6 +2137,25 @@ UserSendNotifyMessage( HWND hWnd,
 }
 
 
+/*
+ * UserSendNotifyMessage() refuses messages that carry pointers, such as
+ * WM_DEVICECHANGE with DBT_DEVICEARRIVAL. Send those synchronously, with
+ * a timeout, through the path that marshals lParam to the receiver.
+ */
+static VOID
+co_IntBroadcastNotify(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    if (is_pointer_message(Msg, wParam))
+    {
+        DOSENDMESSAGE dsm = { SMTO_ABORTIFHUNG, 2000, 0 };
+        co_IntDoSendMessage(hWnd, Msg, wParam, lParam, &dsm);
+    }
+    else
+    {
+        UserSendNotifyMessage(hWnd, Msg, wParam, lParam);
+    }
+}
+
 DWORD APIENTRY
 IntGetQueueStatus(DWORD Changes)
 {
@@ -2740,7 +2759,7 @@ NtUserMessageCall( HWND hWnd,
                   {
                      if (List != NULL)
                      {
-                        UserSendNotifyMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
+                        co_IntBroadcastNotify(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
 
                         for (i = 0; List[i]; i++)
                         {
@@ -2756,7 +2775,7 @@ NtUserMessageCall( HWND hWnd,
                               if ( pwnd->head.pti == gptiCurrent )
                                  continue;
                            }
-                           UserSendNotifyMessage(List[i], Msg, wParam, lParam);
+                           co_IntBroadcastNotify(List[i], Msg, wParam, lParam);
                         }
                         ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
                      }
@@ -2883,7 +2902,7 @@ NtUserMessageCall( HWND hWnd,
                {
                   if (List != NULL)
                   {
-                     UserSendNotifyMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
+                     co_IntBroadcastNotify(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
 
                      for (i = 0; List[i]; i++)
                      {
@@ -2899,7 +2918,7 @@ NtUserMessageCall( HWND hWnd,
                            if ( pwnd->head.pti == gptiCurrent )
                               continue;
                         }
-                        UserSendNotifyMessage(List[i], Msg, wParam, lParam);
+                        co_IntBroadcastNotify(List[i], Msg, wParam, lParam);
                      }
                      ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
                   }
