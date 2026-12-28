@@ -6,6 +6,7 @@
  */
 
 #include "ws2_32.h"
+#include <iphlpapi.h>
 
 static CHAR LocalAddress[sizeof("255.255.255.255")];
 #define PORT 58888
@@ -127,6 +128,175 @@ TestBind(IN_ADDR Address)
     ok(Error == 0, "Unexpected error %d %d on closesocket for broadcast test\n", Error, WSAGetLastError());
 }
 
+static SOCKET
+BindTcp(ULONG Address, SOCKADDR_IN *Local)
+{
+    SOCKET Sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    INT Length = sizeof(*Local);
+    INT Ret;
+
+    ok(Sock != INVALID_SOCKET, "socket failed: %d\n", WSAGetLastError());
+    if (Sock == INVALID_SOCKET)
+        return Sock;
+
+    ZeroMemory(Local, sizeof(*Local));
+    Local->sin_family = AF_INET;
+    Local->sin_addr.s_addr = htonl(Address);
+    Ret = bind(Sock, (SOCKADDR *)Local, sizeof(*Local));
+    ok(!Ret, "bind failed: %d\n", WSAGetLastError());
+    if (!Ret)
+    {
+        Ret = getsockname(Sock, (SOCKADDR *)Local, &Length);
+        ok(!Ret, "getsockname failed: %d\n", WSAGetLastError());
+        if (!Ret)
+        {
+            ok(Local->sin_port != 0, "No port assigned at bind\n");
+            return Sock;
+        }
+    }
+    closesocket(Sock);
+    return INVALID_SOCKET;
+}
+
+static VOID
+CheckTcpTable(USHORT ClientPort, USHORT ServerPort)
+{
+    PMIB_TCPTABLE Table = NULL;
+    DWORD Size = 0, Status, i;
+
+    Status = GetTcpTable(NULL, &Size, FALSE);
+    ok(Status == ERROR_INSUFFICIENT_BUFFER, "GetTcpTable returned %lu\n", Status);
+    if (Status != ERROR_INSUFFICIENT_BUFFER)
+        return;
+
+    /* The table can grow between the size query and the copy. */
+    for (i = 0; i < 3 && Status == ERROR_INSUFFICIENT_BUFFER; ++i)
+    {
+        if (Table)
+            HeapFree(GetProcessHeap(), 0, Table);
+        Table = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Table)
+        {
+            skip("Unable to allocate TCP table\n");
+            return;
+        }
+        Status = GetTcpTable(Table, &Size, FALSE);
+    }
+    ok(!Status, "GetTcpTable failed: %lu\n", Status);
+    if (!Status)
+    {
+        for (i = 0; i < Table->dwNumEntries; ++i)
+        {
+            MIB_TCPROW *Row = &Table->table[i];
+            if (Row->dwState == MIB_TCP_STATE_ESTAB &&
+                Row->dwLocalAddr == htonl(INADDR_LOOPBACK) &&
+                Row->dwRemoteAddr == htonl(INADDR_LOOPBACK) &&
+                Row->dwLocalPort == ClientPort && Row->dwRemotePort == ServerPort)
+                break;
+        }
+        ok(i < Table->dwNumEntries, "Missing TCP connection %u -> %u\n",
+           ntohs(ClientPort), ntohs(ServerPort));
+    }
+    HeapFree(GetProcessHeap(), 0, Table);
+}
+
+static VOID
+TestTcpPorts(ULONG Address, BOOL BindClient)
+{
+    SOCKET Listener, Client = INVALID_SOCKET, Accepted = INVALID_SOCKET;
+    SOCKADDR_IN Server, Local, Peer;
+    INT Length, Ret;
+    USHORT Port, ClientPort = 0;
+    struct timeval Timeout = {2, 0};
+    fd_set Readable;
+
+    Listener = BindTcp(Address, &Server);
+    if (Listener == INVALID_SOCKET)
+        return;
+
+    if (BindClient)
+    {
+        Client = BindTcp(Address, &Local);
+        if (Client == INVALID_SOCKET)
+            goto done;
+        ClientPort = Local.sin_port;
+        ok(Local.sin_port != Server.sin_port, "Duplicate port %u\n", ntohs(Local.sin_port));
+    }
+    else
+    {
+        Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ok(Client != INVALID_SOCKET, "socket failed: %d\n", WSAGetLastError());
+        if (Client == INVALID_SOCKET)
+            goto done;
+    }
+
+    Port = Server.sin_port;
+    Ret = listen(Listener, 1);
+    ok(!Ret, "listen failed: %d\n", WSAGetLastError());
+    if (Ret)
+        goto done;
+    Length = sizeof(Server);
+    Ret = getsockname(Listener, (SOCKADDR *)&Server, &Length);
+    ok(!Ret, "getsockname failed: %d\n", WSAGetLastError());
+    if (Ret)
+        goto done;
+    ok(Server.sin_port == Port, "listen changed port %u to %u\n",
+       ntohs(Port), ntohs(Server.sin_port));
+
+    Server.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Ret = connect(Client, (SOCKADDR *)&Server, sizeof(Server));
+    ok(!Ret, "connect to reported port %u failed: %d\n",
+       ntohs(Server.sin_port), WSAGetLastError());
+    if (Ret)
+        goto done;
+
+    Length = sizeof(Local);
+    Ret = getsockname(Client, (SOCKADDR *)&Local, &Length);
+    ok(!Ret, "getsockname failed: %d\n", WSAGetLastError());
+    if (Ret)
+        goto done;
+    ok(Local.sin_port != 0, "No client port after connect\n");
+
+    if (BindClient)
+        ok(ClientPort == Local.sin_port, "connect changed port %u to %u\n",
+           ntohs(ClientPort), ntohs(Local.sin_port));
+
+    FD_ZERO(&Readable);
+    FD_SET(Listener, &Readable);
+    Ret = select(0, &Readable, NULL, NULL, &Timeout);
+    ok(Ret == 1, "Listener select returned %d\n", Ret);
+    if (Ret != 1)
+        goto done;
+    Length = sizeof(Peer);
+    Accepted = accept(Listener, (SOCKADDR *)&Peer, &Length);
+    ok(Accepted != INVALID_SOCKET, "accept failed: %d\n", WSAGetLastError());
+    if (Accepted == INVALID_SOCKET)
+        goto done;
+    ok(Peer.sin_port == Local.sin_port, "accept returned port %u, expected %u\n",
+       ntohs(Peer.sin_port), ntohs(Local.sin_port));
+
+    Peer.sin_port = 0;
+    Length = sizeof(Peer);
+    Ret = getpeername(Accepted, (SOCKADDR *)&Peer, &Length);
+    ok(!Ret && Peer.sin_port == Local.sin_port,
+       "Accepted peer port %u, expected %u, ret %d\n", ntohs(Peer.sin_port),
+       ntohs(Local.sin_port), Ret);
+    Peer.sin_port = 0;
+    Length = sizeof(Peer);
+    Ret = getpeername(Client, (SOCKADDR *)&Peer, &Length);
+    ok(!Ret && Peer.sin_port == Server.sin_port,
+       "Client peer port %u, expected %u, ret %d\n", ntohs(Peer.sin_port),
+       ntohs(Server.sin_port), Ret);
+    CheckTcpTable(Local.sin_port, Server.sin_port);
+
+done:
+    if (Accepted != INVALID_SOCKET)
+        closesocket(Accepted);
+    if (Client != INVALID_SOCKET)
+        closesocket(Client);
+    closesocket(Listener);
+}
+
 START_TEST(bind)
 {
     WSADATA WsaData;
@@ -198,13 +368,16 @@ START_TEST(bind)
         ok_dec(WSAGetLastError(), WSAEFAULT);
         closesocket(Socket);
     EndSeh(STATUS_SUCCESS);
+    Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     StartSeh()
-        Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         Error = bind(Socket, InvalidPointer, sizeof(Addr));
         ok_dec(Error, SOCKET_ERROR);
         ok_dec(WSAGetLastError(), WSAEFAULT);
-        closesocket(Socket);
     EndSeh(STATUS_SUCCESS);
+    /* A failed address capture must leave the socket usable. */
+    Error = bind(Socket, (const struct sockaddr *)&Addr, sizeof(Addr));
+    ok(!Error, "bind after invalid address failed: %d\n", WSAGetLastError());
+    closesocket(Socket);
     StartSeh()
         Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         Error = bind(Socket, (const struct sockaddr *) &Addr, 0);
@@ -221,6 +394,9 @@ START_TEST(bind)
     EndSeh(STATUS_SUCCESS);
 
     TestBind(Address);
+    TestTcpPorts(INADDR_ANY, TRUE);
+    TestTcpPorts(INADDR_LOOPBACK, TRUE);
+    TestTcpPorts(INADDR_LOOPBACK, FALSE);
     /* TODO: test IPv6 */
 
     Error = WSACleanup();
