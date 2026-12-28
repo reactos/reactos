@@ -184,6 +184,7 @@ UpdateControlStates(IN PHARDWARE_PAGE_DATA hpd)
         if (GetDeviceLocationString(HwDevInfo->ClassDevInfo->hDevInfo,
                                     &HwDevInfo->DevInfoData,
                                     0,
+                                    NULL,
                                     szBuffer,
                                     sizeof(szBuffer) / sizeof(szBuffer[0])) &&
             LoadAndFormatString(hDllInstance,

@@ -147,7 +147,8 @@ GetDeviceManufacturerString(IN HDEVINFO DeviceInfoSet,
 BOOL
 GetDeviceLocationString(IN HDEVINFO DeviceInfoSet,
                         IN PSP_DEVINFO_DATA DeviceInfoData,
-                        IN DEVINST dnParentDevInst  OPTIONAL,
+                        IN DEVINST dnParentDevInst OPTIONAL,
+                        IN HMACHINE hMachine OPTIONAL,
                         OUT LPWSTR szBuffer,
                         IN DWORD BufferSize);
 
