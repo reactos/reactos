@@ -55,7 +55,8 @@ static PVOID LoadCodePageData(_In_ ULONG Code)
 }
 
 /* https://www.microsoft.com/resources/msdn/goglobal/default.mspx */
-void SetupLocale(
+NTSTATUS
+SetupLocale(
     _In_ ULONG AnsiCode,
     _In_ ULONG OemCode,
     _In_ ULONG Unicode)
@@ -64,6 +65,12 @@ void SetupLocale(
     PVOID AnsiCodePageData;
     PVOID OemCodePageData;
     PVOID UnicodeCaseTableData;
+
+    if (GetNTDDIVersion() >= NTDDI_WIN11 && !is_reactos())
+    {
+        skip("RtlInitNlsTables and RtlResetRtlTranslations were made stubs with Windows 11 21H2+.\n");
+        return STATUS_NOT_IMPLEMENTED;
+    }
 
     AnsiCodePageData = LoadCodePageData(AnsiCode);
     OemCodePageData = LoadCodePageData(OemCode);
@@ -75,4 +82,5 @@ void SetupLocale(
      * Do NOT free the buffers here, they are directly used!
      * Yes, we leak the old buffers, but this is a test anyway...
      */
+    return STATUS_SUCCESS;
 }

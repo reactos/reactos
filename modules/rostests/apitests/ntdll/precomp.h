@@ -35,7 +35,7 @@ QuerySetThreadValidator(
     _In_ ULONG InfoLength,
     _In_ NTSTATUS ExpectedStatus);
 
-void
+NTSTATUS
 SetupLocale(
     _In_ ULONG AnsiCode,
     _In_ ULONG OemCode,

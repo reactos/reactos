@@ -107,7 +107,8 @@ START_TEST(RtlUnicodeStringToCountedOemString)
 
     for (i = 0; i < _countof(TestData); i++)
     {
-        SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1);
+        if (!NT_SUCCESS(SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1)))
+            break;
 
         trace("Testing locale %u. ANSI: %u, OEM %u\n", i, (UINT)TestData[i].AnsiCp, (UINT)TestData[i].OemCp);
 

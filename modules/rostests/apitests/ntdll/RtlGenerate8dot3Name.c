@@ -107,7 +107,8 @@ START_TEST(RtlGenerate8dot3Name)
     for (j = 0; j < LOCALES_COUNT; ++j)
     {
         /* Setup locale. */
-        SetupLocale(Locales[j][0], Locales[j][1], -1);
+        if (!NT_SUCCESS(SetupLocale(Locales[j][0], Locales[j][1], -1)))
+            break;
 
         for (i = 0; i < NAMES_COUNT; ++i)
         {

@@ -36,12 +36,22 @@ PVOID LoadCodePageData(ULONG Code)
 }
 
 /* https://www.microsoft.com/resources/msdn/goglobal/default.mspx */
-void SetupLocale(ULONG AnsiCode, ULONG OemCode, ULONG Unicode)
+NTSTATUS
+SetupLocale(
+    _In_ ULONG AnsiCode,
+    _In_ ULONG OemCode,
+    _In_ ULONG Unicode)
 {
     NLSTABLEINFO NlsTable;
     PVOID AnsiCodePageData;
     PVOID OemCodePageData;
     PVOID UnicodeCaseTableData;
+
+    if (GetNTDDIVersion() >= NTDDI_WIN11 && !is_reactos())
+    {
+        skip("RtlInitNlsTables and RtlResetRtlTranslations were made stubs with Windows 11 21H2+.\n");
+        return STATUS_NOT_IMPLEMENTED;
+    }
 
     AnsiCodePageData = LoadCodePageData(AnsiCode);
     OemCodePageData = LoadCodePageData(OemCode);
@@ -51,7 +61,7 @@ void SetupLocale(ULONG AnsiCode, ULONG OemCode, ULONG Unicode)
     RtlResetRtlTranslations(&NlsTable);
     /* Do NOT free the buffers here, they are directly used!
         Yes, we leak the old buffers, but this is a test anyway... */
-
+    return STATUS_SUCCESS;
 }
 
 START_TEST(IsTextUnicode)
@@ -150,7 +160,8 @@ START_TEST(IsTextUnicode)
     }
 
     /* Japanese */
-    SetupLocale(932, 932, -1);
+    if (!NT_SUCCESS(SetupLocale(932, 932, -1)))
+        return;
 
     Result = IS_TEXT_UNICODE_DBCS_LEADBYTE;
     ok_int(IsTextUnicode(japanese_with_lead, sizeof(japanese_with_lead), &Result), FALSE);
@@ -179,21 +190,24 @@ START_TEST(IsTextUnicode)
     ok_int(Result, (IS_TEXT_UNICODE_DBCS_LEADBYTE | IS_TEXT_UNICODE_STATISTICS));
 
     /* Simplified Chinese */
-    SetupLocale(936, 936, -1);
+    if (!NT_SUCCESS(SetupLocale(936, 936, -1)))
+        return;
 
     Result = IS_TEXT_UNICODE_DBCS_LEADBYTE;
     ok(!IsTextUnicode(simplfied_chinese_with_lead, sizeof(simplfied_chinese_with_lead), &Result), "IsTextUnicode() returned TRUE, expected FALSE\n");
     ok(Result == IS_TEXT_UNICODE_DBCS_LEADBYTE, "Result returned 0x%x, expected 0x%x\n", Result, IS_TEXT_UNICODE_DBCS_LEADBYTE);
 
     /* Korean */
-    SetupLocale(949, 949, -1);
+    if (!NT_SUCCESS(SetupLocale(949, 949, -1)))
+        return;
 
     Result = IS_TEXT_UNICODE_DBCS_LEADBYTE;
     ok(!IsTextUnicode(korean_with_lead, sizeof(korean_with_lead), &Result), "IsTextUnicode() returned TRUE, expected FALSE\n");
     ok(Result == IS_TEXT_UNICODE_DBCS_LEADBYTE, "Result returned 0x%x, expected 0x%x\n", Result, IS_TEXT_UNICODE_DBCS_LEADBYTE);
 
     /* Traditional Chinese */
-    SetupLocale(950, 950, -1);
+    if (!NT_SUCCESS(SetupLocale(950, 950, -1)))
+        return;
 
     Result = IS_TEXT_UNICODE_DBCS_LEADBYTE;
     ok(!IsTextUnicode(traditional_chinese_with_lead, sizeof(traditional_chinese_with_lead), &Result), "IsTextUnicode() returned TRUE, expected FALSE\n");

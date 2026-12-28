@@ -202,7 +202,8 @@ START_TEST(RtlUnicodeToOemN)
 
     for (int i = 0; i < _countof(TestData); i++)
     {
-        SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1);
+        if (!NT_SUCCESS(SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1)))
+            break;
 
         for (int j = 0; TestData[i].Test[j].StrW != NULL; j++)
         {
