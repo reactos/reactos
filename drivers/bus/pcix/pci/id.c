@@ -417,6 +417,35 @@ PciQueryId(IN PPCI_PDO_EXTENSION DeviceExtension,
     return Status;
 }
 
+/**
+ * @brief Tells whether any root bus sits outside of segment 0.
+ */
+static
+BOOLEAN
+NTAPI
+PciHasMultipleSegments(VOID)
+{
+    PPCI_FDO_EXTENSION FdoExtension;
+    PSINGLE_LIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    KeWaitForSingleObject(&PciGlobalLock, Executive, KernelMode, FALSE, NULL);
+
+    for (Entry = PciFdoExtensionListHead.Next; Entry; Entry = Entry->Next)
+    {
+        FdoExtension = CONTAINING_RECORD(Entry, PCI_FDO_EXTENSION, List);
+        if (FdoExtension->BusRootFdoExtension->Segment != 0)
+            break;
+    }
+
+    KeSetEvent(&PciGlobalLock, IO_NO_INCREMENT, FALSE);
+    KeLeaveCriticalRegion();
+
+    return (Entry != NULL);
+}
+
 NTSTATUS
 NTAPI
 PciQueryDeviceText(IN PPCI_PDO_EXTENSION PdoExtension,
@@ -426,6 +455,7 @@ PciQueryDeviceText(IN PPCI_PDO_EXTENSION PdoExtension,
 {
     PWCHAR MessageBuffer, LocationBuffer;
     ULONG Length;
+    BOOLEAN ShowSegment;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(Locale);
@@ -447,7 +477,8 @@ PciQueryDeviceText(IN PPCI_PDO_EXTENSION PdoExtension,
         case DeviceTextLocationInformation:
 
             /* Get the message from the resource section */
-            MessageBuffer = PciGetDescriptionMessage(0x10000, &Length);
+            ShowSegment = PciHasMultipleSegments();
+            MessageBuffer = PciGetDescriptionMessage(ShowSegment ? 0x10001 : 0x10000, &Length);
             if (!MessageBuffer)
             {
                 /* It should be there, but fail if it wasn't found for some reason */
@@ -463,14 +494,24 @@ PciQueryDeviceText(IN PPCI_PDO_EXTENSION PdoExtension,
             *Buffer = LocationBuffer;
 
             /* Check if the allocation succeeded */
-            if (LocationBuffer)
+            if (LocationBuffer && ShowSegment)
             {
-                /* Build the location string based on bus, function, and device */
+                /* Bus numbers repeat across segments, so name the segment first */
+                _swprintf(LocationBuffer,
+                          MessageBuffer,
+                          PdoExtension->ParentFdoExtension->BusRootFdoExtension->Segment,
+                          PdoExtension->ParentFdoExtension->BaseBus,
+                          PdoExtension->Slot.u.bits.DeviceNumber,
+                          PdoExtension->Slot.u.bits.FunctionNumber);
+            }
+            else if (LocationBuffer)
+            {
+                /* Build the location string based on bus, device, and function */
                 _swprintf(LocationBuffer,
                           MessageBuffer,
                           PdoExtension->ParentFdoExtension->BaseBus,
-                          PdoExtension->Slot.u.bits.FunctionNumber,
-                          PdoExtension->Slot.u.bits.DeviceNumber);
+                          PdoExtension->Slot.u.bits.DeviceNumber,
+                          PdoExtension->Slot.u.bits.FunctionNumber);
             }
 
             /* Free the original string from the resource section */
