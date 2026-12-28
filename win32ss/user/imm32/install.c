@@ -273,7 +273,7 @@ Imm32WriteImeLayout(
         return FALSE;
 
     /* Get the IME key from hKL */
-    StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToLong(hKL));
+    StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToUlong(hKL));
 
     /* Create a registry IME key */
     lError = RegCreateKeyW(hkeyLayouts, szImeKey, &hkeyIME);
@@ -586,7 +586,7 @@ ImmInstallIMEW(
         if (Imm32WriteImeLayout(hNewKL, pchFileTitle, lpszLayoutText))
         {
             /* Replace the current keyboard layout */
-            StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToLong(hNewKL));
+            StringCchPrintfW(szImeKey, _countof(szImeKey), L"%08X", HandleToUlong(hNewKL));
             hNewKL = LoadKeyboardLayoutW(szImeKey, KLF_REPLACELANG);
         }
         else

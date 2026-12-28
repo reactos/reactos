@@ -84,7 +84,7 @@ ImmLoadLayout(
     if (IS_IME_HKL(hKL) || !IS_CICERO_MODE() || IS_16BIT_MODE()) /* Non-Cicero? */
     {
         StringCchPrintfW(szLayout, _countof(szLayout), L"%s\\%08lX",
-                         REGKEY_KEYBOARD_LAYOUTS, HandleToLong(hKL));
+                         REGKEY_KEYBOARD_LAYOUTS, HandleToUlong(hKL));
         pszSubKey = szLayout;
     }
     else /* Cicero */

@@ -2098,7 +2098,7 @@ NtUserGetKeyboardLayoutName(
 
         if (IS_IME_HKL(pKl->hkl))
         {
-            Status = RtlIntegerToUnicodeString(HandleToLong(pKl->hkl), 16, &ustrNameSafe);
+            Status = RtlIntegerToUnicodeString(HandleToUlong(pKl->hkl), 16, &ustrNameSafe);
         }
         else
         {
