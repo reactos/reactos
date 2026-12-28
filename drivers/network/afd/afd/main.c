@@ -735,6 +735,14 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
                                        Irp, 0 );
 
+    /* UDP keeps queuing datagrams and satisfying previously posted receives. */
+    if (DisReq->DisconnectType == AFD_DISCONNECT_RECV &&
+        (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && !(FCB->Flags & AFD_ENDPOINT_RAW))
+    {
+        FCB->SharedData.ReceiveShutdown = TRUE;
+        return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+    }
+
     /* Send direction only */
     if ((DisReq->DisconnectType & AFD_DISCONNECT_SEND) &&
         !(DisReq->DisconnectType & AFD_DISCONNECT_RECV))

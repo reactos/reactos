@@ -463,6 +463,9 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
 
+    if (FCB->SharedData.ReceiveShutdown)
+        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
+
     if( !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
         FCB->SharedData.State != SOCKET_STATE_CONNECTED &&
         FCB->SharedData.State != SOCKET_STATE_CONNECTING ) {
@@ -748,6 +751,9 @@ AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         AFD_DbgPrint(MIN_TRACE,("Invalid socket state\n"));
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
     }
+
+    if (FCB->SharedData.ReceiveShutdown)
+        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
 
     if (FCB->TdiReceiveClosed)
     {
