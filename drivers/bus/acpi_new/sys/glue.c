@@ -144,6 +144,9 @@ UacpiNtBringUpInterpreter(
         return STATUS_UNSUCCESSFUL;
     }
 
+    /* AML can load more tables later, so copy the firmware's own tables to the registry first */
+    UacpiNtMirrorTablesToRegistry();
+
     /* GPIO regions must have their handler before they exist, so no _REG runs early */
     UacpiNtGpioRegionInit();
 
