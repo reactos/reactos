@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include <pseh/pseh2.h>
 
 #include <winuser.h>
 #include <wchar.h>
@@ -870,6 +871,8 @@ WSPBind(SOCKET Handle,
     PSOCKET_INFORMATION     Socket = NULL;
     NTSTATUS                Status;
     SOCKADDR_INFO           SocketInfo;
+    SOCKADDR_STORAGE        Address;
+    INT                     Error = 0;
     HANDLE                  SockEvent;
     ULONG connectSize;
 
@@ -891,10 +894,32 @@ WSPBind(SOCKET Handle,
         return SOCKET_ERROR;
     }
 
-    /* Get Address Information */
-    Socket->HelperData->WSHGetSockaddrType ((PSOCKADDR)SocketAddress,
-                                            SocketAddressLength,
-                                            &SocketInfo);
+    /* Capture the address once, before the helper or AFD can use it. */
+    SocketAddressLength = Socket->SharedData->SizeOfLocalAddress;
+    if ((UINT)SocketAddressLength > sizeof(Address))
+    {
+        if (lpErrno) *lpErrno = WSAEFAULT;
+        return SOCKET_ERROR;
+    }
+    _SEH2_TRY
+    {
+        RtlCopyMemory(&Address, SocketAddress, SocketAddressLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = WSAEFAULT;
+    }
+    _SEH2_END;
+
+    if (!Error)
+        Error = Socket->HelperData->WSHGetSockaddrType((PSOCKADDR)&Address,
+                                                       SocketAddressLength,
+                                                       &SocketInfo);
+    if (Error)
+    {
+        if (lpErrno) *lpErrno = Error;
+        return SOCKET_ERROR;
+    }
 
     if (SocketInfo.AddressInfo == SockaddrAddressInfoBroadcast && !Socket->SharedData->Broadcast)
     {
@@ -913,22 +938,19 @@ WSPBind(SOCKET Handle,
         return SOCKET_ERROR;
     }
 
-    connectSize = FIELD_OFFSET(AFD_BIND_DATA, Address.Address[SocketAddressLength]);
+    connectSize = FIELD_OFFSET(AFD_BIND_DATA, Address.Address[0].AddressType) + SocketAddressLength;
 
-    /* See below */
     BindData = HeapAlloc(GlobalHeap, 0, connectSize);
     if (!BindData)
     {
+        NtClose(SockEvent);
         return MsafdReturnWithErrno(STATUS_INSUFFICIENT_RESOURCES, lpErrno, 0, NULL);
     }
 
     /* Set up Address in TDI Format */
     BindData->Address.TAAddressCount = 1;
-    BindData->Address.Address[0].AddressLength = (USHORT)(SocketAddressLength - sizeof(SocketAddress->sa_family));
-    BindData->Address.Address[0].AddressType = SocketAddress->sa_family;
-    RtlCopyMemory (BindData->Address.Address[0].Address,
-                   SocketAddress->sa_data,
-                   SocketAddressLength - sizeof(SocketAddress->sa_family));
+    BindData->Address.Address[0].AddressLength = (USHORT)(SocketAddressLength - sizeof(USHORT));
+    RtlCopyMemory(&BindData->Address.Address[0].AddressType, &Address, SocketAddressLength);
 
     /* Set the Share Type */
     if (Socket->SharedData->ExclusiveAddressUse)

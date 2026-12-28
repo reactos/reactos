@@ -470,40 +470,14 @@ NTSTATUS FileOpenAddress(
   /* Protocol specific handling */
   switch (Protocol) {
   case IPPROTO_TCP:
-      if (Address->Address[0].Address[0].sin_port)
+      /* Even a wildcard bind must report a stable port before listen or connect. */
+      AllocatedPort = TCPAllocatePort(Address->Address[0].Address[0].sin_port);
+      if (AllocatedPort == (UINT)-1)
       {
-          /* The client specified an explicit port so we force a bind to this */
-          AllocatedPort = TCPAllocatePort(Address->Address[0].Address[0].sin_port);
-
-          /* Check for bind success */
-          if (AllocatedPort == (UINT)-1)
-          {
-              ExFreePoolWithTag(AddrFile, ADDR_FILE_TAG);
-              return STATUS_ADDRESS_ALREADY_EXISTS;
-          }
-          AddrFile->Port = AllocatedPort;
-
-          /* Sanity check */
-          ASSERT(Address->Address[0].Address[0].sin_port == AddrFile->Port);
+          ExFreePoolWithTag(AddrFile, ADDR_FILE_TAG);
+          return STATUS_ADDRESS_ALREADY_EXISTS;
       }
-      else if (!AddrIsUnspecified(&AddrFile->Address))
-      {
-          /* The client is trying to bind to a local address so allocate a port now too */
-          AllocatedPort = TCPAllocatePort(0);
-
-          /* Check for bind success */
-          if (AllocatedPort == (UINT)-1)
-          {
-              ExFreePoolWithTag(AddrFile, ADDR_FILE_TAG);
-              return STATUS_ADDRESS_ALREADY_EXISTS;
-          }
-          AddrFile->Port = AllocatedPort;
-      }
-      else
-      {
-          /* The client wants an unspecified port with an unspecified address so we wait to see what the TCP library gives us */
-          AddrFile->Port = 0;
-      }
+      AddrFile->Port = AllocatedPort;
 
       AddEntity(CO_TL_ENTITY, AddrFile, CO_TL_TCP);
 

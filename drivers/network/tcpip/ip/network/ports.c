@@ -83,28 +83,40 @@ ULONG AllocateAnyPort( PPORT_SET PortSet ) {
     return -1;
 }
 
-ULONG AllocatePortFromRange( PPORT_SET PortSet, ULONG Lowest, ULONG Highest ) {
-    ULONG AllocatedPort;
+ULONG
+AllocatePortFromRange(PPORT_SET PortSet, ULONG Lowest, ULONG Highest, PULONG NextPort)
+{
+    ULONG AllocatedPort, Start;
     KIRQL OldIrql;
 
-    if ((Lowest < PortSet->StartingPort) ||
-        (Highest >= PortSet->StartingPort + PortSet->PortsToOversee))
+    if (Lowest > Highest || Lowest < PortSet->StartingPort ||
+        Highest >= PortSet->StartingPort + PortSet->PortsToOversee)
     {
-        return -1;
+        return (ULONG)-1;
     }
 
+    KeAcquireSpinLock(&PortSet->Lock, &OldIrql);
+    Start = NextPort ? *NextPort : Lowest;
     Lowest -= PortSet->StartingPort;
     Highest -= PortSet->StartingPort;
+    Start -= PortSet->StartingPort;
 
-    KeAcquireSpinLock( &PortSet->Lock, &OldIrql );
-    AllocatedPort = RtlFindClearBits( &PortSet->ProtoBitmap, 1, Lowest );
-    if( AllocatedPort != (ULONG)-1 && AllocatedPort <= Highest) {
-	RtlSetBit( &PortSet->ProtoBitmap, AllocatedPort );
-	AllocatedPort += PortSet->StartingPort;
-	KeReleaseSpinLock( &PortSet->Lock, OldIrql );
-	return htons(AllocatedPort);
+    /* RtlFindClearBits can wrap to bit zero, outside the requested range. */
+    AllocatedPort = RtlFindClearBits(&PortSet->ProtoBitmap, 1, Start);
+    if (Start != Lowest && (AllocatedPort < Lowest || AllocatedPort > Highest))
+        AllocatedPort = RtlFindClearBits(&PortSet->ProtoBitmap, 1, Lowest);
+    if (AllocatedPort < Lowest || AllocatedPort > Highest)
+    {
+        KeReleaseSpinLock(&PortSet->Lock, OldIrql);
+        return (ULONG)-1;
     }
-    KeReleaseSpinLock( &PortSet->Lock, OldIrql );
 
-    return -1;
+    RtlSetBit(&PortSet->ProtoBitmap, AllocatedPort);
+    if (NextPort)
+    {
+        *NextPort = PortSet->StartingPort +
+                    (AllocatedPort == Highest ? Lowest : AllocatedPort + 1);
+    }
+    KeReleaseSpinLock(&PortSet->Lock, OldIrql);
+    return htons(AllocatedPort + PortSet->StartingPort);
 }

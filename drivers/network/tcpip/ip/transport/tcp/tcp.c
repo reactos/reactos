@@ -646,7 +646,11 @@ UINT TCPAllocatePort(const UINT HintPort)
         }
     }
     else
-        return AllocatePortFromRange( &TCPPorts, 1024, 5000 );
+    {
+        /* Avoid immediately recycling a TCP endpoint still in TIME_WAIT. */
+        static ULONG NextPort = 1024;
+        return AllocatePortFromRange(&TCPPorts, 1024, 5000, &NextPort);
+    }
 }
 
 VOID TCPFreePort(const UINT Port)
