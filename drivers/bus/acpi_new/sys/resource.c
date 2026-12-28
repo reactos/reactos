@@ -760,7 +760,7 @@ UacpiNtCrsToCmList(
 
     RtlZeroMemory(List, Size);
     List->Count = 1;
-    List->List[0].InterfaceType = Internal;
+    List->List[0].InterfaceType = PNPBus;
     List->List[0].BusNumber = 0;
     List->List[0].PartialResourceList.Version = 1;
     List->List[0].PartialResourceList.Revision = 1;
@@ -849,7 +849,7 @@ UacpiNtPrsToRequirements(
 
     RtlZeroMemory(List, Size);
     List->ListSize = (ULONG)Size;
-    List->InterfaceType = Internal;
+    List->InterfaceType = PNPBus;
     List->BusNumber = 0;
     List->AlternativeLists = 1;
     List->List[0].Version = 1;
