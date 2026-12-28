@@ -3,6 +3,7 @@ list(APPEND SOURCE
     bind.c
     broadcast.c
     close.c
+    emptyudp.c
     getaddrinfo.c
     gethostname.c
     getnameinfo.c
