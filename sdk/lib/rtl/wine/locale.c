@@ -1146,7 +1146,12 @@ NTSTATUS WINAPI RtlUpcaseUnicodeToCustomCPN( CPTABLEINFO *info, char *dst, DWORD
     {
         char *uni2cp = info->WideCharTable;
         ret = min( srclen, dstlen );
+#ifdef __REACTOS__
+        /* Windows maps to the code page before uppercasing. See ntdll_apitest:RtlUpcaseUnicodeToCustomCPN. */
+        for (i = 0; i < ret; i++) { WCHAR ch = info->MultiByteTable[(unsigned char)uni2cp[src[i]]]; dst[i] = uni2cp[casemap( nls_info.UpperCaseTable, ch )]; }
+#else
         for (i = 0; i < ret; i++) dst[i] = uni2cp[casemap( nls_info.UpperCaseTable, src[i] )];
+#endif
     }
     if (reslen) *reslen = ret;
     return STATUS_SUCCESS;

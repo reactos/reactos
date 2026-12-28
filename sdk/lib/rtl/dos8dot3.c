@@ -95,11 +95,22 @@ RtlGenerate8dot3Name(IN PUNICODE_STRING Name,
     {
         DotPos = Length;
 
-        /* Find last dot in Name */
+        /* Find extension dot in Name */
+        BOOLEAN CanSetDotPos = Length && Name->Buffer[0] != L'.';
         for (Index = 0; Index < Length; Index++)
         {
-            if (Name->Buffer[Index] == L'.')
+            if (!CanSetDotPos)
+            {
+                Char = Name->Buffer[Index];
+                if ((Char > L' ') && (Char != L'.') &&
+                    ((Char < 127) || (AllowExtendedCharacters && RtlIsValidOemCharacter(&Char))))
+                    CanSetDotPos = TRUE;
+                Char = UNICODE_NULL;
+            }
+            else if (Name->Buffer[Index] == L'.')
+            {
                 DotPos = Index;
+            }
         }
 
         /* Copy name. OEM string length can't exceed 6. */
@@ -132,18 +143,20 @@ RtlGenerate8dot3Name(IN PUNICODE_STRING Name,
 
         /* Copy extension (4 valid characters max) */
         Context->ExtensionLength = 0;
-        if (DotPos < Length)
+        if (DotPos + 1 < Length)
         {
             Context->ExtensionBuffer[0] = L'.';
             Context->ExtensionLength = 1;
 
-            while (DotPos < Length && Context->ExtensionLength < 4)
+            while (DotPos < Length)
             {
                 Char = Name->Buffer[DotPos];
 
                 if ((Char > L' ') && (Char != L'.') &&
                     ((Char < 127) || (AllowExtendedCharacters && RtlIsValidOemCharacter(&Char))))
                 {
+                    if (Context->ExtensionLength == 4)
+                        break;
                     if (RtlpIsShortIllegal(Char))
                         Char = L'_';
                     else if (Char >= L'a' && Char <= L'z')
@@ -211,7 +224,7 @@ RtlGenerate8dot3Name(IN PUNICODE_STRING Name,
     if (Context->NameLength)
     {
         /* Copy name buffer */
-        Length = Context->NameLength * sizeof(WCHAR);
+        Length = min(Context->NameLength, 8 - IndexLength) * sizeof(WCHAR);
         RtlCopyMemory(Name8dot3->Buffer, Context->NameBuffer, Length);
         Name8dot3->Length = Length;
     }
@@ -269,6 +282,14 @@ RtlIsNameLegalDOS8Dot3(IN PCUNICODE_STRING Name,
     Status = RtlUpcaseUnicodeStringToCountedOemString(OemName, Name, FALSE);
     if (!NT_SUCCESS(Status))
         return FALSE;
+
+    /* Empty strings are valid */
+    if (!OemName->Length)
+    {
+        if (NameContainsSpaces)
+            *NameContainsSpaces = FALSE;
+        return TRUE;
+    }
 
     if ((OemName->Length > 12) || (OemName->Buffer == NULL)) return FALSE;
 
