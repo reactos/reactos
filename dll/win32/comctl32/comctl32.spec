@@ -187,6 +187,3 @@
 @ stdcall RegisterClassNameW(wstr)
 @ stdcall UninitializeFlatSB(long)
 @ stdcall _TrackMouseEvent(ptr)
-
-# Hack for reactos app manager
-@ stdcall DrawShadowText(long wstr long ptr long long long long long)
