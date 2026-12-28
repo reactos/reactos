@@ -35,6 +35,10 @@ QuerySetThreadValidator(
     _In_ ULONG InfoLength,
     _In_ NTSTATUS ExpectedStatus);
 
+PVOID
+LoadCodePageData(
+    _In_ ULONG Code);
+
 NTSTATUS
 SetupLocale(
     _In_ ULONG AnsiCode,

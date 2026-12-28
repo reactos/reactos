@@ -12,7 +12,7 @@ static BOOL (WINAPI *pWow64DisableWow64FsRedirection)(PVOID *);
 static BOOL (WINAPI *pWow64RevertWow64FsRedirection)(PVOID);
 HANDLE hKernel32;
 
-static PVOID LoadCodePageData(_In_ ULONG Code)
+PVOID LoadCodePageData(_In_ ULONG Code)
 {
     char filename[MAX_PATH], sysdir[MAX_PATH];
     HANDLE hFile;
