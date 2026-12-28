@@ -144,7 +144,7 @@ ReadConfiguration(
     {
         NDIS_DbgPrint(MID_TRACE, ("Using software MAC address\n"));
 
-        Adapter->SoftwareAddressValid = TRUE;
+        Adapter->Flags |= B57XX_FLAG_SOFTWARE_MAC_VALID;
         RtlCopyMemory(Adapter->SoftwareMacAddress,
                       NetworkAddress,
                       ETH_LENGTH_OF_ADDRESS);
@@ -363,7 +363,7 @@ AllocateReceiveBuffers(
      * Errata: The B5701 in PCI-X bus mode can corrupt the packet header
      * when doing DMA to unaligned addresses.
      */
-    if ((Adapter->DeviceID == B5701) && Adapter->PciXMode)
+    if ((Adapter->DeviceID == B5701) && (Adapter->Flags & B57XX_FLAG_PCIX_MODE))
         BufferShift = 0;
     else
         BufferShift = B57XX_RECEIVE_BUFFER_SHIFT;
@@ -574,7 +574,7 @@ AllocateMemory(
     }
 
     /* Allocate statistics block */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         Status = AllocateStatisticsBlock(Adapter);
         if (Status != NDIS_STATUS_SUCCESS)
@@ -781,6 +781,35 @@ GetPCIConfiguration(
 
 static
 CODE_SEG("PAGE")
+PB57XX_ADAPTER
+AllocateAdapter(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ NDIS_HANDLE WrapperConfigurationContext)
+{
+    PB57XX_ADAPTER Adapter;
+    PVOID UnalignedAdapter;
+    ULONG Alignment, AdapterSize;
+    NDIS_STATUS Status;
+
+    PAGED_CODE();
+
+    Alignment = NdisGetSharedDataAlignment();
+    AdapterSize = sizeof(*Adapter) + Alignment - 1;
+
+    Status = NdisAllocateMemoryWithTag((PVOID*)&UnalignedAdapter, AdapterSize, B57XX_TAG);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return NULL;
+    RtlZeroMemory(UnalignedAdapter, AdapterSize);
+
+    Adapter = ALIGN_UP_POINTER_BY(UnalignedAdapter, Alignment);
+    Adapter->AdapterOriginal = UnalignedAdapter;
+    Adapter->AdapterSize = AdapterSize;
+    Adapter->MiniportAdapterHandle = MiniportAdapterHandle;
+    return Adapter;
+}
+
+static
+CODE_SEG("PAGE")
 VOID
 FreeAdapter(
     _In_ __drv_freesMem(Mem) PB57XX_ADAPTER Adapter)
@@ -897,7 +926,7 @@ FreeAdapter(
     }
 
     /* Destroy the adapter context */
-    NdisFreeMemory(Adapter, sizeof(*Adapter), 0);
+    NdisFreeMemory(Adapter->AdapterOriginal, Adapter->AdapterSize, 0);
 }
 
 NDIS_STATUS
@@ -932,15 +961,12 @@ MiniportInitialize(
     }
 
     /* Allocate our adapter context */
-    Status = NdisAllocateMemoryWithTag((PVOID*)&Adapter, sizeof(*Adapter), B57XX_TAG);
-    if (Status != NDIS_STATUS_SUCCESS)
+    Adapter = AllocateAdapter(MiniportAdapterHandle, WrapperConfigurationContext);
+    if (!Adapter)
     {
-        NDIS_MinDbgPrint("Failed to allocate adapter context (0x%lx)\n", (ULONG)Status);
+        NDIS_MinDbgPrint("Failed to allocate adapter context\n");
         return NDIS_STATUS_RESOURCES;
     }
-
-    RtlZeroMemory(Adapter, sizeof(*Adapter));
-    Adapter->MiniportAdapterHandle = MiniportAdapterHandle;
     NdisAllocateSpinLock(&Adapter->SendLock);
     NdisAllocateSpinLock(&Adapter->ReceiveLock);
     NdisInitializeWorkItem(&Adapter->ResetWorkItem, NICResetWorker, Adapter);
@@ -1052,7 +1078,7 @@ NICFlushTransmitQueue(
 
         B57XX_RELEASE_TX_CONTEXT(Adapter, SendProducer, TxContext);
 
-        ConsumerIndex = (ConsumerIndex + TxContext->UsedDescriptors) % SendProducer->Count;
+        ConsumerIndex = (ConsumerIndex + TxContext->UsedDescriptors) & (SendProducer->Count - 1);
     }
 
     /* Remove pending transmissions from the internal queue */

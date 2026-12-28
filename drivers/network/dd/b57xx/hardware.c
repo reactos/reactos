@@ -64,6 +64,204 @@ static const struct _B57XX_DEVICE
 
 /* NIC FUNCTIONS **********************************************************************************/
 
+static
+VOID
+B57XXEnableReg(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address,
+    _In_ ULONG Mask)
+{
+    ULONG Value;
+
+    Value = B57XXReadReg(Adapter, Address);
+    Value |= Mask;
+    B57XXWriteReg(Adapter, Address, Value);
+}
+
+static
+ULONG
+B57XXReadRegInd(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address)
+{
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
+    return B57XXReadPciConfig32(Adapter, B57XX_REG_REG_DATA);
+}
+
+static
+VOID
+B57XXWriteRegInd(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address,
+    _In_ ULONG Value)
+{
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
+}
+
+static
+VOID
+B57XXEnableRegInd(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address,
+    _In_ ULONG Mask)
+{
+    ULONG Value;
+
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
+    Value = B57XXReadPciConfig32(Adapter, B57XX_REG_REG_DATA);
+    Value |= Mask;
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
+}
+
+static
+VOID
+B57XXDisableRegInd(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address,
+    _In_ ULONG Mask)
+{
+    ULONG Value;
+
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
+    Value = B57XXReadPciConfig32(Adapter, B57XX_REG_REG_DATA);
+    Value &= ~Mask;
+    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
+}
+
+static
+ULONG
+B57XXReadMemInd(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address)
+{
+    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, Address);
+    return B57XXReadPciConfig32(Adapter, B57XX_REG_MEM_DATA);
+}
+
+static
+VOID
+B57XXWriteMemInd(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address,
+    _In_ ULONG Value)
+{
+    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, Address);
+    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_DATA, Value);
+}
+
+static
+VOID
+B57XXWriteMemoryRCB(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG Address,
+    _In_ PB57XX_RING_CONTROL_BLOCK pRCB)
+{
+    ULONG AddressBase = Address & 0xFFFF0000;
+    ULONG Offset = B57XX_REG_MEM_WINDOW + (Address & 0x0000FFFF);
+
+    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, AddressBase);
+
+    B57XXWriteReg(Adapter, Offset + 0,  pRCB->HostRingAddress.HighPart);
+    B57XXWriteReg(Adapter, Offset + 4,  pRCB->HostRingAddress.LowPart);
+    B57XXWriteReg(Adapter, Offset + 8,  pRCB->MaxLength << 16 | pRCB->Flags);
+    B57XXWriteReg(Adapter, Offset + 12, pRCB->NICRingAddress);
+
+    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, 0);
+}
+
+static
+ULONG
+B57XXReadPHY(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG PHYRegOffset)
+{
+    const ULONG PHYAddress = 0x01;
+    ULONG Value32;
+
+    B57XXWriteReg(Adapter,
+                  B57XX_REG_ETH_MI_COMMUNICATION,
+                  B57XX_ETH_MI_COMMUNICATION_START |
+                  (0b10 << 26) |
+                  (PHYAddress << 21) |
+                  (PHYRegOffset << 16));
+
+    for (UINT n = 0; n < MAX_ATTEMPTS_PHY; n++)
+    {
+        Value32 = B57XXReadReg(Adapter, B57XX_REG_ETH_MI_COMMUNICATION);
+        if (!(Value32 & B57XX_ETH_MI_COMMUNICATION_START))
+        {
+            break;
+        }
+        NdisStallExecution(1);
+    }
+    if (Value32 & B57XX_ETH_MI_COMMUNICATION_START)
+    {
+        NDIS_MinDbgPrint("Unable to read to PHY, timed out (0x%lx)\n", Value32);
+        return MII_FLAG_FAILED;
+    }
+
+    return Value32 & 0xFFFF;
+}
+
+static
+ULONG
+B57XXWritePHY(
+    _In_ PB57XX_ADAPTER Adapter,
+    _In_ ULONG PHYRegOffset,
+    _In_ ULONG Value)
+{
+    const ULONG PHYAddress = 0x01;
+    ULONG Value32;
+
+    B57XXWriteReg(Adapter,
+                  B57XX_REG_ETH_MI_COMMUNICATION,
+                  B57XX_ETH_MI_COMMUNICATION_START |
+                  (0b01 << 26) |
+                  (PHYAddress << 21) |
+                  (PHYRegOffset << 16) |
+                  (Value & 0xFFFF));
+
+    for (UINT n = 0; n < MAX_ATTEMPTS_PHY; n++)
+    {
+        Value32 = B57XXReadReg(Adapter, B57XX_REG_ETH_MI_COMMUNICATION);
+        if (!(Value32 & B57XX_ETH_MI_COMMUNICATION_START))
+        {
+            break;
+        }
+        NdisStallExecution(1);
+    }
+    if (Value32 & B57XX_ETH_MI_COMMUNICATION_START)
+    {
+        NDIS_MinDbgPrint("Unable to write to PHY, timed out (0x%lx)\n", Value32);
+        return MII_FLAG_FAILED;
+    }
+
+    return 0;
+}
+
+static
+VOID
+B57XXClearMACAttentions(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    B57XXEnableRegInd(Adapter,
+                      B57XX_REG_ETH_MAC_STATUS,
+                      B57XX_ETH_MAC_STATUS_CONFIGCHANGED |
+                      B57XX_ETH_MAC_STATUS_SYNCCHANGED |
+                      B57XX_ETH_MAC_STATUS_MICOMPLETE);
+}
+
+static
+VOID
+B57XXReadAndClearPHYInterrupts(
+    _In_ PB57XX_ADAPTER Adapter)
+{
+    B57XXReadPHY(Adapter, B57XX_MII_REG_INT_STATUS);
+    // Read again to clear
+    B57XXReadPHY(Adapter, B57XX_MII_REG_INT_STATUS);
+}
+
 _Check_return_
 CODE_SEG("PAGE")
 NDIS_STATUS
@@ -103,32 +301,42 @@ NICRecognizeHardware(
         Adapter->DeviceID = B5703S;
     }
 
-    Adapter->UseTaggedStatus = Adapter->DeviceID != B5700;
+    if (Adapter->DeviceID != B5700)
+        Adapter->Flags |= B57XX_FLAG_USE_TAGGED_STATUS;
 
-    Adapter->B5705Plus = Adapter->DeviceID != B5700 &&
-                         Adapter->DeviceID != B5701 &&
-                         Adapter->DeviceID != B5702 &&
-                         Adapter->DeviceID != B5703C &&
-                         Adapter->DeviceID != B5703S &&
-                         Adapter->DeviceID != B5704C &&
-                         Adapter->DeviceID != B5704S;
+    if (Adapter->DeviceID != B5700 &&
+        Adapter->DeviceID != B5701 &&
+        Adapter->DeviceID != B5702 &&
+        Adapter->DeviceID != B5703C &&
+        Adapter->DeviceID != B5703S &&
+        Adapter->DeviceID != B5704C &&
+        Adapter->DeviceID != B5704S)
+    {
+        Adapter->Flags |= B57XX_FLAG_5705_PLUS;
+    }
 
-    Adapter->B5721Plus = Adapter->B5705Plus &&
-                         Adapter->DeviceID != B5705 &&
-                         Adapter->DeviceID != B5705M &&
-                         Adapter->DeviceID != B5788;
+    if ((Adapter->Flags & B57XX_FLAG_5705_PLUS) &&
+        Adapter->DeviceID != B5705 &&
+        Adapter->DeviceID != B5705M &&
+        Adapter->DeviceID != B5788)
+    {
+        Adapter->Flags |= B57XX_FLAG_5721_PLUS;
+    }
 
-    Adapter->IsSerDes = Adapter->DeviceID == B5703S ||
-                        Adapter->DeviceID == B5704S ||
-                        Adapter->DeviceID == B5714S ||
-                        Adapter->DeviceID == B5715S;
+    if (Adapter->DeviceID == B5703S ||
+        Adapter->DeviceID == B5704S ||
+        Adapter->DeviceID == B5714S ||
+        Adapter->DeviceID == B5715S)
+    {
+        Adapter->Flags |= B57XX_FLAG_SERDES;
+    }
 
     /* Standard receive producer ring */
     Adapter->MaxFrameSize = PAYLOAD_SIZE_STANDARD + AdditionalFrameSize;
     Adapter->StandardProducer.Count = Adapter->DeviceID == B5705 ? 512 : NUM_RX_BUFFER_DESCRIPTORS;
 
     /* Receive consumer rings */
-    if (Adapter->B5705Plus)
+    if (Adapter->Flags & B57XX_FLAG_5705_PLUS)
         Adapter->ReturnConsumer[0].Count = 512;
     else
         Adapter->ReturnConsumer[0].Count = NUM_RX_RETURN_DESCRIPTORS;
@@ -142,7 +350,7 @@ NICRecognizeHardware(
 
         if (!(Value & B57XX_PCI_STATE_BUSMODE))
         {
-            Adapter->PciXMode = TRUE;
+            Adapter->Flags |= B57XX_FLAG_PCIX_MODE;
         }
     }
 
@@ -372,11 +580,11 @@ NICSoftReset(
 
     Value = B57XXReadReg(Adapter, B57XX_REG_MISC_CONFIG);
     Value |= B57XX_MISC_CONFIG_CLCKRESET;
-    if (Adapter->B5705Plus)
+    if (Adapter->Flags & B57XX_FLAG_5705_PLUS)
     {
         Value |= B57XX_MISC_CONFIG_POVERRIDE;
     }
-    if (Adapter->B5721Plus)
+    if (Adapter->Flags & B57XX_FLAG_5721_PLUS)
     {
         Value |= B57XX_MISC_CONFIG_DGRPCIEB;
     }
@@ -455,7 +663,7 @@ NICSoftReset(
     NDIS_DbgPrint(MID_TRACE, ("Device is back from reset (%u)\n", n));
 
     /* Initialization Procedure step 18: Initialize the Ethernet MAC Mode register */
-    if (Adapter->IsSerDes)
+    if (Adapter->Flags & B57XX_FLAG_SERDES)
     {
         B57XXWriteRegInd(Adapter, B57XX_REG_ETH_MAC_MODE, B57XX_ETH_MAC_MODE_PORT_TBI);
     }
@@ -465,7 +673,7 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 19-20: Enable the PCIe bug fix & Enable data FIFO protection */
-    if (Adapter->B5721Plus)
+    if (Adapter->Flags & B57XX_FLAG_5721_PLUS)
     {
         B57XXEnableRegInd(Adapter,
                           B57XX_REG_TLP_CTRL,
@@ -473,7 +681,7 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 21: Enable the hardware fixes */
-    if (Adapter->B5705Plus)
+    if (Adapter->Flags & B57XX_FLAG_5705_PLUS)
     {
         B57XXEnableRegInd(Adapter,
                           B57XX_REG_HW_FIX,
@@ -481,7 +689,7 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 22: Enable Tagged Status Mode */
-    if (Adapter->UseTaggedStatus)
+    if (Adapter->Flags & B57XX_FLAG_USE_TAGGED_STATUS)
     {
         B57XXEnableRegInd(Adapter, B57XX_REG_MISC_HOST_CTRL, B57XX_MISC_HOST_CTRL_TAGGEDSTATUS);
     }
@@ -576,14 +784,14 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 34: MAC DMA resource pool */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         B57XXWriteRegInd(Adapter, B57XX_REG_DMA_DESC_POOL_BASE, 0x2000);
         B57XXWriteRegInd(Adapter, B57XX_REG_DMA_DESC_POOL_LENGTH, 0x2000);
     }
 
     /* Initialization Procedure step 35: MAC memory pool watermarks (Standard frames) */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_DMA_LO_WM, 0x50);
         B57XXWriteRegInd(Adapter, B57XX_REG_MBUF_POOL_RX_LO_WM, 0x20);
@@ -628,9 +836,11 @@ NICSoftReset(
     B57XXWriteRegInd(Adapter, B57XX_REG_FTQ_RESET, 0x00000000);
 
     /* Initialization Procedure step 41: Standard Receive Buffer Ring (Internal memory) */
-    Adapter->StandardProducer.RingControlBlock.MaxLength = !Adapter->B5705Plus ?
-                                                           Adapter->MaxFrameSize :
-                                                           Adapter->StandardProducer.Count;
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
+        Adapter->StandardProducer.RingControlBlock.MaxLength = Adapter->MaxFrameSize;
+    else
+        Adapter->StandardProducer.RingControlBlock.MaxLength = Adapter->StandardProducer.Count;
+
     Adapter->StandardProducer.RingControlBlock.NICRingAddress = B57XX_ADDR_RECEIVE_STD_RINGS;
 
     B57XXWriteRegInd(Adapter,
@@ -648,32 +858,34 @@ NICSoftReset(
     B57XXWriteMailbox(Adapter, B57XX_MBOX_STD_RXP_RING_INDEX, 0);
 
     /* Initialization Procedure step 42: Jumbo Receive Buffer Ring (disable) */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
-        Adapter->JumboProducer.RingControlBlock.Flags = B57XX_RCB_FLAG_RING_DISABLED;
-        Adapter->JumboProducer.RingControlBlock.NICRingAddress = B57XX_ADDR_RECEIVE_JUMBO_RINGS;
+        RtlZeroMemory(&RCBValue, sizeof(RCBValue));
+        RCBValue.Flags = B57XX_RCB_FLAG_RING_DISABLED;
+        RCBValue.NICRingAddress = B57XX_ADDR_RECEIVE_JUMBO_RINGS;
 
         B57XXWriteRegInd(Adapter,
                          B57XX_REG_JUMB_RXP_RING_ATTR,
-                         Adapter->JumboProducer.RingControlBlock.Flags);
+                         RCBValue.Flags);
         B57XXWriteRegInd(Adapter,
                          B57XX_REG_JUMB_RXP_RING_NIC,
-                         Adapter->JumboProducer.RingControlBlock.NICRingAddress);
+                         RCBValue.NICRingAddress);
         B57XXWriteMailbox(Adapter, B57XX_MBOX_JUMBO_RXP_RING_INDEX, 0);
     }
 
     /* Initialization Procedure step 43: Mini Receive Buffer Ring (disable) */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
-        Adapter->MiniProducer.RingControlBlock.Flags = B57XX_RCB_FLAG_RING_DISABLED;
-        Adapter->MiniProducer.RingControlBlock.NICRingAddress = B57XX_ADDR_RECEIVE_MINI_RINGS;
+        RtlZeroMemory(&RCBValue, sizeof(RCBValue));
+        RCBValue.Flags = B57XX_RCB_FLAG_RING_DISABLED;
+        RCBValue.NICRingAddress = B57XX_ADDR_RECEIVE_MINI_RINGS;
 
         B57XXWriteRegInd(Adapter,
                          B57XX_REG_MINI_RXP_RING_ATTR,
-                         Adapter->MiniProducer.RingControlBlock.Flags);
+                         RCBValue.Flags);
         B57XXWriteRegInd(Adapter,
                          B57XX_REG_MINI_RXP_RING_NIC,
-                         Adapter->MiniProducer.RingControlBlock.NICRingAddress);
+                         RCBValue.NICRingAddress);
         B57XXWriteMailbox(Adapter, B57XX_MBOX_MINI_RXP_RING_INDEX, 0);
     }
 
@@ -688,7 +900,7 @@ NICSoftReset(
     B57XXWriteMailbox(Adapter, B57XX_MBOX_TXP_HOST_RING_INDEX1, 0);
     B57XXWriteMailbox(Adapter, B57XX_MBOX_TXP_NIC_RING_INDEX1, 0);
 
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
         MaxRings = 16;
     else
         MaxRings = 1;
@@ -711,7 +923,7 @@ NICSoftReset(
                         &Adapter->ReturnConsumer[0].RingControlBlock);
     B57XXWriteMailbox(Adapter, B57XX_MBOX_RXC_RET_RING_INDEX1, 0);
 
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
         MaxRings = 16;
     else if (Adapter->DeviceID == B5755 ||
              Adapter->DeviceID == B5755M)
@@ -741,7 +953,7 @@ NICSoftReset(
         }
 
         /* Assign the current MAC address */
-        if (Adapter->SoftwareAddressValid)
+        if (Adapter->Flags & B57XX_FLAG_SOFTWARE_MAC_VALID)
         {
             RtlCopyMemory(Adapter->CurrentMacAddress,
                           Adapter->SoftwareMacAddress,
@@ -840,7 +1052,7 @@ NICSoftReset(
                      Adapter->Status.HostAddress.LowPart);
 
     /* Initialization Procedure step 69-71: Initialize statistics block */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         B57XXWriteRegInd(Adapter,
                          B57XX_REG_STAT_HOST_ADDR,
@@ -853,7 +1065,7 @@ NICSoftReset(
     }
 
     /* Initialization Procedure step 72: Configure the status block address in NIC local memory */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         B57XXWriteRegInd(Adapter, B57XX_REG_STATUS_BLCK_BASE_ADDR, B57XX_ADDR_STATUS_BLCK);
     }
@@ -904,7 +1116,7 @@ NICSoftReset(
     B57XXWriteMailbox(Adapter, B57XX_MBOX_INT_MAILBOX0, 0);
 
     /* Initialization Procedure step 81: Enable DMA completion functional block */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         B57XXEnableRegInd(Adapter, B57XX_REG_DMA_COMPLETION, B57XX_DMA_COMPLETION_ENABLE);
     }
@@ -944,7 +1156,7 @@ NICSoftReset(
                       B57XX_RX_DATA_COMPL_MODE_ENABLE | B57XX_RX_DATA_COMPL_MODE_ATTN);
 
     /* Initialization Procedure step 85: Enable the Mbuf cluster free functional block */
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         B57XXEnableRegInd(Adapter, B57XX_REG_MBUF_CLUSTER_FREE, B57XX_MBUF_CLUSTER_FREE_ENABLE);
     }
@@ -1248,7 +1460,7 @@ NICShutdown(
     NICStopBlock(Adapter, B57XX_REG_ETH_RX_MODE, B57XX_ETH_RX_MODE_ENABLE);
     NICStopBlock(Adapter, B57XX_REG_RX_BD_MODE, B57XX_BD_MODE_ENABLE);
     NICStopBlock(Adapter, B57XX_REG_RX_LIST_PLACE_MODE, B57XX_RX_LIST_PLACE_MODE_ENABLE);
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         NICStopBlock(Adapter, B57XX_REG_RX_LIST_SELECT_MODE, B57XX_RX_LIST_SELECT_MODE_ENABLE);
     }
@@ -1262,7 +1474,7 @@ NICShutdown(
     NICStopBlock(Adapter, B57XX_REG_TX_DATA_MODE, B57XX_TX_DATA_MODE_ENABLE);
     NICStopBlock(Adapter, B57XX_REG_DMA_READ_MODE, B57XX_DMA_MODE_ENABLE);
     NICStopBlock(Adapter, B57XX_REG_TX_COMPL_MODE, B57XX_TX_COMPL_MODE_ENABLE);
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         NICStopBlock(Adapter, B57XX_REG_DMA_COMPLETION, B57XX_DMA_COMPLETION_ENABLE);
     }
@@ -1273,13 +1485,13 @@ NICShutdown(
     /* Memory related state machines shutdown. */
     NICStopBlock(Adapter, B57XX_REG_COAL_HOST_MODE, B57XX_COAL_HOST_MODE_ENABLE);
     NICStopBlock(Adapter, B57XX_REG_DMA_WRITE_MODE, B57XX_DMA_MODE_ENABLE);
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         NICStopBlock(Adapter, B57XX_REG_MBUF_CLUSTER_FREE, B57XX_MBUF_CLUSTER_FREE_ENABLE);
     }
     B57XXWriteRegInd(Adapter, B57XX_REG_FTQ_RESET, 0xFFFFFFFF);
     B57XXWriteRegInd(Adapter, B57XX_REG_FTQ_RESET, 0x00000000);
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
     {
         NICStopBlock(Adapter, B57XX_REG_BUF_MAN_MODE, B57XX_BUF_MAN_MODE_ENABLE);
         NICStopBlock(Adapter, B57XX_REG_MEM_ARB_MODE, B57XX_MEM_ARB_MODE_ENABLE);
@@ -1533,119 +1745,10 @@ MiniportCheckForHang(
         return TRUE;
     }
 
-    if (!Adapter->B5705Plus)
+    if (!(Adapter->Flags & B57XX_FLAG_5705_PLUS))
         NICReadStatisticsMemory(Adapter);
     else
         NICReadStatisticRegisters(Adapter);
 
     return FALSE;
-}
-
-/* B57XX FUNCTIONS ********************************************************************************/
-
-VOID
-B57XXWriteMemoryRCB(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ PB57XX_RING_CONTROL_BLOCK pRCB)
-{
-    ULONG AddressBase = Address & 0xFFFF0000;
-    ULONG Offset = B57XX_REG_MEM_WINDOW + (Address & 0x0000FFFF);
-
-    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, AddressBase);
-
-    B57XXWriteReg(Adapter, Offset + 0,  pRCB->HostRingAddress.HighPart);
-    B57XXWriteReg(Adapter, Offset + 4,  pRCB->HostRingAddress.LowPart);
-    B57XXWriteReg(Adapter, Offset + 8,  pRCB->MaxLength << 16 | pRCB->Flags);
-    B57XXWriteReg(Adapter, Offset + 12, pRCB->NICRingAddress);
-
-    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, 0);
-}
-
-ULONG
-B57XXReadPHY(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG PHYRegOffset)
-{
-    const ULONG PHYAddress = 0x01;
-    ULONG Value32;
-
-    B57XXWriteReg(Adapter,
-                  B57XX_REG_ETH_MI_COMMUNICATION,
-                  B57XX_ETH_MI_COMMUNICATION_START |
-                  (0b10 << 26) |
-                  (PHYAddress << 21) |
-                  (PHYRegOffset << 16));
-
-    for (UINT n = 0; n < MAX_ATTEMPTS_PHY; n++)
-    {
-        Value32 = B57XXReadReg(Adapter, B57XX_REG_ETH_MI_COMMUNICATION);
-        if (!(Value32 & B57XX_ETH_MI_COMMUNICATION_START))
-        {
-            break;
-        }
-        NdisStallExecution(1);
-    }
-    if (Value32 & B57XX_ETH_MI_COMMUNICATION_START)
-    {
-        NDIS_MinDbgPrint("Unable to read to PHY, timed out (0x%lx)\n", Value32);
-        return MII_FLAG_FAILED;
-    }
-
-    return Value32 & 0xFFFF;
-}
-
-ULONG
-B57XXWritePHY(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG PHYRegOffset,
-    _In_ ULONG Value)
-{
-    const ULONG PHYAddress = 0x01;
-    ULONG Value32;
-
-    B57XXWriteReg(Adapter,
-                  B57XX_REG_ETH_MI_COMMUNICATION,
-                  B57XX_ETH_MI_COMMUNICATION_START |
-                  (0b01 << 26) |
-                  (PHYAddress << 21) |
-                  (PHYRegOffset << 16) |
-                  (Value & 0xFFFF));
-
-    for (UINT n = 0; n < MAX_ATTEMPTS_PHY; n++)
-    {
-        Value32 = B57XXReadReg(Adapter, B57XX_REG_ETH_MI_COMMUNICATION);
-        if (!(Value32 & B57XX_ETH_MI_COMMUNICATION_START))
-        {
-            break;
-        }
-        NdisStallExecution(1);
-    }
-    if (Value32 & B57XX_ETH_MI_COMMUNICATION_START)
-    {
-        NDIS_MinDbgPrint("Unable to write to PHY, timed out (0x%lx)\n", Value32);
-        return MII_FLAG_FAILED;
-    }
-
-    return 0;
-}
-
-VOID
-B57XXClearMACAttentions(
-    _In_ PB57XX_ADAPTER Adapter)
-{
-    B57XXEnableRegInd(Adapter,
-                      B57XX_REG_ETH_MAC_STATUS,
-                      B57XX_ETH_MAC_STATUS_CONFIGCHANGED |
-                      B57XX_ETH_MAC_STATUS_SYNCCHANGED |
-                      B57XX_ETH_MAC_STATUS_MICOMPLETE);
-}
-
-VOID
-B57XXReadAndClearPHYInterrupts(
-    _In_ PB57XX_ADAPTER Adapter)
-{
-    B57XXReadPHY(Adapter, B57XX_MII_REG_INT_STATUS);
-    // Read again to clear
-    B57XXReadPHY(Adapter, B57XX_MII_REG_INT_STATUS);
 }

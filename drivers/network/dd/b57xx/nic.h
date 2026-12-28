@@ -47,6 +47,13 @@
     ((BOOLEAN)((((PUCHAR)(Address))[0] | ((PUCHAR)(Address))[1] | ((PUCHAR)(Address))[2] | \
                 ((PUCHAR)(Address))[3] | ((PUCHAR)(Address))[4] | ((PUCHAR)(Address))[5]) == 0))
 
+#define B57XX_FLAG_USE_TAGGED_STATUS       0x00000001
+#define B57XX_FLAG_5705_PLUS               0x00000002
+#define B57XX_FLAG_5721_PLUS               0x00000004
+#define B57XX_FLAG_SERDES                  0x00000008
+#define B57XX_FLAG_PCIX_MODE               0x00000010
+#define B57XX_FLAG_SOFTWARE_MAC_VALID      0x00000020
+
 typedef UCHAR MAC_ADDRESS[ETH_LENGTH_OF_ADDRESS], *PMAC_ADDRESS;
 
 #include <pshpack1.h>
@@ -98,30 +105,29 @@ typedef struct _B57XX_RX_CONTEXT
 
 typedef struct _B57XX_RECEIVE_PRODUCER_BLOCK
 {
-    B57XX_RING_CONTROL_BLOCK RingControlBlock;
     PB57XX_RECEIVE_BUFFER_DESCRIPTOR pRing; // Virtual host address
     ULONG Count; // Number of elements in the ring
     ULONG Index; // Host producer index
-    PUCHAR HostBuffer; // Virtual host address
+    B57XX_RING_CONTROL_BLOCK RingControlBlock;
 } B57XX_RECEIVE_PRODUCER_BLOCK, *PB57XX_RECEIVE_PRODUCER_BLOCK;
 
 typedef struct _B57XX_RECEIVE_CONSUMER_BLOCK
 {
-    B57XX_RING_CONTROL_BLOCK RingControlBlock;
     PB57XX_RECEIVE_BUFFER_DESCRIPTOR pRing; // Virtual host address
     ULONG Count; // Number of elements in the ring
     ULONG Index; // Host consumer index (tail)
+    B57XX_RING_CONTROL_BLOCK RingControlBlock;
 } B57XX_RECEIVE_CONSUMER_BLOCK, *PB57XX_RECEIVE_CONSUMER_BLOCK;
 
 typedef struct _B57XX_SEND_BLOCK
 {
     PB57XX_TX_CONTEXT TxContext;
-    B57XX_RING_CONTROL_BLOCK RingControlBlock;
     PB57XX_SEND_BUFFER_DESCRIPTOR pRing; // Virtual host address
     ULONG Count; // Number of elements in the ring
     ULONG ProducerIndex; // Host transmit send producer index (head)
     ULONG ConsumerIndex; // Host completed transmission consumer index (tail)
     ULONG PendingDescriptors; // Busy buffer descriptors
+    B57XX_RING_CONTROL_BLOCK RingControlBlock;
 } B57XX_SEND_BLOCK, *PB57XX_SEND_BLOCK;
 
 typedef struct _B57XX_STATISTICS
@@ -161,22 +167,45 @@ typedef union _B57XX_OFFLOAD_FLAGS
 
 typedef struct _B57XX_ADAPTER
 {
-    /* NIC Memory */
-    NDIS_HANDLE MiniportAdapterHandle;
+    /* Frequently used read-mostly cacheline */
     PUCHAR IoBase;
-    ULONG IoLength;
-
-    B57XX_DEVICE_ID DeviceID;
-
+    NDIS_HANDLE MiniportAdapterHandle;
+    ULONG Flags;
+    ULONG VlanId;
     BOOLEAN AdapterActive;
-    BOOLEAN UseTaggedStatus;
-    BOOLEAN B5705Plus;
-    BOOLEAN B5721Plus;
-    BOOLEAN IsSerDes;
-    BOOLEAN PciXMode;
-    BOOLEAN SoftwareAddressValid;
-
     B57XX_OFFLOAD_FLAGS Offload;
+
+    /* TX */
+    DECLSPEC_CACHEALIGN NDIS_SPIN_LOCK SendLock;
+    B57XX_SEND_BLOCK SendProducer[1];
+    ULONG TxTimeOut;
+    LIST_ENTRY SendQueueList;
+
+    /* RX */
+    DECLSPEC_CACHEALIGN NDIS_SPIN_LOCK ReceiveLock;
+    ULONG RxBuffersFree;
+    PB57XX_RX_CONTEXT RxContext;
+    B57XX_RECEIVE_PRODUCER_BLOCK StandardProducer;
+    B57XX_RECEIVE_CONSUMER_BLOCK ReturnConsumer[1];
+
+    B57XX_STATISTICS Statistics;
+
+    struct _B57XX_INTERRUPT
+    {
+        ULONG Vector;
+        ULONG Level;
+        BOOLEAN Shared;
+        ULONG Flags;
+        NDIS_MINIPORT_INTERRUPT Interrupt;
+    } Interrupt;
+
+    /* Status */
+    struct _B57XX_STATUS
+    {
+        PB57XX_STATUS_BLOCK pBlock;
+        NDIS_PHYSICAL_ADDRESS HostAddress;
+        ULONG LastTag;
+    } Status;
 
     struct _B57XX_PCI_STATE
     {
@@ -191,64 +220,30 @@ typedef struct _B57XX_ADAPTER
         UCHAR ExpressCapabilityPtr;
     } PciState;
 
-    struct _B57XX_INTERRUPT
-    {
-        ULONG Vector;
-        ULONG Level;
-        BOOLEAN Shared;
-        ULONG Flags;
-        NDIS_MINIPORT_INTERRUPT Interrupt;
-    } Interrupt;
+    USHORT LinkStatus;
 
-    /* RX */
-    NDIS_SPIN_LOCK ReceiveLock;
-    ULONG RxBuffersFree;
-    PB57XX_RX_CONTEXT RxContext;
-    B57XX_RECEIVE_PRODUCER_BLOCK MiniProducer;
-    B57XX_RECEIVE_PRODUCER_BLOCK StandardProducer;
-    B57XX_RECEIVE_PRODUCER_BLOCK JumboProducer;
-    B57XX_RECEIVE_CONSUMER_BLOCK ReturnConsumer[1];
-
-    /* TX */
-    NDIS_SPIN_LOCK SendLock;
-    B57XX_SEND_BLOCK SendProducer[1];
-    ULONG TxTimeOut;
-    ULONG VlanId;
-    LIST_ENTRY SendQueueList;
-
-    /* Status */
-    struct _B57XX_STATUS
-    {
-        PB57XX_STATUS_BLOCK pBlock;
-        NDIS_PHYSICAL_ADDRESS HostAddress;
-        ULONG LastTag;
-    } Status;
-
-    /* Statistics */
-    B57XX_STATISTICS Statistics;
-
-    /* NIC Info */
-    ULONG MaxFrameSize;
     MAC_ADDRESS PermanentMacAddress;
     MAC_ADDRESS SoftwareMacAddress;
     MAC_ADDRESS CurrentMacAddress;
     MAC_ADDRESS MulticastList[MAXIMUM_MULTICAST_ADDRESSES];
     ULONG MulticastListSize;
-
+    ULONG MaxFrameSize;
     SINGLE_LIST_ENTRY SendBufferList;
     SCATTER_GATHER_LIST LocalSgList;
     B57XX_COALESCE_BUFFER CoalesceBuffer[B57XX_TRANSMIT_BUFFERS];
-
+    B57XX_DEVICE_ID DeviceID;
+    ULONG IoLength;
     ULONG PacketFilter;
     ULONG WakeUpFlags;
+    ULONG AdapterSize;
     NDIS_DEVICE_POWER_STATE PowerState;
     NDIS_DEVICE_POWER_STATE PrevPowerState;
-    USHORT LinkStatus;
     NDIS_WORK_ITEM PowerWorkItem;
     NDIS_WORK_ITEM ResetWorkItem;
     _Interlocked_ volatile LONG ResetLock;
     NDIS_HANDLE BufferPool;
     NDIS_HANDLE PacketPool;
+    PVOID AdapterOriginal;
 } B57XX_ADAPTER, *PB57XX_ADAPTER;
 
 typedef struct _B57XX_SHARED_MEMORY_METADATA
@@ -539,71 +534,6 @@ B57XXWriteReg(
 
 FORCEINLINE
 VOID
-B57XXEnableReg(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ ULONG Mask)
-{
-    ULONG Value;
-
-    Value = B57XXReadReg(Adapter, Address);
-    Value |= Mask;
-    B57XXWriteReg(Adapter, Address, Value);
-}
-
-FORCEINLINE
-ULONG
-B57XXReadRegInd(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address)
-{
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
-    return B57XXReadPciConfig32(Adapter, B57XX_REG_REG_DATA);
-}
-
-FORCEINLINE
-VOID
-B57XXWriteRegInd(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ ULONG Value)
-{
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
-}
-
-FORCEINLINE
-VOID
-B57XXEnableRegInd(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ ULONG Mask)
-{
-    ULONG Value;
-
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
-    Value = B57XXReadPciConfig32(Adapter, B57XX_REG_REG_DATA);
-    Value |= Mask;
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
-}
-
-FORCEINLINE
-VOID
-B57XXDisableRegInd(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ ULONG Mask)
-{
-    ULONG Value;
-
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_BASE, Address);
-    Value = B57XXReadPciConfig32(Adapter, B57XX_REG_REG_DATA);
-    Value &= ~Mask;
-    B57XXWritePciConfig32(Adapter, B57XX_REG_REG_DATA, Value);
-}
-
-FORCEINLINE
-VOID
 B57XXWriteMailbox(
     _In_ PB57XX_ADAPTER Adapter,
     _In_ ULONG Address,
@@ -611,27 +541,6 @@ B57XXWriteMailbox(
 {
     /* Write to the low 32-bit part of mailbox register */
     B57XXWriteReg(Adapter, Address + 4, Value);
-}
-
-FORCEINLINE
-ULONG
-B57XXReadMemInd(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address)
-{
-    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, Address);
-    return B57XXReadPciConfig32(Adapter, B57XX_REG_MEM_DATA);
-}
-
-FORCEINLINE
-VOID
-B57XXWriteMemInd(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ ULONG Value)
-{
-    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_BASE, Address);
-    B57XXWritePciConfig32(Adapter, B57XX_REG_MEM_DATA, Value);
 }
 
 FORCEINLINE
@@ -660,30 +569,5 @@ B57XX_RELEASE_TX_CONTEXT(
     ASSERT(SendProducer->PendingDescriptors >= TxContext->UsedDescriptors);
     SendProducer->PendingDescriptors -= TxContext->UsedDescriptors;
 }
-
-VOID
-B57XXWriteMemoryRCB(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG Address,
-    _In_ PB57XX_RING_CONTROL_BLOCK pRCB);
-
-ULONG
-B57XXReadPHY(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG PHYRegOffset);
-
-ULONG
-B57XXWritePHY(
-    _In_ PB57XX_ADAPTER Adapter,
-    _In_ ULONG PHYRegOffset,
-    _In_ ULONG Value);
-
-VOID
-B57XXReadAndClearPHYInterrupts(
-    _In_ PB57XX_ADAPTER Adapter);
-
-VOID
-B57XXClearMACAttentions(
-    _In_ PB57XX_ADAPTER Adapter);
 
 /* EOF */

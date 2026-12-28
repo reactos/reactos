@@ -27,7 +27,7 @@ B57XXReturnHostBuffer(
     BufferDescriptor->HostAddress.LowPart = RxContext->PhysicalAddress.LowPart;
     BufferDescriptor->HostAddress.HighPart = RxContext->PhysicalAddress.HighPart;
 
-    ProducerIndex = (ProducerIndex + 1) % StandardProducer->Count;
+    ProducerIndex = (ProducerIndex + 1) & (StandardProducer->Count - 1);
 
     /* Tell the hardware that the BD can be reused for new RX frames */
     B57XXWriteMailbox(Adapter, B57XX_MBOX_STD_RXP_RING_INDEX, ProducerIndex);
@@ -140,7 +140,7 @@ B57XXHandleRxReceivedFrames(
         PNDIS_PACKET Packet;
 
         ReceiveDescriptor = &ReturnConsumer->pRing[ConsumerIndex];
-        ConsumerIndex = (ConsumerIndex + 1) % ReturnConsumer->Count;
+        ConsumerIndex = (ConsumerIndex + 1) & (ReturnConsumer->Count - 1);
 
         RxContext = (PB57XX_RX_CONTEXT)((ULONG_PTR)Adapter->RxContext + ReceiveDescriptor->Opaque);
         ASSERT(RxContext->Signature == B57XX_RX_CONTEXT_SIGNATURE);
@@ -233,7 +233,7 @@ B57XXHandleTxCompletedFrames(
 
         B57XX_RELEASE_TX_CONTEXT(Adapter, SendProducer, TxContext);
 
-        ConsumerIndex = (ConsumerIndex + TxContext->UsedDescriptors) % SendProducer->Count;
+        ConsumerIndex = (ConsumerIndex + TxContext->UsedDescriptors) & (SendProducer->Count - 1);
     }
 
     SendProducer->ConsumerIndex = ConsumerIndex;
@@ -370,7 +370,7 @@ MiniportHandleInterrupt(
     }
 
     /* Re-enable interrupts */
-    if (Adapter->UseTaggedStatus)
+    if (Adapter->Flags & B57XX_FLAG_USE_TAGGED_STATUS)
     {
         B57XXWriteMailbox(Adapter,
                           B57XX_MBOX_INT_MAILBOX0,

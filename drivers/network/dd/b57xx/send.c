@@ -96,7 +96,7 @@ B57XXTransmitPacket(
         BufferDescriptor->Flags = Flags;
         BufferDescriptor->VLANTag = VlanTag;
 
-        Index = (Index + 1) % SendProducer->Count;
+        Index = (Index + 1) & (SendProducer->Count - 1);
     }
 
     /* Last send buffer descriptor */
