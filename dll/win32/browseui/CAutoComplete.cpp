@@ -1399,10 +1399,7 @@ VOID CAutoComplete::RepositionDropDown()
 
     // Don't overlap the dropped-down list of the combobox
     if (IsComboBoxDropped())
-    {
-        HideDropDown();
         return;
-    }
 
     // get nearest monitor from m_hwndEdit
     HMONITOR hMon = ::MonitorFromWindow(m_hwndEdit, MONITOR_DEFAULTTONEAREST);
