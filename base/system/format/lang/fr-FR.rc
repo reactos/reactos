@@ -9,9 +9,9 @@ LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Utilisation : %s disque: [-FS:système de fichier] [-V:nom] [-Q] [-A:taille] [-C]\n\n\
+    STRING_HELP "Utilisation : %s disque: [-FS:système_fichiers] [-V:nom] [-Q] [-A:taille] [-C]\n\n\
   [disque:]        Indique le disque à formater.\n\
-  -FS:système de fichier  Indique le type de système de fichier (%s).\n\
+  -FS:système_fichiers  Indique le type du système de fichiers (%s).\n\
   -V:nom           Détermine le nom du disque.\n\
   -Q               Effectue un formatage rapide.\n\
   -A:taille        Force une taille pour les unités d'allocations. Les valeurs par défaut\n\
@@ -22,6 +22,7 @@ BEGIN
   -C               Les fichiers sur le nouveau disque seront compressés automatiquement.\n\n"
     STRING_COMPLETE "%lu pourcent effectués.\r"
     STRING_FORMAT_FAIL "FormatEx n'a pas pu terminer avec succès.\n\n"
+    STRING_FORMAT_NOT_AVAILABLE "FormatEx n'est pas disponible pour %s.\n"
     STRING_NO_SUPPORT "Opération non supportée\n"
     STRING_FMIFS_FAIL "Impossible de trouver les points d'entrée FMIFS.\n\n"
     STRING_UNKNOW_ARG "Argument inconnu : %s\n"
@@ -30,15 +31,17 @@ BEGIN
     STRING_INSERT_DISK "Mettre une nouvelle disquette dans le lecteur %C:\n et appuyer sur Entrée..."
     STRING_NO_VOLUME "Impossible de trouver le disque"
     STRING_NO_VOLUME_SIZE "Impossible de déterminer la taille du disque"
-    STRING_FILESYSTEM "Le type de système de fichier est %s.\n"
-    STRING_LABEL_NAME_EDIT "Entrez le nom en cours de volume du disque %C: "
+    STRING_FILESYSTEM "Le type du système de fichiers est %s.\n"
+    STRING_NEW_FILESYSTEM "Le nouveau système de fichiers est %s.\n"
+    STRING_LABEL_NAME_EDIT "Entrez le nom actuel de volume du disque %C: "
     STRING_ERROR_LABEL "Le nom pour le disque n'est pas correct.\n"
     STRING_YN_FORMAT "\nATTENTION, TOUTES LES DONNÉES SUR LE DISQUE %C:\n\
 SERONT PERDUES !\nContinuer avec le formatage (O/N) ? "
     STRING_YES_NO_FAQ "ON"
-    STRING_VERIFYING "Vérifications"
-    STRING_FAST_FMT "Formatage rapide"
-    STRING_CREATE_FSYS "Création des structures du système de fichier.\n"
+    STRING_FORMATTING "Formatage de %s"
+    STRING_VERIFYING "Vérification de %s"
+    STRING_QUICKFMT "Formatage rapide de %s"
+    STRING_CREATE_FSYS "Création des structures du système de fichiers.\n"
     STRING_FMT_COMPLETE "Formatage terminé.\n"
     STRING_VOL_COMPRESS "Le disque ne supporte pas la compression.\n"
     STRING_ENTER_LABEL_11 "Nom du disque (11 caractères, Entrée si aucun) ? "

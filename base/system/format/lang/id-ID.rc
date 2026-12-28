@@ -15,7 +15,7 @@ BEGIN
   -FS:file-system  Menetapkan jenis berkas sistem (%s).\n\
   -V:label         Menetapkan label volume.\n\
   -Q               Melakukan format cepat.\n\
-  -A:size          mengganti unit alokasi standar. Setelan standar\n\
+  -A:size          Mengganti unit alokasi standar. Setelan standar\n\
                    sangat direkomendasikan untuk penggunaan umum\n\
                    NTFS mendukung 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT mendukung 8192, 16K, 32K, 64K, 128K, 256K.\n\
@@ -25,6 +25,7 @@ BEGIN
                    sesuai standar.\n\n"
     STRING_COMPLETE "%lu persen selesai.\r"
     STRING_FORMAT_FAIL "FormatEx tidak bisa diselesaikan dengan sukses.\n\n"
+    STRING_FORMAT_NOT_AVAILABLE "FormatEx tidak tersedia untuk %s.\n"
     STRING_NO_SUPPORT "Operasi tidak didukung\n"
     STRING_FMIFS_FAIL "Tidak bisa menemukan FMIFS entry points.\n\n"
     STRING_UNKNOW_ARG "Argumen tidak dikenal: %s\n"
@@ -33,14 +34,16 @@ BEGIN
     STRING_INSERT_DISK "Sisipkan disket baru di drive %C:\ndan tekan Enter bila siap..."
     STRING_NO_VOLUME "Tidak bisa memdapatkan volume"
     STRING_NO_VOLUME_SIZE "Tidak bisa mendapatkan ukuran volume"
-    STRING_FILESYSTEM "Jenis berkas sistem adalah %s.\n"
+    STRING_FILESYSTEM "Jenis sistem berkas adalah %s.\n"
+    STRING_NEW_FILESYSTEM "Sistem berkas baru adalah %s.\n"
     STRING_LABEL_NAME_EDIT "Masukkan label volume saat ini untuk drive %C: "
     STRING_ERROR_LABEL "Label volume yang dimasukan untuk drive ini tidak benar.\n"
     STRING_YN_FORMAT "\nPERINGATAN, SELURUH DATA PADA DISK NON_REMOVABLE\n\
 DRIVE %C: AKAN HILANG!\nLanjutkan Format (Y/T)? "
     STRING_YES_NO_FAQ "YT"
-    STRING_VERIFYING "Memverifikasi"
-    STRING_FAST_FMT "Memformat Cepat"
+    STRING_FORMATTING "Memformat %s"
+    STRING_VERIFYING "Memverifikasi %s"
+    STRING_QUICKFMT "Memformat cepat %s"
     STRING_CREATE_FSYS "Membuat struktur sistem file.\n"
     STRING_FMT_COMPLETE "Format selesai.\n"
     STRING_VOL_COMPRESS "Volume tidak mendukung kompresi.\n"
