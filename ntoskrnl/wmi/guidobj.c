@@ -19,7 +19,7 @@
 /* GLOBALS ******************************************************************/
 
 POBJECT_TYPE WmipGuidObjectType;
-GENERIC_MAPPING WmipGenericMapping =
+GENERIC_MAPPING WmipGuidAccessMapping =
 {
     WMIGUID_QUERY,
     WMIGUID_SET,
@@ -32,7 +32,7 @@ GENERIC_MAPPING WmipGenericMapping =
 
 NTSTATUS
 NTAPI
-WmipSecurityMethod(
+WmipGuidObjectSecurity(
     _In_ PVOID Object,
     _In_ SECURITY_OPERATION_CODE OperationType,
     _In_ PSECURITY_INFORMATION SecurityInformation,
@@ -84,7 +84,7 @@ WmipSecurityMethod(
 
 VOID
 NTAPI
-WmipDeleteMethod(
+WmipGuidObjectDelete(
     _In_ PVOID Object)
 {
     PWMIP_GUID_OBJECT GuidObject = Object;
@@ -99,7 +99,7 @@ WmipDeleteMethod(
 
 VOID
 NTAPI
-WmipCloseMethod(
+WmipGuidObjectClose(
     _In_opt_ PEPROCESS Process,
     _In_ PVOID Object,
     _In_ ACCESS_MASK GrantedAccess,
@@ -122,15 +122,15 @@ WmipInitializeGuidObjectType(
     RtlZeroMemory(&ObjectTypeInitializer, sizeof(ObjectTypeInitializer));
     ObjectTypeInitializer.Length = sizeof(ObjectTypeInitializer);
     ObjectTypeInitializer.InvalidAttributes = OBJ_OPENLINK;
-    ObjectTypeInitializer.GenericMapping = WmipGenericMapping;
+    ObjectTypeInitializer.GenericMapping = WmipGuidAccessMapping;
     ObjectTypeInitializer.PoolType = NonPagedPool;
     ObjectTypeInitializer.MaintainHandleCount = FALSE;
     ObjectTypeInitializer.ValidAccessMask = STANDARD_RIGHTS_ALL | 0xFFF;
     ObjectTypeInitializer.SecurityRequired = TRUE;
     ObjectTypeInitializer.DefaultNonPagedPoolCharge = sizeof(WMIP_GUID_OBJECT);
-    ObjectTypeInitializer.SecurityProcedure = WmipSecurityMethod;
-    ObjectTypeInitializer.DeleteProcedure = WmipDeleteMethod;
-    ObjectTypeInitializer.CloseProcedure = WmipCloseMethod;
+    ObjectTypeInitializer.SecurityProcedure = WmipGuidObjectSecurity;
+    ObjectTypeInitializer.DeleteProcedure = WmipGuidObjectDelete;
+    ObjectTypeInitializer.CloseProcedure = WmipGuidObjectClose;
 
     /* Create the object type */
     Status = ObCreateObjectType(&GuidObjectName,
@@ -173,7 +173,7 @@ WmipGUIDFromString(
 
 static
 NTSTATUS
-WmipCreateGuidObject(
+WmipAllocateGuidObject(
     _In_ const GUID *Guid,
     _Out_ PWMIP_GUID_OBJECT *OutGuidObject)
 {
@@ -215,7 +215,7 @@ WmipCreateGuidObject(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObject(
+WmipOpenGuid(
     _In_ LPCGUID Guid,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
@@ -227,7 +227,7 @@ WmipOpenGuidObject(
     NTSTATUS Status;
 
     /* Create the GUID object */
-    Status = WmipCreateGuidObject(Guid, &GuidObject);
+    Status = WmipAllocateGuidObject(Guid, &GuidObject);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create GUID object: 0x%lx\n", Status);
@@ -260,44 +260,56 @@ WmipOpenGuidObject(
 
 NTSTATUS
 NTAPI
-WmipOpenGuidObjectByName(
+WmipGuidFromObjectName(
+    _In_ PCUNICODE_STRING ObjectName,
+    _Out_ PGUID Guid)
+{
+    static UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\WmiGuid\\");
+    UNICODE_STRING GuidString;
+    NTSTATUS Status;
+    PAGED_CODE();
+
+    /* Check if we have the expected prefix */
+    if (!RtlPrefixUnicodeString(&Prefix, ObjectName, FALSE))
+    {
+        DPRINT1("WMI: Invalid prefix for guid object '%wZ'\n", ObjectName);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Extract the GUID string */
+    GuidString = *ObjectName;
+    GuidString.Buffer += Prefix.Length / sizeof(WCHAR);
+    GuidString.Length -= Prefix.Length;
+
+    /* Convert the string into a GUID structure */
+    Status = WmipGUIDFromString(&GuidString, Guid);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("WMI: Invalid uuid format for guid '%wZ'\n", &GuidString);
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+WmipOpenGuidByName(
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ACCESS_MASK DesiredAccess,
     _In_ KPROCESSOR_MODE AccessMode,
     _Out_ PHANDLE OutGuidObjectHandle,
     _Outptr_ PVOID *OutGuidObject)
 {
-    static UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\WmiGuid\\");
-    UNICODE_STRING GuidString;
     NTSTATUS Status;
     GUID Guid;
     PAGED_CODE();
 
-    /* Check if we have the expected prefix */
-    if (!RtlPrefixUnicodeString(&Prefix, ObjectAttributes->ObjectName, FALSE))
-    {
-        DPRINT1("WMI: Invalid prefix for guid object '%wZ'\n",
-                ObjectAttributes->ObjectName);
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Extract the GUID string */
-    GuidString = *ObjectAttributes->ObjectName;
-    GuidString.Buffer += Prefix.Length / sizeof(WCHAR);
-    GuidString.Length -= Prefix.Length;
-
-    /* Convert the string into a GUID structure */
-    Status = WmipGUIDFromString(&GuidString, &Guid);
+    Status = WmipGuidFromObjectName(ObjectAttributes->ObjectName, &Guid);
     if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("WMI: Invalid uuid format for guid '%wZ'\n", &GuidString);
         return Status;
-    }
 
-    return WmipOpenGuidObject(&Guid,
-                              DesiredAccess,
-                              AccessMode,
-                              OutGuidObjectHandle,
-                              OutGuidObject);
+    return WmipOpenGuid(&Guid,
+                        DesiredAccess,
+                        AccessMode,
+                        OutGuidObjectHandle,
+                        OutGuidObject);
 }
 
