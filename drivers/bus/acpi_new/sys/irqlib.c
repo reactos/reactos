@@ -434,7 +434,7 @@ UacpiNtIrqLibNoteGsivTrigger(
         UacpiNtSetBit(UacpiNtGsivForcedLow, Gsiv);
     else if (Polarity == InterruptActiveHigh)
         UacpiNtSetBit(UacpiNtGsivForcedHigh, Gsiv);
-#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN8)
     else if (Polarity == InterruptActiveBoth)
         UacpiNtSetBit(UacpiNtGsivBothEdges, Gsiv);
 #endif
@@ -487,7 +487,7 @@ UacpiNtGsivPolarity(
     if (UacpiNtFindSecondaryTrigger(Gsiv, NULL, &Polarity))
         return Polarity;
 
-#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN8)
     if (Gsiv < UACPINT_MAX_GSIV && UacpiNtTestBit(UacpiNtGsivBothEdges, Gsiv))
         return InterruptActiveBoth;
 #endif
@@ -924,7 +924,7 @@ NTAPI
 UacpiNtIsSecondaryGsiv(
     _In_ ULONG Gsiv)
 {
-#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN8)
     if (!HALPRIVATEDISPATCH->HalIsInterruptTypeSecondary)
         return FALSE;
 
@@ -983,7 +983,7 @@ UacpiNtResolveSecondaryVector(
     _Out_ PULONG Vector,
     _Out_ PKIRQL Irql)
 {
-#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN8)
     INTERRUPT_CONNECTION_DATA Query;
     ULONG PrimaryGsiv = 0;
     ULONG PrimaryVector = 0;
@@ -996,7 +996,7 @@ UacpiNtResolveSecondaryVector(
 
     *Irql = HIGH_LEVEL;
 
-#if (NTDDI_VERSION >= NTDDI_WIN8) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN8)
     if (!HALPRIVATEDISPATCH->HalSecondaryInterruptQueryPrimaryInformation)
         return STATUS_SUCCESS;
 
@@ -1006,7 +1006,7 @@ UacpiNtResolveSecondaryVector(
     Query.Vectors[0].ControllerInput.Gsiv = Gsiv;
 
     /* Windows 10 takes the vector data, Windows 8 the whole connection data */
-#if (NTDDI_VERSION >= NTDDI_WIN10) || defined(__REACTOS__)
+#if (NTDDI_VERSION >= NTDDI_WIN10)
     Status = HALPRIVATEDISPATCH->HalSecondaryInterruptQueryPrimaryInformation(&Query.Vectors[0],
                                                                               &PrimaryGsiv);
 #else

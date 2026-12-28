@@ -496,6 +496,10 @@ HalpBuildAddressMap(
     VOID
 );
 
+VOID
+NTAPI
+HalpWriteResetCommand(VOID);
+
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -653,3 +657,29 @@ extern const USHORT HalpBuildType;
 #define HALP_INTERRUPT_CONTROLLER_PIC   0
 #define HALP_INTERRUPT_CONTROLLER_APIC  1
 extern ULONG HalpInterruptControllerType;
+
+/* Device vectors given to the ACPI driver, see HalpBuildAcpiResourceList */
+BOOLEAN
+NTAPI
+HalpIsVectorGrantable(
+    _In_ ULONG Vector);
+
+VOID
+NTAPI
+HalpGrantVector(
+    _In_ ULONG Vector);
+
+/* Interrupt controller routines for the ACPI power management dispatch */
+ULONG
+NTAPI
+HalpGetInterruptControllerVersion(
+    _In_ ULONG InterruptBase);
+
+BOOLEAN
+NTAPI
+HalpIsInterruptInputValid(
+    _In_ ULONG Input);
+
+VOID
+NTAPI
+HalpRestoreInterruptController(VOID);

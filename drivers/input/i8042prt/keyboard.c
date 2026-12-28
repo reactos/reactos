@@ -719,6 +719,11 @@ cleanup:
 			{
 				Status = STATUS_BUFFER_TOO_SMALL;
 			}
+			else if (!DeviceExtension->Common.PortDeviceExtension->HighestDIRQLInterrupt)
+			{
+				/* The keyboard was not started */
+				Status = STATUS_DEVICE_NOT_READY;
+			}
 			else
 			{
 				RtlCopyMemory(

@@ -60,6 +60,7 @@ PipAllocateDeviceNode(
     InitializeListHead(&DeviceNode->TargetDeviceNotify);
     InitializeListHead(&DeviceNode->DockInfo.ListEntry);
     InitializeListHead(&DeviceNode->PendedSetInterfaceState);
+    InitializeListHead(&DeviceNode->LegacyBusListEntry);
 
     /* Check if there is a PDO */
     if (PhysicalDeviceObject)
@@ -330,6 +331,13 @@ IopFreeDeviceNode(
     KIRQL OldIrql;
     PDEVICE_NODE PrevSibling = NULL;
 
+    /* A legacy claim ends with the device object it was made for */
+    if (DeviceNode->Flags & DNF_LEGACY_RESOURCE_DEVICENODE)
+        IopReleaseLegacyDeviceNode(DeviceNode);
+
+    /* The arbiters must not keep ranges owned by a device that is gone */
+    IopDropDeviceNodeResources(DeviceNode);
+
     ASSERT(DeviceNode->PhysicalDeviceObject);
     /* All children must be deleted before a parent is deleted */
     ASSERT(DeviceNode->Child == NULL);
@@ -367,9 +375,14 @@ IopFreeDeviceNode(
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 
+    /* A removed bus no longer provides its legacy bus */
+    IopUnregisterLegacyBus(DeviceNode);
+
     RtlFreeUnicodeString(&DeviceNode->InstancePath);
 
     RtlFreeUnicodeString(&DeviceNode->ServiceName);
+
+    IopUncacheResourceHandlers(DeviceNode);
 
     if (DeviceNode->ResourceList)
     {
@@ -389,6 +402,11 @@ IopFreeDeviceNode(
     if (DeviceNode->BootResources)
     {
         ExFreePool(DeviceNode->BootResources);
+    }
+
+    if (DeviceNode->BootResourcesTranslated)
+    {
+        ExFreePool(DeviceNode->BootResourcesTranslated);
     }
 
     IoGetDevObjExtension(DeviceNode->PhysicalDeviceObject)->DeviceNode = NULL;

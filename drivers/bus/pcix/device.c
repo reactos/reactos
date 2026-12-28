@@ -52,6 +52,23 @@ Device_SaveCurrentSettings(IN PPCI_CONFIGURATOR_CONTEXT Context)
             /* Read the actual BAR value */
             Bar = BarArray[i];
 
+            /* The size probe and the current value have to agree on the kind of BAR */
+            if (!(Bar & PCI_ADDRESS_IO_SPACE) != (CmDescriptor->Type != CmResourceTypePort))
+            {
+                DPRINT1("PCIX - %02x:%02x.%x %04x:%04x BAR %lu is %08lx but probed as %08lx, left out\n",
+                        Context->PdoExtension->ParentFdoExtension->BaseBus,
+                        Context->PdoExtension->Slot.u.bits.DeviceNumber,
+                        Context->PdoExtension->Slot.u.bits.FunctionNumber,
+                        Context->PdoExtension->VendorId,
+                        Context->PdoExtension->DeviceId,
+                        i,
+                        Bar,
+                        Context->PciData->u.type0.BaseAddresses[i]);
+                CmDescriptor->Type = CmResourceTypeNull;
+                IoDescriptor->Type = CmResourceTypeNull;
+                continue;
+            }
+
             /* Check if this is an I/O BAR */
             if (Bar & PCI_ADDRESS_IO_SPACE)
             {
@@ -162,7 +179,7 @@ Device_SaveLimits(IN PPCI_CONFIGURATOR_CONTEXT Context)
             {
                 /* Increase it to 64MB to make sure nobody touches the buffer */
                 BarArray[i] = 0xFC000000;
-                DPRINT1("PCIX - Adjusted broken S3 requirement from 32MB to 64MB\n");
+                DPRINT("PCIX - Adjusted broken S3 requirement from 32MB to 64MB\n");
             }
         }
     }
@@ -178,13 +195,13 @@ Device_SaveLimits(IN PPCI_CONFIGURATOR_CONTEXT Context)
             {
                 /* Ignore it */
                 BarArray[1] = 0;
-                DPRINT1("PCIX - Ignored Cirrus GD54xx broken IO requirement (400 ports)\n");
+                DPRINT("PCIX - Ignored Cirrus GD54xx broken IO requirement (400 ports)\n");
             }
             else
             {
                 /* Otherwise, this BAR seems okay */
-                DPRINT1("PCIX - Cirrus GD54xx 400 port IO requirement has a valid setting (%08x)\n",
-                        Current->u.type0.BaseAddresses[1]);
+                DPRINT("PCIX - Cirrus GD54xx 400 port IO requirement has a valid setting (%08x)\n",
+                       Current->u.type0.BaseAddresses[1]);
             }
         }
         else if (BarArray[1])

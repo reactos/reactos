@@ -64,6 +64,13 @@ typedef
 ULONG
 (NTAPI *PUACPINT_HAL_RESTORE_PIC_STATE)(VOID);
 
+typedef
+BOOLEAN
+(NTAPI *PUACPINT_HAL_INPUT_VALID)(
+    _In_ ULONG Gsiv);
+
+static PUACPINT_HAL_INPUT_VALID UacpiNtHalInputValid;
+
 /* After a sleep the HAL only reprograms the I/O APIC when the ACPI driver asks */
 static PUACPINT_HAL_PIC_STATE_INTACT UacpiNtHalPicIntact;
 static PUACPINT_HAL_RESTORE_PIC_STATE UacpiNtHalPicRestore;
@@ -591,6 +598,7 @@ UacpiNtHalPmHandshake(VOID)
     UacpiNtHalPciWrite = HalTable->PciWriteConfig;
     UacpiNtHalPicIntact = (PUACPINT_HAL_PIC_STATE_INTACT)HalTable->PicStateValid;
     UacpiNtHalPicRestore = (PUACPINT_HAL_RESTORE_PIC_STATE)HalTable->RestorePicState;
+    UacpiNtHalInputValid = (PUACPINT_HAL_INPUT_VALID)HalTable->ValidateVector;
 #if (NTDDI_VERSION < NTDDI_WIN8)
     UacpiNtHalPmTimerInit = (PUACPINT_HAL_PM_TIMER_INIT)HalTable->PmTimerInitialize;
     UacpiNtHalPmTimerCarry = (PUACPINT_HAL_PM_TIMER_CARRY)HalTable->PmTimerOverflow;
@@ -692,6 +700,18 @@ UacpiNtHalInterruptStateIntact(VOID)
         return TRUE;
 
     return UacpiNtHalPicIntact();
+}
+
+/* Tells whether an interrupt controller has an input for the line */
+BOOLEAN
+NTAPI
+UacpiNtHalInputPresent(
+    _In_ ULONG Gsiv)
+{
+    if (!UacpiNtHalInputValid)
+        return TRUE;
+
+    return UacpiNtHalInputValid(Gsiv);
 }
 
 /* Reprograms the I/O APIC from the routing the HAL cached while devices connected */

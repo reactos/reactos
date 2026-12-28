@@ -71,6 +71,7 @@ list(APPEND FREELDR_NTLDR_SOURCE
 
 if(ARCH STREQUAL "i386")
     list(APPEND FREELDR_NTLDR_SOURCE
+        ntldr/arch/i386/detecthal.c
         ntldr/arch/i386/winldr.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND FREELDR_NTLDR_SOURCE
