@@ -99,7 +99,7 @@ VOID DestroyFIBE(
     /* Unlink the FIB entry from the list */
     RemoveEntryList(&FIBE->ListEntry);
 
-    NBDereferenceNeighbor(FIBE->Router);
+    NBRemoveRouteReference(FIBE->Router);
 
     /* And free the FIB entry */
     FreeFIB(FIBE);
@@ -264,7 +264,12 @@ PFIB_ENTRY RouterAddRoute(
 		   sizeof(FIBE->NetworkAddress) );
     RtlCopyMemory( &FIBE->Netmask, Netmask,
 		   sizeof(FIBE->Netmask) );
-    NBReferenceNeighbor(Router);
+    if (!NBAddRouteReference(Router))
+    {
+        FreeFIB(FIBE);
+        return NULL;
+    }
+
     FIBE->Router         = Router;
     FIBE->Metric         = Metric;
 
@@ -484,6 +489,7 @@ PFIB_ENTRY RouterCreateRoute(
     PFIB_ENTRY Current;
     PNEIGHBOR_CACHE_ENTRY NCE;
     PFIB_ENTRY FIBE;
+    BOOLEAN Removed;
 
     TcpipAcquireSpinLock(&FIBLock, &OldIrql);
 
@@ -508,19 +514,19 @@ PFIB_ENTRY RouterCreateRoute(
 
     TcpipReleaseSpinLock(&FIBLock, OldIrql);
 
-    /* The NCE references RouterAddress. The NCE is referenced for us */
-    NCE = NBFindOrCreateNeighbor(Interface, RouterAddress, TRUE);
+    do
+    {
+        /* The NCE is referenced for us */
+        NCE = NBFindOrCreateNeighbor(Interface, RouterAddress, FALSE);
+        if (!NCE)
+            return NULL;
 
-    if (!NCE) {
-        /* Not enough free resources */
-        return NULL;
-    }
+        FIBE = RouterAddRoute(NetworkAddress, Netmask, NCE, ProcessAutoMetric(Interface));
 
-    /* A router must not expire while routes use it */
-    NCE->EventTimer = 0;
-
-    FIBE = RouterAddRoute(NetworkAddress, Netmask, NCE, ProcessAutoMetric(Interface));
-    NBDereferenceNeighbor(NCE);
+        /* Retry if the NCE expired before the route could use it */
+        Removed = NCE->Removed;
+        NBDereferenceNeighbor(NCE);
+    } while (!FIBE && Removed);
 
     return FIBE;
 }

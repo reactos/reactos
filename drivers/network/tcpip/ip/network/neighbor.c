@@ -103,6 +103,43 @@ NBDereferenceNeighbor(
         ExFreePoolWithTag(NCE, NCE_TAG);
 }
 
+BOOLEAN
+NBAddRouteReference(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE)
+{
+    KIRQL OldIrql;
+    ULONG HashValue;
+    BOOLEAN Added = FALSE;
+
+    HashValue  = *(PULONG)(&NCE->Address.Address);
+    HashValue ^= HashValue >> 16;
+    HashValue ^= HashValue >> 8;
+    HashValue ^= HashValue >> 4;
+    HashValue &= NB_HASHMASK;
+
+    /* The lock keeps NBTimeout from removing it meanwhile */
+    TcpipAcquireSpinLock(&NeighborCache[HashValue].Lock, &OldIrql);
+
+    if (!NCE->Removed)
+    {
+        NBReferenceNeighbor(NCE);
+        InterlockedIncrement(&NCE->RouteCount);
+        Added = TRUE;
+    }
+
+    TcpipReleaseSpinLock(&NeighborCache[HashValue].Lock, OldIrql);
+
+    return Added;
+}
+
+VOID
+NBRemoveRouteReference(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE)
+{
+    InterlockedDecrement(&NCE->RouteCount);
+    NBDereferenceNeighbor(NCE);
+}
+
 /* Must be called with table lock acquired, after unlinking the NCE */
 static
 VOID
@@ -166,9 +203,6 @@ VOID NBTimeout(VOID)
                     NBSendSolicit(NCE);
                 }
                 if (NCE->EventTimer - NCE->EventCount == 0) {
-                    /* Unlink and destroy the NCE */
-                    *PrevNCE = NCE->Next;
-
                     /* Choose the proper failure status */
                     if (NCE->State & NUD_INCOMPLETE)
                     {
@@ -181,9 +215,20 @@ VOID NBTimeout(VOID)
                         Status = NDIS_STATUS_REQUEST_ABORTED;
                     }
 
-                    NBDiscardNeighbor(NCE, Status);
+                    if (NCE->RouteCount == 0)
+                    {
+                        /* Unlink and destroy the NCE */
+                        *PrevNCE = NCE->Next;
+                        NBDiscardNeighbor(NCE, Status);
 
-                    continue;
+                        continue;
+                    }
+
+                    /* Routes still use it, so resolve it again */
+                    NBFlushPacketQueue(NCE, Status);
+                    NCE->State = NUD_INCOMPLETE;
+                    NCE->EventTimer = ARP_INCOMPLETE_TIMEOUT;
+                    NCE->EventCount = 0;
                 }
             }
             PrevNCE = &NCE->Next;
@@ -356,6 +401,7 @@ PNEIGHBOR_CACHE_ENTRY NBAddNeighbor(
   InitializeListHead( &NCE->PacketQueue );
   NCE->RefCount = 2; /* Table and caller */
   NCE->Removed = FALSE;
+  NCE->RouteCount = 0;
 
   TI_DbgPrint(MID_TRACE,("NCE: %x\n", NCE));
 
