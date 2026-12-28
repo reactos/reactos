@@ -1138,10 +1138,19 @@ CAppsListView::OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
         RECT rc;
         GetClientRect(&rc);
         HGDIOBJ oldFont = SelectFont(HDC(wParam), GetStockFont(DEFAULT_GUI_FONT));
-        DrawShadowText(
-            HDC(wParam), m_Watermark.GetString(), m_Watermark.GetLength(), &rc,
-            DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_SINGLELINE, GetSysColor(COLOR_GRAYTEXT),
-            GetSysColor(COLOR_GRAYTEXT), 1, 1);
+        if (pDrawShadowText)
+        {
+            pDrawShadowText(
+                HDC(wParam), m_Watermark.GetString(), m_Watermark.GetLength(), &rc,
+                DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_SINGLELINE, GetSysColor(COLOR_GRAYTEXT),
+                GetSysColor(COLOR_GRAYTEXT), 1, 1);
+        }
+        else
+        {
+            DrawTextW(
+                HDC(wParam), m_Watermark.GetString(), m_Watermark.GetLength(), &rc,
+                DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_SINGLELINE);
+        }
         SelectFont(HDC(wParam), oldFont);
     }
     return lRes;

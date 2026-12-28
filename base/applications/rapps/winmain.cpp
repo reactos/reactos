@@ -26,6 +26,19 @@ END_OBJECT_MAP()
 CComModule gModule;
 CAtlWinModule gWinModule;
 
+DRAWSHADOWTEXT pDrawShadowText = NULL;
+
+void InitCommonControlFuncs()
+{
+    /* Since comctl32 v5 does not export these by default, load them dynamically */
+    HINSTANCE comctl32 = GetModuleHandleW(L"comctl32.dll");
+
+    if (comctl32)
+    {
+        pDrawShadowText = (DRAWSHADOWTEXT)GetProcAddress(comctl32, "DrawShadowText");
+    }
+}
+
 INT WINAPI
 wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, INT nShowCmd)
 {
@@ -45,6 +58,7 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, INT nSh
 
     InitLogs();
     InitCommonControls();
+    InitCommonControlFuncs();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); // Give UI higher priority than background threads
 
     // parse cmd-line and perform the corresponding operation
