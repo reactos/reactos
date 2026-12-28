@@ -178,6 +178,7 @@ BEGIN
     IDS_DURATION_DAYS "%d दिन %s"
     IDS_ASSIGNED_DHCP "डीएचसीपी द्वारा सौंपा गया"
     IDS_ASSIGNED_MANUAL "मैन्युअल रूप से कॉन्फ़िगर किया गया"
+    IDS_INVALID_IP_ADDRESS "अमान्य आईपी पता"
 END
 
 STRINGTABLE

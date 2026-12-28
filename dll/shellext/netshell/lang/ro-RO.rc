@@ -182,6 +182,7 @@ BEGIN
     IDS_DURATION_DAYS "%d zile %s"
     IDS_ASSIGNED_DHCP "Atribuit de DHCP"
     IDS_ASSIGNED_MANUAL "Configurat manual"
+    IDS_INVALID_IP_ADDRESS "Adresă IP nevalidă"
 END
 
 STRINGTABLE

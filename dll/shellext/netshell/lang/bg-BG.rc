@@ -172,6 +172,7 @@ BEGIN
     IDS_DURATION_DAYS "%d дни %s"
     IDS_ASSIGNED_DHCP "Зададено от DHCP"
     IDS_ASSIGNED_MANUAL "Ръчно настроено"
+    IDS_INVALID_IP_ADDRESS "Невалиден IP адрес"
 END
 
 STRINGTABLE

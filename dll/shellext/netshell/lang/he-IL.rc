@@ -172,6 +172,7 @@ BEGIN
     IDS_DURATION_DAYS "%d ימים %s"
     IDS_ASSIGNED_DHCP "מוקצה ע""י DHCP"
     IDS_ASSIGNED_MANUAL "מוגדר ידנית"
+    IDS_INVALID_IP_ADDRESS "כתובת IP לא תקפה"
 END
 
 STRINGTABLE

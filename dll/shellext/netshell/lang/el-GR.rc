@@ -172,6 +172,7 @@ BEGIN
     IDS_DURATION_DAYS "%d Days %s"
     IDS_ASSIGNED_DHCP "Ορίστηκε από το DHCP"
     IDS_ASSIGNED_MANUAL "Ορίστηκε χειροκίνητα"
+    IDS_INVALID_IP_ADDRESS "Μη έγκυρη διεύθυνση IP"
 END
 
 STRINGTABLE
