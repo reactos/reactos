@@ -27,6 +27,7 @@ CComModule gModule;
 CAtlWinModule gWinModule;
 
 DRAWSHADOWTEXT pDrawShadowText = NULL;
+TASKDIALOGINDIRECT pTaskDialogIndirect = NULL;
 
 void InitCommonControlFuncs()
 {
@@ -36,6 +37,7 @@ void InitCommonControlFuncs()
     if (comctl32)
     {
         pDrawShadowText = (DRAWSHADOWTEXT)GetProcAddress(comctl32, "DrawShadowText");
+        pTaskDialogIndirect = (TASKDIALOGINDIRECT)GetProcAddress(comctl32, "TaskDialogIndirect");
     }
 }
 
