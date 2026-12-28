@@ -285,8 +285,6 @@ NTAPI
 UacpiNtReleaseDependents(
     _In_ PUACPINT_FDO Fdo)
 {
-    uacpi_namespace_node *Sb = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_SB);
-    uacpi_namespace_node *Tz = uacpi_namespace_get_predefined(UACPI_PREDEFINED_NAMESPACE_TZ);
     PDEVICE_OBJECT Buses[UACPINT_MAX_DEPENDS];
     PDEVICE_OBJECT Bus;
     PUACPINT_PDO Pdo, Parent;
@@ -303,7 +301,7 @@ UacpiNtReleaseDependents(
             continue;
 
         Bus = NULL;
-        if (Pdo->ScopeNode == Sb || Pdo->ScopeNode == Tz)
+        if (UacpiNtIsRootScope(Pdo->ScopeNode))
         {
             Bus = Fdo->PhysicalDeviceObject;
         }

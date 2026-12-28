@@ -252,7 +252,7 @@ UacpiNtFilterBusRelations(
     /* Another pass, the settled inventory waits for these to stop */
     UacpiNtEnumDiagArm(Filter->Fdo);
 
-    Status = UacpiNtMergeChildRelations(Filter->Fdo, Filter->Node, NULL, Irp);
+    Status = UacpiNtMergeChildRelations(Filter->Fdo, Filter->Node, Irp);
     if (!NT_SUCCESS(Status))
         return UacpiNtCompleteIrp(Irp, Status, Irp->IoStatus.Information);
 

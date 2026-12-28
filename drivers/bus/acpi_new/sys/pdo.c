@@ -188,7 +188,7 @@ UacpiNtPdoBusRelations(
 
     UacpiNtBuildChildPdosForNode(Pdo->Parent, Pdo->Node);
 
-    Status = UacpiNtMergeChildRelations(Pdo->Parent, Pdo->Node, NULL, Irp);
+    Status = UacpiNtMergeChildRelations(Pdo->Parent, Pdo->Node, Irp);
     if (NT_SUCCESS(Status))
     {
         UacpiNtDetectFilterDevices(Pdo->Parent,
