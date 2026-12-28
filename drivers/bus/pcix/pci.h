@@ -287,7 +287,8 @@ typedef struct _PCI_MSIX_CAP_INFO
 } PCI_MSIX_CAP_INFO, *PPCI_MSIX_CAP_INFO;
 
 //
-// Message-Signaled Interrupt State of a Device, Type is the capability in use
+// Message-Signaled Interrupt State of a Device.
+// Type is the capability in use.
 //
 typedef struct _PCI_MESSAGE_INFO
 {

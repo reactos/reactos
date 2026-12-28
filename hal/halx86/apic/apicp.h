@@ -69,7 +69,7 @@
 
 /* Message data: bits 10-8 carry the delivery mode and bit 14 the level assert.
    Bit 11 is reserved for MSI and matches the destination mode bit of an I/O
-   APIC redirection entry */
+   APIC redirection entry. */
 #define APIC_MSI_DATA_LOWEST_PRIORITY   0x00000100
 #define APIC_MSI_DATA_LOGICAL           0x00000800
 #define APIC_MSI_DATA_ASSERT            0x00004000

@@ -1485,7 +1485,6 @@ HalpGetInterruptControllerVersion(
     _In_ ULONG InterruptBase)
 {
     UNREFERENCED_PARAMETER(InterruptBase);
-
     return 0;
 }
 
@@ -1525,7 +1524,6 @@ HalpRestoreInterruptController(VOID)
 
     __writeeflags(EFlags);
 }
-
 
 #else /* _MINIHAL_ */
 

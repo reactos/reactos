@@ -126,6 +126,7 @@ PciBusInterface_SetBusData(IN PVOID Context,
 
     UNREFERENCED_PARAMETER(WhichSpace);
 
+    /* HAL bus data only names segment 0, ask the root instead */
     if (PdoExtension->ParentFdoExtension->BusRootFdoExtension->Segment != 0)
     {
         PciWriteDeviceConfig(PdoExtension, Buffer, Offset, Length);
