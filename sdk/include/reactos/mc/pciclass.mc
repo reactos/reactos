@@ -1,3 +1,6 @@
+FacilityNames=(Class=0x0
+               Location=0x1)
+
 LanguageNames=(English=0x409:MSG00409
                Polish=0x415:MSG00415
                Romanian=0x418:MSG00418)
@@ -1200,4 +1203,34 @@ Kontroler PCI gromadzenia danych i przetwarzania sygnałów
 .
 Language=Romanian
 Dispozitiv de control PCI pentru achiziție de date și procesare a semnalului
+.
+
+;// PCI location, message 0x10000. Arguments are bus, device and function.
+
+MessageId=0
+Facility=Location
+SymbolicName=NONE
+Language=English
+PCI-Bus %u, Device %u, Function %u
+.
+Language=Polish
+Magistrala PCI %u, urządzenie %u, funkcja %u
+.
+Language=Romanian
+Magistrala PCI %u, dispozitivul %u, funcția %u
+.
+
+;// Same with several PCI segments, message 0x10001. The segment comes first.
+
+MessageId=1
+Facility=Location
+SymbolicName=NONE
+Language=English
+PCI-Segment %u, Bus %u, Device %u, Function %u
+.
+Language=Polish
+Segment PCI %u, magistrala %u, urządzenie %u, funkcja %u
+.
+Language=Romanian
+Segmentul PCI %u, magistrala %u, dispozitivul %u, funcția %u
 .
