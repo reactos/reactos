@@ -29,7 +29,7 @@ BEGIN
                          în mod implicit.\n\n"
     STRING_COMPLETE "%lu %%.\r"
     STRING_FORMAT_FAIL "FormatEx nu a fost realizată cu succes.\n\n"
-    STRING_NO_SUPPORT "Operația nu este admisă"
+    STRING_NO_SUPPORT "Operația nu este admisă\n"
     STRING_FMIFS_FAIL "Nu s-au putut localiza punctele de intrare FMIFS.\n\n"
     STRING_UNKNOW_ARG "Argument necunoscut: %s\n"
     STRING_DRIVE_PARM "Lipsește argumentul (obligatoriu) ce indică unitatea de stocare.\n\n"

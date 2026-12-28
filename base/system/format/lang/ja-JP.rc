@@ -27,7 +27,7 @@ BEGIN
                    圧縮します。\n\n"
     STRING_COMPLETE "%lu % 完了。\r"
     STRING_FORMAT_FAIL "FormatEx は正常に終了できませんでした。\n\n"
-    STRING_NO_SUPPORT "処理がサポートされていません。"
+    STRING_NO_SUPPORT "処理がサポートされていません。\n"
     STRING_FMIFS_FAIL "FMIFS エントリ ポイント を設定できませんでした。\n\n"
     STRING_UNKNOW_ARG "不明な引数: %s\n"
     STRING_DRIVE_PARM "必要なドライブを指定するパラメータが不足しています。\n\n"
@@ -36,7 +36,7 @@ BEGIN
     STRING_NO_VOLUME "ボリュームの問い合わせができませんでした"
     STRING_NO_VOLUME_SIZE "ボリューム サイズの問い合わせができませんでした"
     STRING_FILESYSTEM "ファイルシステムのタイプは %s です。\n"
-    STRING_LABEL_NAME_EDIT "ドライブ D: の現在のボリューム ラベルを入力してください "
+    STRING_LABEL_NAME_EDIT "ドライブ %C: の現在のボリューム ラベルを入力してください "
     STRING_ERROR_LABEL "このドライブに対して、無効なボリューム ラベルが入力されました。\n"
     STRING_YN_FORMAT "\n警告!! 固定ディスクの %C: ドライブの全てのデータが\n\
 失われます!\nフォーマットを開始しますか (Y/N)? "

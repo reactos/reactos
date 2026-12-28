@@ -24,7 +24,7 @@ BEGIN
                    parazgjedhje.\n\n"
     STRING_COMPLETE "%lu përgjindja e kompletuar.\r"
     STRING_FORMAT_FAIL "FormatEx ishte e pamundur te mbaroje me sukses.\n\n"
-    STRING_NO_SUPPORT "Nuk suportohet"
+    STRING_NO_SUPPORT "Nuk suportohet\n"
     STRING_FMIFS_FAIL "Nuk alokohet FMIFS pika hyrjes.\n\n"
     STRING_UNKNOW_ARG "Argument i panjohur: %s\n"
     STRING_DRIVE_PARM "Parametra e duhura te driverit mungojne.\n\n"
@@ -33,7 +33,7 @@ BEGIN
     STRING_NO_VOLUME "Nuk mund te pyesi nje volum"
     STRING_NO_VOLUME_SIZE "Nuk mund te pyesi masen e nje volumi"
     STRING_FILESYSTEM "Tipi i dokumentave te sistemit eshte %s.\n"
-    STRING_LABEL_NAME_EDIT "Futu ne etiketimin e volumit aktual per drive %C: "
+    STRING_LABEL_NAME_EDIT "Shkruani etiketën aktuale të volumit për njësinë %C: "
     STRING_ERROR_LABEL "Një emërtim vëllimi i pasaktë u futur për këtë drive.\n"
     STRING_YN_FORMAT "\nKUJDES, TË GJITHA TË DHËNAT MBI DISKUN JO_TE_LEVIZSHEM\n\
 DRIVE %C: DO TË HUMBASIN!\nVazhdo ne formatimin (P/J)? "

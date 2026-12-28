@@ -25,7 +25,7 @@ BEGIN
                    подразбиране.\n\n"
     STRING_COMPLETE "%lu% готови.\r"
     STRING_FORMAT_FAIL "FormatEx не завърши успешно.\n\n"
-    STRING_NO_SUPPORT "Действието не се поддържа"
+    STRING_NO_SUPPORT "Действието не се поддържа\n"
     STRING_FMIFS_FAIL "Неуспешно определяне разположението на входните точки на FMIFS\n\n"
     STRING_UNKNOW_ARG "Неизвестен ключ: %s\n"
     STRING_DRIVE_PARM "Задължителният ключ за името на устройството липсва.\n\n"
@@ -34,7 +34,7 @@ BEGIN
     STRING_NO_VOLUME "Неуспешно определяне на тома"
     STRING_NO_VOLUME_SIZE "Неуспешно определяне на размера на тома"
     STRING_FILESYSTEM "Вид на файловата система: %s.\n"
-    STRING_LABEL_NAME_EDIT "Въведете сегашния етикет на устройство %C: "
+    STRING_LABEL_NAME_EDIT "Въведете сегашния етикет на тома за устройство %C: "
     STRING_ERROR_LABEL "Въведен е неправилен етикет за това устройство.\n"
     STRING_YN_FORMAT "\nВНИМАНИЕ, ВСИЧКИ ДАННИ НА ПОСТОЯННОТО ЗАПАМЕТЯВАЩО\n\
 УСТРОЙСТВО %C: ЩЕ БЪДАТ УНИЩОЖЕНИ!\nДа продължа ли с форматирането(„Y” за „да”/„N” за „не”)?"

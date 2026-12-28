@@ -21,8 +21,8 @@ BEGIN
                    La compression NTFS n'est pas possible au delà de 4096.\n\
   -C               Les fichiers sur le nouveau disque seront compressés automatiquement.\n\n"
     STRING_COMPLETE "%lu pourcent effectués.\r"
-    STRING_FORMAT_FAIL "FormatEx ne peut se finir avec succès.\n\n"
-    STRING_NO_SUPPORT "Opération non supportée"
+    STRING_FORMAT_FAIL "FormatEx n'a pas pu terminer avec succès.\n\n"
+    STRING_NO_SUPPORT "Opération non supportée\n"
     STRING_FMIFS_FAIL "Impossible de trouver les points d'entrée FMIFS.\n\n"
     STRING_UNKNOW_ARG "Argument inconnu : %s\n"
     STRING_DRIVE_PARM "Le disque à formater n'est pas indiqué.\n\n"
@@ -31,10 +31,10 @@ BEGIN
     STRING_NO_VOLUME "Impossible de trouver le disque"
     STRING_NO_VOLUME_SIZE "Impossible de déterminer la taille du disque"
     STRING_FILESYSTEM "Le type de système de fichier est %s.\n"
-    STRING_LABEL_NAME_EDIT "Donner un nom pour le disque %C : "
+    STRING_LABEL_NAME_EDIT "Entrez le nom en cours de volume du disque %C: "
     STRING_ERROR_LABEL "Le nom pour le disque n'est pas correct.\n"
-    STRING_YN_FORMAT "\nATTENTION, TOUTES LES DONNÉES SUR LE DISQUE %C: SERONT\n\
-PERDUES !\nContinuer avec le formatage (O/N) ? "
+    STRING_YN_FORMAT "\nATTENTION, TOUTES LES DONNÉES SUR LE DISQUE %C:\n\
+SERONT PERDUES !\nContinuer avec le formatage (O/N) ? "
     STRING_YES_NO_FAQ "ON"
     STRING_VERIFYING "Vérifications"
     STRING_FAST_FMT "Formatage rapide"

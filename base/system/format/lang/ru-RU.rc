@@ -25,7 +25,7 @@ BEGIN
                  всех файлов, создаваемых на новом томе.\n\n"
     STRING_COMPLETE "%lu процентов выполнено.\r"
     STRING_FORMAT_FAIL "FormatEx завершился неудачей.\n\n"
-    STRING_NO_SUPPORT "Операция не поддерживается"
+    STRING_NO_SUPPORT "Операция не поддерживается\n"
     STRING_FMIFS_FAIL "Невозможно определить расположение точек входа FMIFS.\n\n"
     STRING_UNKNOW_ARG "Неправильные аргументы: %s\n"
     STRING_DRIVE_PARM "Требуемый параметр операции отсутствует.\n\n"
@@ -34,7 +34,7 @@ BEGIN
     STRING_NO_VOLUME "Не удалось выполнить запрос к тому"
     STRING_NO_VOLUME_SIZE "Не удалось определить размер тома"
     STRING_FILESYSTEM "Тип файловой системы %s.\n"
-    STRING_LABEL_NAME_EDIT "Введите текущую метку тома %C: "
+    STRING_LABEL_NAME_EDIT "Введите текущую метку тома для диска %C: "
     STRING_ERROR_LABEL "Неправильная метка тома для этого устройства.\n"
     STRING_YN_FORMAT "\nВНИМАНИЕ, ВСЕ ДАННЫЕ НА ДИСКЕ NON_REMOVABLE\n\
   %C: БУДУТ УНИЧТОЖЕНЫ!\nНачать форматирование (Y-Да|N-Нет)? "

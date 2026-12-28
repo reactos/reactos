@@ -24,7 +24,7 @@ BEGIN
   -C               Naujai sukurtos bylos bus automatiškai suglaudintos.\n\n"
     STRING_COMPLETE "%lu procentų baigta.\r"
     STRING_FORMAT_FAIL "FormatEx nepavyko sėkmingai užbaigti operacijos.\n\n"
-    STRING_NO_SUPPORT "Operacija nepalaikoma"
+    STRING_NO_SUPPORT "Operacija nepalaikoma\n"
     STRING_FMIFS_FAIL "Nepavyko rasti FMIFS įėjimo taškų.\n\n"
     STRING_UNKNOW_ARG "Nežinomas parametras: %s\n"
     STRING_DRIVE_PARM "Trūksta reikiamo disko parametro.\n\n"

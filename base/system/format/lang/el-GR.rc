@@ -26,7 +26,7 @@ BEGIN
                        default.\n\n"
     STRING_COMPLETE "%lu τοις εκατό ολοκληώθηκε.\r"
     STRING_FORMAT_FAIL "Το FormatEx δε μπόρεσε να ολοκληρωθεί επιτυχώς.\n\n"
-    STRING_NO_SUPPORT "Η λειτουργία δεν είναι υποστηριζόμενη"
+    STRING_NO_SUPPORT "Η λειτουργία δεν είναι υποστηριζόμενη\n"
     STRING_FMIFS_FAIL "Could not located FMIFS entry points.\n\n"
     STRING_UNKNOW_ARG "Άγνωστο όρισμα: %s\n"
     STRING_DRIVE_PARM "Required drive parameter is missing.\n\n"
@@ -35,7 +35,7 @@ BEGIN
     STRING_NO_VOLUME "Could not query volume"
     STRING_NO_VOLUME_SIZE "Could not query volume size"
     STRING_FILESYSTEM "Ο τύπος του συστήματος αρχείων είναι %s.\n"
-    STRING_LABEL_NAME_EDIT "Εισάγετε την τρέχουσα ετικέτα για τον τόμο %C: "
+    STRING_LABEL_NAME_EDIT "Εισάγετε την τρέχουσα ετικέτα τόμου για τη μονάδα %C: "
     STRING_ERROR_LABEL "Μια μη έγγυρη ετικέτα πληκτρολογήθηκε για αυτόν τον τόμο.\n"
     STRING_YN_FORMAT "\nΠΡΟΕΙΔΟΠΟΙΗΣΗ, ΟΛΑ ΤΑ ΔΕΔΟΜΕΝΑ ΣΤΟΝ NON_REMOVABLE ΔΙΣΚΟ\n\
 DRIVE %C: ΘΑ ΧΑΘΟΥΝ!\nΣυνέχεια με τη διαμόρφωση (Y/N)? "

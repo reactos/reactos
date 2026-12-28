@@ -26,7 +26,7 @@ BEGIN
                     sıkıştırılmış olacaktır.\n\n"
     STRING_COMPLETE "Yüzde %lu bitti.\r"
     STRING_FORMAT_FAIL "FormatEx başarılı olarak bitiremedi.\n\n"
-    STRING_NO_SUPPORT "İşlem Desteklenmiyor"
+    STRING_NO_SUPPORT "İşlem desteklenmiyor\n"
     STRING_FMIFS_FAIL "FMIFS giriş noktaları konumlandırılamadı.\n\n"
     STRING_UNKNOW_ARG "Bilinmeyen değişken: %s\n"
     STRING_DRIVE_PARM "İstenen sürücü değişkeni eksik.\n\n"
@@ -35,7 +35,7 @@ BEGIN
     STRING_NO_VOLUME "Birim sorgulanamadı."
     STRING_NO_VOLUME_SIZE "Birim boyutu sorgulanamadı."
     STRING_FILESYSTEM "Dosya sisteminin türü %s.\n"
-    STRING_LABEL_NAME_EDIT "%C: sürücüsü için şimdiki birim etiketini giriniz: "
+    STRING_LABEL_NAME_EDIT "%C: sürücüsü için mevcut birim etiketini giriniz: "
     STRING_ERROR_LABEL "Bu sürücü için yanlış bir birim etiketi girildi.\n"
     STRING_YN_FORMAT "\nUYARI, %C: SÜRÜCÜSÜNÜN SABİT DİSK ÜZERİNDEKİ TÜM VERİLER\n\
 SİLİNECEKTİR!\nBiçimlendirme sürsün mü (E/H)? "

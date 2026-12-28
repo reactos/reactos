@@ -24,7 +24,7 @@ BEGIN
                    predefinição.\n\n"
     STRING_COMPLETE "%lu%% completo.\r"
     STRING_FORMAT_FAIL "O FormatEx não pôde ser concluído com êxito.\n\n"
-    STRING_NO_SUPPORT "Operação não suportada"
+    STRING_NO_SUPPORT "Operação não suportada\n"
     STRING_FMIFS_FAIL "Não foi possível localizar o ponto de entrada do FMIFS.\n\n"
     STRING_UNKNOW_ARG "Argumento desconhecido: %s\n"
     STRING_DRIVE_PARM "Um parâmetro necessário está em falta.\n\n"
@@ -33,7 +33,7 @@ BEGIN
     STRING_NO_VOLUME "Não foi possível consultar o volume."
     STRING_NO_VOLUME_SIZE "Não foi possível consultar o tamanho do volume."
     STRING_FILESYSTEM "O tipo do sistema de ficheiros é %s.\n"
-    STRING_LABEL_NAME_EDIT "Introduza o nome para o volume actual na unidade %C:"
+    STRING_LABEL_NAME_EDIT "Introduza o nome actual do volume na unidade %C: "
     STRING_ERROR_LABEL "Foi introduzido um nome de volume incorrecto para esta unidade.\n"
     STRING_YN_FORMAT "\nAVISO: TODOS OS DADOS NO DISCO NÃO REMOVÍVEL\n\
 NA UNIDADE %C: SERÃO PERDIDOS!\nProsseguir com a formatação (S/N)?"

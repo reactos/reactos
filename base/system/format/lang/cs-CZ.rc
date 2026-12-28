@@ -23,7 +23,7 @@ BEGIN
                 komprimovány.\n\n"
     STRING_COMPLETE "%lu procent dokončeno.\r"
     STRING_FORMAT_FAIL "FormatEx nedokázal úspěšně skončit.\n\n"
-    STRING_NO_SUPPORT "Operace není podporována"
+    STRING_NO_SUPPORT "Operace není podporována\n"
     STRING_FMIFS_FAIL "Nelze najít vstupní body FMIFS.\n\n"
     STRING_UNKNOW_ARG "Neznámý agrument: %s\n"
     STRING_DRIVE_PARM "Schází nutný parametr disku.\n\n"

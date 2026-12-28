@@ -24,7 +24,7 @@ BEGIN
                    standard.\n\n"
     STRING_COMPLETE "%lu prosent ferdig.\r"
     STRING_FORMAT_FAIL "FormatEx var ikke i stand til fullstendig vellykket.\n\n"
-    STRING_NO_SUPPORT "Operasjon ikke støttet"
+    STRING_NO_SUPPORT "Operasjon ikke støttet\n"
     STRING_FMIFS_FAIL "Kunne ikke befinne seg FMIFS artikkel momenter.\n\n"
     STRING_UNKNOW_ARG "Ukjent argument: %s\n"
     STRING_DRIVE_PARM "Obligatorisk drive parameter er mistet.\n\n"
@@ -33,7 +33,7 @@ BEGIN
     STRING_NO_VOLUME "Kunne ikke spørre om volumet"
     STRING_NO_VOLUME_SIZE "Kunne ikke spørre om volumet størrelse"
     STRING_FILESYSTEM "Typen av filsystem er %s.\n"
-    STRING_LABEL_NAME_EDIT "Velg aktuell volum merke for stasjon %C: "
+    STRING_LABEL_NAME_EDIT "Skriv inn gjeldende volumnavn for stasjon %C: "
     STRING_ERROR_LABEL "Et uriktig volum merke ble innskrivet for denne stasjonen.\n"
     STRING_YN_FORMAT "\nADVARSEL, ALLE DATA PÅ EN DISK SOM IKKE KAN FJERNES\n\
 STASJON %C: VIL BLI BORTE!\nFortsette med Formateringen (J/N)? "

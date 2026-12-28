@@ -24,7 +24,7 @@ BEGIN
                    default.\n\n"
     STRING_COMPLETE "%lu percent completed.\r"
     STRING_FORMAT_FAIL "FormatEx was unable to complete successfully.\n\n"
-    STRING_NO_SUPPORT "Operation Not Supported"
+    STRING_NO_SUPPORT "Operation not supported\n"
     STRING_FMIFS_FAIL "Could not located FMIFS entry points.\n\n"
     STRING_UNKNOW_ARG "Unknown argument: %s\n"
     STRING_DRIVE_PARM "Required drive parameter is missing.\n\n"
@@ -33,7 +33,7 @@ BEGIN
     STRING_NO_VOLUME "Could not query volume"
     STRING_NO_VOLUME_SIZE "Could not query volume size"
     STRING_FILESYSTEM "The type of the file system is %s.\n"
-    STRING_LABEL_NAME_EDIT "Enter current volume label for drive %C: "
+    STRING_LABEL_NAME_EDIT "Enter the current volume label for drive %C: "
     STRING_ERROR_LABEL "An incorrect volume label was entered for this drive.\n"
     STRING_YN_FORMAT "\nWARNING, ALL DATA ON NON_REMOVABLE DISK\n\
 DRIVE %C: WILL BE LOST!\nProceed with Format (Y/N)? "

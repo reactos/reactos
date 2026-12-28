@@ -25,7 +25,7 @@ BEGIN
                       komprimované.\n\n"
     STRING_COMPLETE "Dokončené na %lu percent.\r"
     STRING_FORMAT_FAIL "FormatEx nebol schopný úspešne skončiť.\n\n"
-    STRING_NO_SUPPORT "Operácia nie je podporovaná"
+    STRING_NO_SUPPORT "Operácia nie je podporovaná\n"
     STRING_FMIFS_FAIL "Nepodarilo sa lokalizovať vstupné body FMIFS.\n\n"
     STRING_UNKNOW_ARG "Neznámy argument: %s\n"
     STRING_DRIVE_PARM "Chýba nevyhnutný parameter jednotky.\n\n"
@@ -34,7 +34,7 @@ BEGIN
     STRING_NO_VOLUME "Nemožno dotazovať zväzok"
     STRING_NO_VOLUME_SIZE "Nemožno dotazovať veľkosť zväzku"
     STRING_FILESYSTEM "Typ systému súborov je %s.\n"
-    STRING_LABEL_NAME_EDIT "Vložte súčasnú menovku zväzku pre jednotku %C: "
+    STRING_LABEL_NAME_EDIT "Zadajte súčasnú menovku zväzku pre jednotku %C: "
     STRING_ERROR_LABEL "Bola zadaná nesprávna menovka zväzku pre túto jednotku.\n"
     STRING_YN_FORMAT "\nUPOZORNENIE: VŠETKY ÚDAJE NA NIE_VYMENITEĽNEJ DISKOVEJ\n\
 JEDNOTKE %C: BUDÚ STRATENÉ!\nPokračovať s formátovaním (A/N)? "

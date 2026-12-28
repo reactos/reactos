@@ -25,7 +25,7 @@ BEGIN
                    sesuai standar.\n\n"
     STRING_COMPLETE "%lu persen selesai.\r"
     STRING_FORMAT_FAIL "FormatEx tidak bisa diselesaikan dengan sukses.\n\n"
-    STRING_NO_SUPPORT "Operasi Tidak Didukung"
+    STRING_NO_SUPPORT "Operasi tidak didukung\n"
     STRING_FMIFS_FAIL "Tidak bisa menemukan FMIFS entry points.\n\n"
     STRING_UNKNOW_ARG "Argumen tidak dikenal: %s\n"
     STRING_DRIVE_PARM "Parameter drive yang diperlukan hilang.\n\n"

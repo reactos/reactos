@@ -27,7 +27,7 @@ BEGIN
                   kompresji.\n\n"
     STRING_COMPLETE "%lu procent ukończone.\r"
     STRING_FORMAT_FAIL "FormatEx nie mógł zakończyć działania pomyślnie.\n\n"
-    STRING_NO_SUPPORT "Operacja niewspierana"
+    STRING_NO_SUPPORT "Operacja niewspierana\n"
     STRING_FMIFS_FAIL "Nie można zlokalizować punktów wejściowych FMIFS.\n\n"
     STRING_UNKNOW_ARG "Nieprawidłowy parametr: %s\n"
     STRING_DRIVE_PARM "Brakujący wymagany parametr dysku.\n\n"
