@@ -13,6 +13,7 @@
 ULONG DebugTraceLevel = MIN_TRACE;
 
 static
+CODE_SEG("PAGE")
 VOID
 ConfigQueryInteger(
     _In_ NDIS_HANDLE ConfigurationHandle,
@@ -25,6 +26,8 @@ ConfigQueryInteger(
     NDIS_STATUS Status;
     UNICODE_STRING Keyword;
     PNDIS_CONFIGURATION_PARAMETER ConfigurationParameter;
+
+    PAGED_CODE();
 
     NdisInitUnicodeString(&Keyword, EntryName);
     NdisReadConfiguration(&Status,
@@ -58,6 +61,7 @@ ConfigQueryInteger(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 ReadConfiguration(
     _In_ PB57XX_ADAPTER Adapter,
@@ -68,6 +72,8 @@ ReadConfiguration(
     PUCHAR NetworkAddress;
     UINT Length;
     ULONG GenericUlong;
+
+    PAGED_CODE();
 
     NdisOpenConfiguration(&Status,
                           &ConfigurationHandle,
@@ -150,6 +156,7 @@ ReadConfiguration(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 InitAllocateSharedMemory(
     _In_ PB57XX_ADAPTER Adapter,
@@ -166,6 +173,8 @@ InitAllocateSharedMemory(
     NDIS_PHYSICAL_ADDRESS PhysOriginal;
     ULONG BlockSize;
     ULONG64 PhysicalAddress;
+
+    PAGED_CODE();
 
     BlockSize = (B57XX_BUFFER_ALIGNMENT - 1) + Shift + Size;
 
@@ -212,6 +221,7 @@ InitAllocateSharedMemory(
 }
 
 static
+CODE_SEG("PAGE")
 VOID
 FreeSharedMemory(
     _In_ PB57XX_ADAPTER Adapter,
@@ -222,6 +232,8 @@ FreeSharedMemory(
     PB57XX_SHARED_MEMORY_METADATA Metadata;
     PVOID VirtualAddressOriginal;
     NDIS_PHYSICAL_ADDRESS PhysicalAddressOriginal;
+
+    PAGED_CODE();
 
     Metadata = (PB57XX_SHARED_MEMORY_METADATA)VirtualAddress - 1;
 
@@ -238,12 +250,15 @@ FreeSharedMemory(
 }
 
 static
+CODE_SEG("PAGE")
 BOOLEAN
 AllocateHostBuffer(
     _In_ PB57XX_ADAPTER Adapter,
     _Out_ PB57XX_RX_CONTEXT RxContext)
 {
     NDIS_STATUS Status;
+
+    PAGED_CODE()
 
     NdisAllocatePacket(&Status, &RxContext->Packet, Adapter->PacketPool);
     if (Status != NDIS_STATUS_SUCCESS)
@@ -284,6 +299,7 @@ Failure:
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 AllocateReceiveBuffers(
     _In_ PB57XX_ADAPTER Adapter)
@@ -294,6 +310,8 @@ AllocateReceiveBuffers(
     PVOID VirtualAddress;
     NDIS_PHYSICAL_ADDRESS PhysicalAddress;
     ULONG i, BufferShift, BuffersPerPage = 0;
+
+    PAGED_CODE();
 
     NdisAllocatePacketPool(&Status,
                            &Adapter->PacketPool,
@@ -397,6 +415,7 @@ AllocateReceiveBuffers(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 AllocateSendProducerRing(
     _In_ PB57XX_ADAPTER Adapter)
@@ -404,6 +423,8 @@ AllocateSendProducerRing(
     PB57XX_SEND_BLOCK SendProducer = &Adapter->SendProducer[0];
     NDIS_STATUS Status;
     NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+
+    PAGED_CODE();
 
     Status = NdisAllocateMemoryWithTag((PVOID*)&SendProducer->TxContext,
                                        sizeof(*SendProducer->TxContext) * SendProducer->Count,
@@ -428,6 +449,7 @@ AllocateSendProducerRing(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 AllocateTransmitBuffers(
     _In_ PB57XX_ADAPTER Adapter)
@@ -436,6 +458,8 @@ AllocateTransmitBuffers(
     PVOID VirtualAddress;
     NDIS_PHYSICAL_ADDRESS PhysicalAddress;
     ULONG i, BuffersPerPage = 0;
+
+    PAGED_CODE();
 
     for (i = 0; i < B57XX_TRANSMIT_BUFFERS; i++)
     {
@@ -480,10 +504,13 @@ AllocateTransmitBuffers(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 AllocateStatusBlock(
     _In_ PB57XX_ADAPTER Adapter)
 {
+    PAGED_CODE();
+
     InitAllocateSharedMemory(Adapter,
                              sizeof(*Adapter->Status.pBlock),
                              0,
@@ -498,10 +525,13 @@ AllocateStatusBlock(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 AllocateStatisticsBlock(
     _In_ PB57XX_ADAPTER Adapter)
 {
+    PAGED_CODE();
+
     InitAllocateSharedMemory(Adapter,
                              sizeof(*Adapter->Statistics.pBlock),
                              0,
@@ -516,11 +546,14 @@ AllocateStatisticsBlock(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 AllocateMemory(
     _In_ PB57XX_ADAPTER Adapter)
 {
     NDIS_STATUS Status;
+
+    PAGED_CODE();
 
     /* Allocate the DMA resources */
     Status = NdisMInitializeScatterGatherDma(Adapter->MiniportAdapterHandle,
@@ -579,6 +612,7 @@ AllocateMemory(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 InitializeAdapterResources(
     _In_ PB57XX_ADAPTER Adapter,
@@ -589,6 +623,8 @@ InitializeAdapterResources(
     PCM_PARTIAL_RESOURCE_DESCRIPTOR IoDescriptor = NULL;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR InterruptDescriptor = NULL;
     UINT i, ResourceListSize = 0;
+
+    PAGED_CODE();
 
     NdisMQueryAdapterResources(&Status,
                                WrapperConfigurationContext,
@@ -673,6 +709,7 @@ Cleanup:
 }
 
 static
+CODE_SEG("PAGE")
 UCHAR
 GetPCICapability(
     _In_ PB57XX_ADAPTER Adapter,
@@ -680,6 +717,8 @@ GetPCICapability(
     _In_ ULONG CapabilityID)
 {
     ULONG Limit;
+
+    PAGED_CODE();
 
     Offset &= 0xFC;
 
@@ -701,6 +740,7 @@ GetPCICapability(
 }
 
 static
+CODE_SEG("PAGE")
 NDIS_STATUS
 GetPCIConfiguration(
     _In_ PB57XX_ADAPTER Adapter)
@@ -708,6 +748,8 @@ GetPCIConfiguration(
     UCHAR Buffer[RTL_SIZEOF_THROUGH_FIELD(PCI_COMMON_CONFIG, u.type0.CapabilitiesPtr)];
     PPCI_COMMON_CONFIG PCIConfig = (PPCI_COMMON_CONFIG)Buffer; // Partial PCI header
     ULONG BytesRead;
+
+    PAGED_CODE();
 
     BytesRead = NdisReadPciSlotInformation(Adapter->MiniportAdapterHandle,
                                            0,
@@ -738,6 +780,7 @@ GetPCIConfiguration(
 }
 
 static
+CODE_SEG("PAGE")
 VOID
 FreeAdapter(
     _In_ __drv_freesMem(Mem) PB57XX_ADAPTER Adapter)
@@ -747,6 +790,8 @@ FreeAdapter(
     PB57XX_SEND_BLOCK SendProducer = &Adapter->SendProducer[0];
     NDIS_PHYSICAL_ADDRESS PhysicalAddress;
     ULONG i;
+
+    PAGED_CODE();
 
     /* The ISR handler has to be unregistered first */
     if (Adapter->Interrupt.Interrupt.InterruptObject)
@@ -1164,6 +1209,7 @@ MiniportShutdown(
     NICShutdown(Adapter);
 }
 
+CODE_SEG("INIT")
 NTSTATUS
 NTAPI
 DriverEntry(

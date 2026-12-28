@@ -65,6 +65,7 @@ static const struct _B57XX_DEVICE
 /* NIC FUNCTIONS **********************************************************************************/
 
 _Check_return_
+CODE_SEG("PAGE")
 NDIS_STATUS
 NICRecognizeHardware(
     _In_ PB57XX_ADAPTER Adapter)
@@ -72,6 +73,8 @@ NICRecognizeHardware(
     UINT i;
     ULONG AdditionalFrameSize = sizeof(ETH_HEADER);
     ULONG Value;
+
+    PAGED_CODE();
 
     ASSERT(Adapter->PciState.DeviceID != 0);
 

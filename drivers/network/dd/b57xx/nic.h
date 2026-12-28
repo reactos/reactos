@@ -264,6 +264,7 @@ typedef struct _B57XX_SHARED_MEMORY_METADATA
 
 /* MINIPORT FUNCTIONS *****************************************************************************/
 
+CODE_SEG("INIT")
 DRIVER_INITIALIZE DriverEntry;
 
 NDIS_STATUS
@@ -346,6 +347,7 @@ MiniportHandleInterrupt(
 /* NIC FUNCTIONS **********************************************************************************/
 
 _Check_return_
+CODE_SEG("PAGE")
 NDIS_STATUS
 NICRecognizeHardware(
     _In_ PB57XX_ADAPTER Adapter);
