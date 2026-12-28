@@ -342,95 +342,63 @@ NTSTATUS NTAPI ReceiveComplete
 }
 
 static NTSTATUS NTAPI
-SatisfyPacketRecvRequest( PAFD_FCB FCB, PIRP Irp,
-                         PAFD_STORED_DATAGRAM DatagramRecv,
-                         PUINT TotalBytesCopied ) {
+SatisfyPacketRecvRequest(PAFD_FCB FCB, PIRP Irp, PAFD_STORED_DATAGRAM DatagramRecv)
+{
     NTSTATUS Status = STATUS_SUCCESS;
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation( Irp );
-    PAFD_RECV_INFO RecvReq =
-    GetLockedData(Irp, IrpSp);
-    UINT BytesToCopy = 0, BytesAvailable = DatagramRecv->Len, AddrLen = 0;
-    PAFD_MAPBUF Map;
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PAFD_RECV_INFO RecvReq = GetLockedData(Irp, IrpSp);
+    UINT i, Copied = 0, Count = RecvReq->BufferCount;
     BOOLEAN ExtraBuffers = CheckUnlockExtraBuffers(FCB, IrpSp);
+    PAFD_MAPBUF Map = (PAFD_MAPBUF)(RecvReq->BufferArray + Count +
+                                    (ExtraBuffers ? EXTRA_LOCK_BUFFERS : 0));
 
-    Map = (PAFD_MAPBUF)(RecvReq->BufferArray +
-                        RecvReq->BufferCount +
-                        (ExtraBuffers ? EXTRA_LOCK_BUFFERS : 0));
+    /* recvfrom stores its address and length after all payload buffers. */
+    if (ExtraBuffers && Map[Count].Mdl && Map[Count + 1].Mdl)
+    {
+        PVOID Address = MmGetSystemAddressForMdlSafe(Map[Count].Mdl, NormalPagePriority);
+        PINT Length = MmGetSystemAddressForMdlSafe(Map[Count + 1].Mdl, NormalPagePriority);
+        UINT AddressBytes;
 
-    BytesToCopy = MIN( RecvReq->BufferArray[0].len, BytesAvailable );
-
-    AFD_DbgPrint(MID_TRACE,("BytesToCopy: %u len %u\n", BytesToCopy,
-                            RecvReq->BufferArray[0].len));
-
-    if( Map[0].Mdl ) {
-        /* Copy the address */
-        if( ExtraBuffers && Map[1].Mdl && Map[2].Mdl ) {
-            AFD_DbgPrint(MID_TRACE,("Checking TAAddressCount\n"));
-
-            if( DatagramRecv->Address->TAAddressCount != 1 ) {
-                AFD_DbgPrint
-                (MIN_TRACE,
-                 ("Wierd address count %d\n",
-                  DatagramRecv->Address->TAAddressCount));
-            }
-
-            AFD_DbgPrint(MID_TRACE,("Computing addr len\n"));
-
-            AddrLen = MIN(DatagramRecv->Address->Address->AddressLength +
-                          sizeof(USHORT),
-                          RecvReq->BufferArray[1].len);
-
-            AFD_DbgPrint(MID_TRACE,("Copying %u bytes of address\n", AddrLen));
-
-            Map[1].BufferAddress = MmMapLockedPages( Map[1].Mdl, KernelMode );
-
-            AFD_DbgPrint(MID_TRACE,("Done mapping, copying address\n"));
-
-            RtlCopyMemory( Map[1].BufferAddress,
-                          &DatagramRecv->Address->Address->AddressType,
-                          AddrLen );
-
-            MmUnmapLockedPages( Map[1].BufferAddress, Map[1].Mdl );
-
-            AFD_DbgPrint(MID_TRACE,("Copying address len\n"));
-
-            Map[2].BufferAddress = MmMapLockedPages( Map[2].Mdl, KernelMode );
-            *((PINT)Map[2].BufferAddress) = AddrLen;
-            MmUnmapLockedPages( Map[2].BufferAddress, Map[2].Mdl );
+        if (!Address || !Length)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Done;
         }
 
-        AFD_DbgPrint(MID_TRACE,("Mapping data buffer pages\n"));
-
-        Map[0].BufferAddress = MmMapLockedPages( Map[0].Mdl, KernelMode );
-
-        AFD_DbgPrint(MID_TRACE,("Buffer %d: %p:%u\n",
-                                0,
-                                Map[0].BufferAddress,
-                                BytesToCopy));
-
-        RtlCopyMemory( Map[0].BufferAddress,
-                      DatagramRecv->Buffer,
-                      BytesToCopy );
-
-        MmUnmapLockedPages( Map[0].BufferAddress, Map[0].Mdl );
-
-        *TotalBytesCopied = BytesToCopy;
+        AddressBytes = MIN(DatagramRecv->Address->Address->AddressLength + sizeof(USHORT),
+                           RecvReq->BufferArray[Count].len);
+        RtlCopyMemory(Address, &DatagramRecv->Address->Address->AddressType, AddressBytes);
+        *Length = AddressBytes;
     }
 
-    if (*TotalBytesCopied == DatagramRecv->Len)
+    for (i = 0; i < Count && Copied < DatagramRecv->Len; ++i)
     {
-        /* We copied the whole datagram */
-        Status = Irp->IoStatus.Status = STATUS_SUCCESS;
+        UINT Length = MIN(RecvReq->BufferArray[i].len, DatagramRecv->Len - Copied);
+        PVOID Data;
+
+        if (!Length)
+            continue;
+
+        Data = MmGetSystemAddressForMdlSafe(Map[i].Mdl, NormalPagePriority);
+        if (!Data)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Done;
+        }
+        RtlCopyMemory(Data, (PUCHAR)DatagramRecv->Buffer + Copied, Length);
+        Copied += Length;
+    }
+
+    if (Copied != DatagramRecv->Len)
+        Status = STATUS_BUFFER_OVERFLOW;
+
+Done:
+    Irp->IoStatus.Information = Status == STATUS_INSUFFICIENT_RESOURCES ? 0 : Copied;
+    if ((RecvReq->TdiFlags & TDI_RECEIVE_PEEK) || Status == STATUS_INSUFFICIENT_RESOURCES)
+    {
+        InsertHeadList(&FCB->DatagramList, &DatagramRecv->ListEntry);
     }
     else
-    {
-        /* We only copied part of the datagram */
-        Status = Irp->IoStatus.Status = STATUS_BUFFER_OVERFLOW;
-    }
-
-    Irp->IoStatus.Information = *TotalBytesCopied;
-
-    if (!(RecvReq->TdiFlags & TDI_RECEIVE_PEEK))
     {
         FCB->Recv.Content -= DatagramRecv->Len;
         ExFreePoolWithTag(DatagramRecv->Address, TAG_AFD_TRANSPORT_ADDRESS);
@@ -494,14 +462,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         {
             ListEntry = RemoveHeadList(&FCB->DatagramList);
             DatagramRecv = CONTAINING_RECORD(ListEntry, AFD_STORED_DATAGRAM, ListEntry);
-            Status = SatisfyPacketRecvRequest(FCB, Irp, DatagramRecv,
-                                              (PUINT)&Irp->IoStatus.Information);
-
-            if (RecvReq->TdiFlags & TDI_RECEIVE_PEEK)
-            {
-                InsertHeadList(&FCB->DatagramList,
-                               &DatagramRecv->ListEntry);
-            }
+            Status = SatisfyPacketRecvRequest(FCB, Irp, DatagramRecv);
 
             if (!IsListEmpty(&FCB->DatagramList))
             {
@@ -676,15 +637,7 @@ PacketSocketRecvComplete(
                                 RecvReq, DatagramRecv));
 
         AFD_DbgPrint(MID_TRACE,("Satisfying\n"));
-        Status = SatisfyPacketRecvRequest
-        ( FCB, NextIrp, DatagramRecv,
-         (PUINT)&NextIrp->IoStatus.Information );
-
-        if (RecvReq->TdiFlags & TDI_RECEIVE_PEEK)
-        {
-            InsertHeadList(&FCB->DatagramList,
-                           &DatagramRecv->ListEntry);
-        }
+        Status = SatisfyPacketRecvRequest(FCB, NextIrp, DatagramRecv);
 
         AFD_DbgPrint(MID_TRACE,("Unlocking\n"));
         UnlockBuffers( RecvReq->BufferArray, RecvReq->BufferCount, CheckUnlockExtraBuffers(FCB, NextIrpSp) );
@@ -774,14 +727,7 @@ AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     {
         ListEntry = RemoveHeadList(&FCB->DatagramList);
         DatagramRecv = CONTAINING_RECORD(ListEntry, AFD_STORED_DATAGRAM, ListEntry);
-        Status = SatisfyPacketRecvRequest(FCB, Irp, DatagramRecv,
-                                          (PUINT)&Irp->IoStatus.Information);
-
-        if (RecvReq->TdiFlags & TDI_RECEIVE_PEEK)
-        {
-            InsertHeadList(&FCB->DatagramList,
-                           &DatagramRecv->ListEntry);
-        }
+        Status = SatisfyPacketRecvRequest(FCB, Irp, DatagramRecv);
 
         if (!IsListEmpty(&FCB->DatagramList))
         {
