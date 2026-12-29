@@ -151,6 +151,12 @@ CopyFiles = PCI_CopyFiles.NT
 [PCI_CopyFiles.NT]
 pci.sys
 
+[PCI_Inst.NT.HW]
+AddReg = PCI_HW_AddReg.NT
+
+[PCI_HW_AddReg.NT]
+HKR,,"UINumberDescFormat",0x00000000,%PCISlotFormat%
+
 [PCI_Inst.NT.Services]
 AddService = pci, 0x00000002, pci_Service_Inst
 
@@ -223,6 +229,7 @@ PCI\CC_0500.DeviceDesc = "Standard PCI RAM controller"
 PCI\CC_0600.DeviceDesc = "Standard CPU to PCI bridge"
 PCI\CC_0601.DeviceDesc = "Standard PCI to ISA bridge"
 PCI\CC_0604.DeviceDesc = "Standard PCI to PCI bridge"
+PCISlotFormat = "PCI Slot %1!u!"
 *ThermalZone.DeviceDesc = "ACPI thermal zone"
 PCI\CC_0C05.DeviceDesc = "SMBus Controller"
 
