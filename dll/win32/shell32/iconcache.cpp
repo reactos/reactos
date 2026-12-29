@@ -28,7 +28,7 @@ static HDPA        sic_hdpa = 0;
 static HIMAGELIST ShellSmallIconList;
 static HIMAGELIST ShellBigIconList;
 HIMAGELIST ShellHiddenLargeIconList; /* SHGetImageList(-1) */
-HIMAGELIST ShellHiddenSmallIconList; /* SHGetImageList(SHIL_LAST + 1) */
+HIMAGELIST ShellHiddenSmallIconList; /* SHGetImageList(SHIL_JUMBO+1) */
 INT ShellSmallIconSize = 0;
 INT ShellLargeIconSize = 0;
 INT ShellIconBPP = 0; // Bits Per Pixel
