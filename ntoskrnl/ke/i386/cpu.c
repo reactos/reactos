@@ -53,6 +53,7 @@ BOOLEAN KiFastCallCopyDoneOnce;
 
 /* Flush data */
 volatile LONG KiTbFlushTimeStamp;
+extern KSPIN_LOCK KiReverseStallIpiLock;
 
 /* FX area alignment size */
 #define FXSAVE_ALIGN 15
@@ -1529,23 +1530,21 @@ KeFlushEntireTb(IN BOOLEAN Invalid,
     KIRQL OldIrql;
 #ifdef CONFIG_SMP
     KAFFINITY TargetAffinity;
-    PKPRCB Prcb = KeGetCurrentPrcb();
+    PKPRCB Prcb;
 #endif
 
     /* Raise the IRQL for the TB Flush */
     OldIrql = KeRaiseIrqlToSynchLevel();
 
 #ifdef CONFIG_SMP
-    /* An odd flush stamp means a flush is in progress, claim it by making it odd */
-    for (;;)
-    {
-        LONG Stamp = KiTbFlushTimeStamp;
-        if (!(Stamp & 1) &&
-            InterlockedCompareExchange(&KiTbFlushTimeStamp, Stamp | 1, Stamp) == Stamp)
-            break;
+    /* The thread can no longer migrate, so the PRCB is stable now */
+    Prcb = KeGetCurrentPrcb();
 
-        YieldProcessor();
-    }
+    /* All IPI packets are serialized by the same lock */
+    KeAcquireSpinLockAtDpcLevel(&KiReverseStallIpiLock);
+
+    /* An odd flush stamp means a flush is in progress */
+    InterlockedIncrement(&KiTbFlushTimeStamp);
 
     /* Get the current processor affinity, and exclude ourselves */
     TargetAffinity = KeActiveProcessors;
@@ -1582,8 +1581,14 @@ KeFlushEntireTb(IN BOOLEAN Invalid,
     }
 #endif
 
-    /* Update the flush stamp, releasing it if we claimed it, and return to original IRQL */
+    /* Update the flush stamp */
     InterlockedExchangeAdd(&KiTbFlushTimeStamp, 1);
+
+#ifdef CONFIG_SMP
+    KeReleaseSpinLockFromDpcLevel(&KiReverseStallIpiLock);
+#endif
+
+    /* Return to original IRQL */
     KeLowerIrql(OldIrql);
 }
 

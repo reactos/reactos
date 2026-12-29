@@ -21,6 +21,11 @@ extern KSPIN_LOCK KiReverseStallIpiLock;
 #ifndef _M_AMD64
 
 #ifdef CONFIG_SMP
+/**
+ * @brief
+ * Hands a packet to every target. The caller must hold KiReverseStallIpiLock,
+ * otherwise two senders can end up waiting on each other's targets.
+ **/
 static
 VOID
 KiIpiPublishPacket(
@@ -283,14 +288,18 @@ KeIpiGenericCall(
 #ifdef CONFIG_SMP
     KAFFINITY Affinity;
     ULONG Count;
-    PKPRCB Prcb = KeGetCurrentPrcb();
+    PKPRCB Prcb;
 #endif
 
-    /* Raise to DPC level if required */
+    /* Raise to synchronization level if required */
     OldIrql = KeGetCurrentIrql();
-    if (OldIrql < DISPATCH_LEVEL) KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    if (OldIrql < SYNCH_LEVEL)
+        KeRaiseIrql(SYNCH_LEVEL, &OldIrql);
 
 #ifdef CONFIG_SMP
+    /* The thread can no longer migrate, so the PRCB is stable now */
+    Prcb = KeGetCurrentPrcb();
+
     /* Get current processor count and affinity */
     Count = KeNumberProcessors;
     Affinity = KeActiveProcessors;
@@ -349,7 +358,7 @@ KeIpiGenericCall(
     }
 #endif
 
-    /* Drop back to DISPATCH_LEVEL before releasing the lock */
+    /* Drop back to the previous level before releasing the lock */
     KeLowerIrql(OldIrql2);
 
     /* Release the lock */
@@ -370,10 +379,15 @@ KiIpiSendRequest(
     _In_opt_ PVOID Parameter3)
 {
 #ifdef CONFIG_SMP
-    PKPRCB Prcb = KeGetCurrentPrcb();
-    KAFFINITY SetMember = Prcb->SetMember;
+    PKPRCB Prcb;
+    KAFFINITY SetMember;
     KAFFINITY RemoteSet;
     KIRQL OldIrql;
+
+    /* Raise first so the thread cannot migrate away from this PRCB */
+    KeRaiseIrql(SYNCH_LEVEL, &OldIrql);
+    Prcb = KeGetCurrentPrcb();
+    SetMember = Prcb->SetMember;
 
     TargetSet &= KeActiveProcessors;
     RemoteSet = TargetSet & ~SetMember;
@@ -382,11 +396,12 @@ KiIpiSendRequest(
     {
         if (TargetSet & SetMember)
             WorkerRoutine(NULL, Parameter1, Parameter2, Parameter3);
+
+        KeLowerIrql(OldIrql);
         return;
     }
 
-    /* Only one packet per sender can be outstanding */
-    KeRaiseIrql(SYNCH_LEVEL, &OldIrql);
+    /* Only one packet can be outstanding in the system */
     KeAcquireSpinLockAtDpcLevel(&KiReverseStallIpiLock);
 
     KiIpiPublishPacket(RemoteSet,

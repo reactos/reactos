@@ -61,10 +61,11 @@ KiProcessorFreezeHandler(
     if (CurrentPrcb->IpiFrozen != IPI_FROZEN_STATE_TARGET_FREEZE)
         return FALSE;
 
-    CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_FROZEN;
-
     /* Save the processor state so the debugger can show this processor */
     KiSaveProcessorState(TrapFrame, ExceptionFrame);
+
+    /* The freeze owner may read the saved state as soon as it sees this */
+    CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_FROZEN;
 
     KiFreezeWaitForThaw(CurrentPrcb);
 

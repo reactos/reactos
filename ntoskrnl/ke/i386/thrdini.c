@@ -262,9 +262,6 @@ KiIdleLoop(VOID)
     PKPRCB Prcb = KeGetCurrentPrcb();
     PKTHREAD OldThread, NewThread;
 
-    /* This processor is going idle */
-    InterlockedBitTestAndSetAffinity(&KiIdleSummary, Prcb->Number);
-
     /* Now loop forever */
     while (TRUE)
     {
@@ -320,15 +317,8 @@ KiIdleLoop(VOID)
             /* Nothing to do if the idle thread was selected */
             if (NewThread != OldThread)
             {
-                InterlockedBitTestAndResetAffinity(&KiIdleSummary,
-                                                   Prcb->Number);
-
                 /* Switch away from the idle thread */
                 KiSwapContext(APC_LEVEL, OldThread);
-
-                /* Back in the idle loop */
-                InterlockedBitTestAndSetAffinity(&KiIdleSummary,
-                                                 Prcb->Number);
             }
             else
             {
@@ -586,6 +576,9 @@ KiDispatchInterrupt(VOID)
         /* Capture current thread data */
         OldThread = Prcb->CurrentThread;
         NewThread = Prcb->NextThread;
+
+        /* Keep other processors off the old thread until its context is saved */
+        KiSetThreadSwapBusy(OldThread);
 
         /* Set new thread data */
         Prcb->NextThread = NULL;
