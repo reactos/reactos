@@ -248,7 +248,7 @@ FormatExCallback(
             status = (PBOOLEAN)Argument;
             if (*status == FALSE)
             {
-                ConResPuts(StdOut, STRING_FORMAT_FAIL);
+                ConResPuts(StdErr, STRING_FORMAT_FAIL);
                 Error = TRUE;
             }
             break;
@@ -267,7 +267,7 @@ FormatExCallback(
         case UNKNOWND:
         case STRUCTUREPROGRESS:
         case CLUSTERSIZETOOSMALL:
-            ConResPuts(StdOut, STRING_NO_SUPPORT);
+            ConResPuts(StdErr, STRING_NO_SUPPORT);
             return FALSE;
     }
     return TRUE;
@@ -428,7 +428,7 @@ int wmain(int argc, WCHAR *argv[])
 
         case DRIVE_REMOTE:
         case DRIVE_CDROM:
-            ConResPuts(StdOut, STRING_NO_SUPPORT);
+            ConResPuts(StdErr, STRING_NO_SUPPORT);
             return -1;
 
         case DRIVE_REMOVABLE:
@@ -454,7 +454,7 @@ int wmain(int argc, WCHAR *argv[])
         if (towlower(path[0]) == towlower(Drive[0]))
         {
             // TODO: report "Cannot format system drive"
-            ConResPuts(StdOut, STRING_NO_SUPPORT);
+            ConResPuts(StdErr, STRING_NO_SUPPORT);
             return -1;
         }
     }
