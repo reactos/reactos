@@ -146,10 +146,10 @@
     #ifdef _CONTROL_FLOW_GUARD
         /* __guard_dispatch_icall_fptr() validates RAX and tail-jumps
          * directly to it while preserving RSP, RCX, and RDX. */
-        mov rax, qword ptr [VidInitialize_Stub]
-        jmp qword ptr [__guard_dispatch_icall_fptr] // Validate and tail-call the stub.
+        mov rax, qword ptr [rip + VidInitialize_Stub]
+        jmp qword ptr [rip + __guard_dispatch_icall_fptr] // Validate and tail-call the stub.
     #else
-        jmp qword ptr [VidInitialize_Stub] // Tail-call the stub.
+        jmp qword ptr [rip + VidInitialize_Stub] // Tail-call the stub.
     #endif
     ENDFUNC
 
