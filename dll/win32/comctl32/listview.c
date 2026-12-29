@@ -10274,7 +10274,19 @@ static LRESULT LISTVIEW_KeyDown(LISTVIEW_INFO *infoPtr, INT nVirtualKey, LONG lK
     if ((infoPtr->nItemCount > 0) && (infoPtr->nFocusedItem != -1))
     {
         if (!notify(infoPtr, NM_RETURN)) return 0;
+#ifdef __REACTOS__
+        {
+            /* LVN_ITEMACTIVATE receivers expect a full NMITEMACTIVATE, not just NMHDR */
+            LVHITTESTINFO ht = { { 0 } };
+            HWND hwnd = infoPtr->hwndSelf;
+
+            ht.iItem = infoPtr->nFocusedItem;
+            notify_itemactivate(infoPtr, &ht);
+            if (!IsWindow(hwnd)) return 0;
+        }
+#else
         if (!notify(infoPtr, LVN_ITEMACTIVATE)) return 0;
+#endif
     }
     break;
 
