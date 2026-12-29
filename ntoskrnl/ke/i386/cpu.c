@@ -1087,13 +1087,20 @@ KiSaveProcessorState(IN PKTRAP_FRAME TrapFrame,
 VOID
 NTAPI
 KiRestoreProcessorState(
-    _Out_ PKTRAP_FRAME TrapFrame,
+    _Inout_ PKTRAP_FRAME TrapFrame,
     _Out_ PKEXCEPTION_FRAME ExceptionFrame)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
+    KPROCESSOR_MODE PreviousMode;
 
     /* x86 has no exception frame, everything lives in the trap frame */
     UNREFERENCED_PARAMETER(ExceptionFrame);
+
+    /* Restoring a user frame as kernel mode would strip the RPL from its selectors */
+    if (KiUserTrap(TrapFrame) || (TrapFrame->EFlags & EFLAGS_V86_MASK))
+        PreviousMode = UserMode;
+    else
+        PreviousMode = KernelMode;
 
     //
     // Restore full context, flags must match KiSaveProcessorState
@@ -1102,7 +1109,7 @@ KiRestoreProcessorState(
                          NULL,
                          TrapFrame,
                          CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS,
-                         KernelMode);
+                         PreviousMode);
 
     //
     // Restore control registers
