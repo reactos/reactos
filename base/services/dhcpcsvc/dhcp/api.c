@@ -238,7 +238,8 @@ Server_ReleaseParameters(
     ApiLock();
 
     Adapter = AdapterFindName(AdapterName);
-    if (Adapter == NULL)
+    if (Adapter == NULL || Adapter->DhclientState.state == S_STATIC ||
+        !Adapter->DhclientState.active)
     {
         ret = ERROR_FILE_NOT_FOUND;
         goto done;
