@@ -2889,16 +2889,39 @@ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
     HIMAGELIST hNew;
     HRESULT ret = E_FAIL;
 
-    /* Wine currently only maintains large and small image lists */
-    if ((iImageList != SHIL_LARGE) && (iImageList != SHIL_SMALL) && (iImageList != SHIL_SYSSMALL))
+    *ppv = NULL;
+
+    if (iImageList < -1 || iImageList > SHIL_LAST + 1)
+        return E_INVALIDARG;
+
+    /* This also initializes the icon cache */
+    Shell_GetImageLists(&hLarge, &hSmall);
+
+    switch (iImageList)
     {
-        FIXME("Unsupported image list %i requested\n", iImageList);
-        return E_FAIL;
+        case -1:
+            hNew = ShellHiddenLargeIconList;
+            break;
+        case SHIL_LARGE:
+            hNew = hLarge;
+            break;
+        case SHIL_SMALL:
+        case SHIL_SYSSMALL:
+            hNew = hSmall;
+            break;
+        case SHIL_LAST + 1:
+            hNew = ShellHiddenSmallIconList;
+            break;
+        default:
+            FIXME("Unsupported image list %i requested\n", iImageList);
+            return E_FAIL;
     }
 
-    Shell_GetImageLists(&hLarge, &hSmall);
+    if (!hNew)
+        return E_FAIL;
+
 #ifndef __REACTOS__
-    hNew = ImageList_Duplicate(iImageList == SHIL_LARGE ? hLarge : hSmall);
+    hNew = ImageList_Duplicate(hNew);
 
     /* Get the interface for the new image list */
     if (hNew)
@@ -2910,7 +2933,6 @@ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
     /* Duplicating the imagelist causes the start menu items not to draw on
      * the first show. Was the Duplicate necessary for some reason? I believe
      * Windows returns the raw pointer here. */
-    hNew = (iImageList == SHIL_LARGE ? hLarge : hSmall);
     ret = IImageList2_QueryInterface((IImageList2 *) hNew, riid, ppv);
 #endif
 
