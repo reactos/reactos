@@ -352,9 +352,6 @@ KiSwapContextExit(IN PKTHREAD OldThread,
     /* We are on the new thread stack now */
     NewThread = Pcr->PrcbData.CurrentThread;
 
-    /* The old thread's context is saved, so it may be picked up elsewhere */
-    OldThread->SwapBusy = FALSE;
-
     /* Now we are the new thread. Check if it's in a new process */
     OldProcess = OldThread->ApcState.Process;
     NewProcess = NewThread->ApcState.Process;
@@ -394,6 +391,21 @@ KiSwapContextExit(IN PKTHREAD OldThread,
     InterlockedAdd64((PLONG64)&((PEPROCESS)OldProcess)->CycleTime, ElapsedCycles);
     Pcr->PrcbData.StartCycles = CurrentCycleTime;
 
+    /* DPCs shouldn't be active */
+    if (Pcr->PrcbData.DpcRoutineActive)
+    {
+        /* Crash the machine */
+        KeBugCheckEx(ATTEMPTED_SWITCH_FROM_DPC,
+                     (ULONG_PTR)OldThread,
+                     (ULONG_PTR)NewThread,
+                     (ULONG_PTR)OldThread->InitialStack,
+                     0);
+    }
+
+    /* Another processor may run, attach or free the old thread as soon as this is clear */
+    KeMemoryBarrierWithoutFence();
+    *(volatile BOOLEAN *)&OldThread->SwapBusy = FALSE;
+
     /* Clear GS */
     Ke386SetGs(0);
 
@@ -414,17 +426,6 @@ KiSwapContextExit(IN PKTHREAD OldThread,
 
     /* Load data from switch frame */
     Pcr->NtTib.ExceptionList = SwitchFrame->ExceptionList;
-
-    /* DPCs shouldn't be active */
-    if (Pcr->PrcbData.DpcRoutineActive)
-    {
-        /* Crash the machine */
-        KeBugCheckEx(ATTEMPTED_SWITCH_FROM_DPC,
-                     (ULONG_PTR)OldThread,
-                     (ULONG_PTR)NewThread,
-                     (ULONG_PTR)OldThread->InitialStack,
-                     0);
-    }
 
     /* Kernel APCs may be pending */
     if (NewThread->ApcState.KernelApcPending)
