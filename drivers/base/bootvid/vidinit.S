@@ -149,7 +149,7 @@
         mov rax, qword ptr [VidInitialize_Stub]
         jmp qword ptr [__guard_dispatch_icall_fptr] // Validate and tail-call the stub.
     #else
-        jmp qword ptr [VidInitialize_Stub] // Tail-call the stub.
+        jmp qword ptr [rip + VidInitialize_Stub] // Tail-call the stub.
     #endif
     ENDFUNC
 
