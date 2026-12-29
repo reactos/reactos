@@ -943,7 +943,7 @@ CanForceFG(PPROCESSINFO ppi)
         ptiLastInput->ppi == ppi ||
        !UserForegroundThread ||
         UserForegroundThread->ppi == ppi ||
-        ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_SETFOREGROUNDALLOWED) ||
+        ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_CONSOLEFOREGROUND) ||
         gppiInputProvider == ppi ||
        !UserForegroundQueue
       ) return TRUE;
