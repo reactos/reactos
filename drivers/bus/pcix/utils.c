@@ -1420,16 +1420,31 @@ PciDetermineSlotNumber(IN PPCI_PDO_EXTENSION PdoExtension,
                        OUT PULONG SlotNumber)
 {
     PPCI_FDO_EXTENSION ParentExtension;
+    PPCI_PDO_EXTENSION ParentBridge;
     ULONG ResultLength;
     NTSTATUS Status;
     PSLOT_INFO SlotInfo;
 
-    /* Check if a $PIR from the BIOS is used (legacy IRQ routing) */
     ParentExtension = PdoExtension->ParentFdoExtension;
     DPRINT("PCIX - Slot lookup for %d.%u.%u\n",
            ParentExtension ? ParentExtension->BaseBus : -1,
            PdoExtension->Slot.u.bits.DeviceNumber,
            PdoExtension->Slot.u.bits.FunctionNumber);
+
+    /* The port above an Express device knows the number of its slot */
+    if (PdoExtension->ExpressCapabilityPtr && !PCI_IS_ROOT_FDO(ParentExtension))
+    {
+        ParentBridge = (PPCI_PDO_EXTENSION)ParentExtension->PhysicalDeviceObject->DeviceExtension;
+        ASSERT_PDO(ParentBridge);
+
+        if (ParentBridge->ExpressSlotNumber)
+        {
+            *SlotNumber = ParentBridge->ExpressSlotNumber;
+            return STATUS_SUCCESS;
+        }
+    }
+
+    /* Check if a $PIR from the BIOS is used (legacy IRQ routing) */
     if ((PciIrqRoutingTable) && (ParentExtension))
     {
         /* Read every slot information entry */
