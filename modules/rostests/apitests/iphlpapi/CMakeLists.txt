@@ -7,6 +7,7 @@ list(APPEND SOURCE
     GetOwnerModuleFromTcpEntry.c
     GetOwnerModuleFromUdpEntry.c
     icmp.c
+    IpReleaseAddress.c
     SendARP.c
     testlist.c)
 
