@@ -8,7 +8,7 @@ BEGIN
     IDS_LOCATION "Местоположение: %1"
     IDS_STATUS "Състояние на устройството: %1"
     IDS_UNKNOWN "Неизвестно"
-    IDS_LOCATIONSTR "Местоположение %1!u! (%2)"
+    IDS_LOCATIONSTR "Местоположение %1!u!"
     IDS_DEVCODE " (Код %1!u!)"
     IDS_DEVCODE2 " (Код %2!u!)"
     IDS_ENABLEDEVICE "Устройството да се използва (включване)"

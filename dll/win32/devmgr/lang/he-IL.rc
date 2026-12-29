@@ -10,7 +10,7 @@ BEGIN
     IDS_LOCATION "מיקום: %1"
     IDS_STATUS "מצב ההתקן: %1"
     IDS_UNKNOWN "לא ידוע"
-    IDS_LOCATIONSTR "מיקום %1!u! (%2)"
+    IDS_LOCATIONSTR "מיקום %1!u!"
     IDS_DEVCODE " (קוד %1!u!)"
     IDS_DEVCODE2 " (קוד %2!u!)"
     IDS_ENABLEDEVICE "התשמש בהתקן זה (אפשר)"

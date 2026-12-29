@@ -10,7 +10,7 @@ BEGIN
     IDS_LOCATION "Plassering: %1"
     IDS_STATUS "Enhetsstatus: %1"
     IDS_UNKNOWN "Ukjent"
-    IDS_LOCATIONSTR "Plassering %1!u! (%2)"
+    IDS_LOCATIONSTR "Plassering %1!u!"
     IDS_DEVCODE " (Kode %1!u!)"
     IDS_DEVCODE2 " (Kode %2!u!)"
     IDS_ENABLEDEVICE "Bruk denne enheten (aktiver)"

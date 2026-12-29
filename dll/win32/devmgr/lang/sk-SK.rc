@@ -13,7 +13,7 @@ BEGIN
     IDS_LOCATION "Umiestnenie: %1"
     IDS_STATUS "Stav zariadenia: %1"
     IDS_UNKNOWN "Neznáme"
-    IDS_LOCATIONSTR "Umiestnenie %1!u! (%2)"
+    IDS_LOCATIONSTR "Umiestnenie %1!u!"
     IDS_DEVCODE " (Kód %1!u!)"
     IDS_DEVCODE2 " (Kód %2!u!)"
     IDS_ENABLEDEVICE "Používať toto zariadenie (povolené)"

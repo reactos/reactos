@@ -10,7 +10,7 @@ BEGIN
     IDS_LOCATION "Ort: %1"
     IDS_STATUS "Gerätestatus: %1"
     IDS_UNKNOWN "Unbekannt"
-    IDS_LOCATIONSTR "Ort %1!u! (%2)"
+    IDS_LOCATIONSTR "Ort %1!u!"
     IDS_DEVCODE " (Code %1!u!)"
     IDS_DEVCODE2 " (Code %2!u!)"
     IDS_ENABLEDEVICE "Benutze dieses Gerät (aktivieren)"
