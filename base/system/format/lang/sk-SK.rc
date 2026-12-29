@@ -10,18 +10,18 @@ LANGUAGE LANG_SLOVAK, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     /* menovka zväzku = volume label, drive = jednotka */
-    STRING_HELP "Použitie: %s jednotka: [-FS:systém súborov] [-V:menovka] [-Q] [-A:veľkosť] [-C]\n\n\
+    STRING_HELP "Použitie: %s jednotka: [/FS:systém súborov] [/V:menovka] [/Q] [/A:veľkosť] [/C]\n\n\
   [jednotka:]         Určuje jednotku k naformátovaniu.\n\
-  -FS:systém súborov  Určuje typ súborového systému (%s).\n\
-  -V:menovka          Určuje menovku zväzku.\n\
-  -Q                  Vykonáva rýchle formátovanie.\n\
-  -A:veľkosť          Prepíše predvolenú veľkosť alokačnej jednotky. Pre všeobecné\n\
+  /FS:systém súborov  Určuje typ súborového systému (%s).\n\
+  /V:menovka          Určuje menovku zväzku.\n\
+  /Q                  Vykonáva rýchle formátovanie.\n\
+  /A:veľkosť          Prepíše predvolenú veľkosť alokačnej jednotky. Pre všeobecné\n\
                       použitie sú dôrazne odporúčané predvolené nastavenia\n\
                       NTFS podporuje 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                       FAT podporuje 8192, 16K, 32K, 64K, 128K, 256K.\n\
                       NTFS kompresia nie je podporovaná pre veľkosti alokačnej\n\
                       jednotky nad 4096.\n\
-  -C                  Súbory vytvorené na novom zväzku budú automaticky\n\
+  /C                  Súbory vytvorené na novom zväzku budú automaticky\n\
                       komprimované.\n\n"
     STRING_COMPLETE "Dokončené na %lu percent.\r"
     STRING_FORMAT_FAIL "FormatEx nebol schopný úspešne skončiť.\n\n"

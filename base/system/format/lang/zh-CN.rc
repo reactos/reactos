@@ -10,16 +10,16 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "用法：%s 驱动器: [-FS:文件系统] [-V:卷标] [-Q] [-A:大小] [-C]\n\n\
+    STRING_HELP "用法：%s 驱动器: [/FS:文件系统] [/V:卷标] [/Q] [/A:大小] [/C]\n\n\
   [驱动器:]           指定要格式化的驱动器。\n\
-  -FS:文件系统        指定文件系统的类型（%s）。\n\
-  -V:卷标             指定卷标。\n\
-  -Q                  执行快速格式化。\n\
-  -A:大小             覆盖默认分配单元的大小。通常用途时强烈推荐默认设置。\n\
+  /FS:文件系统        指定文件系统的类型（%s）。\n\
+  /V:卷标             指定卷标。\n\
+  /Q                  执行快速格式化。\n\
+  /A:大小             覆盖默认分配单元的大小。通常用途时强烈推荐默认设置。\n\
                         NTFS 支持 512、1024、2048、4096、8192、16K、32K、64K。\n\
                         FAT 支持 8192、16K、32K、64K、128K、256K。\n\
                         NTFS 压缩不支持 4096 以上的分配单元大小。\n\
-  -C                  在新卷上创建的文件默认将会被压缩。\n\n"
+  /C                  在新卷上创建的文件默认将会被压缩。\n\n"
     STRING_COMPLETE   "已完成百分之 %lu。\r"
     STRING_FORMAT_FAIL "FormatEx 无法成功完成。\n\n"
     STRING_FORMAT_NOT_AVAILABLE "FormatEx 不适用于 %s。\n"

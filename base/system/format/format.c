@@ -150,8 +150,8 @@ static int ParseCommandLine(int argc, WCHAR *argv[])
     {
         switch (argv[i][0])
         {
-            case L'-': case L'/':
-
+            case L'/': case L'-':
+            {
                 if (!_wcsnicmp(&argv[i][1], L"FS:", 3))
                 {
                     if (gotFormat) return -1;
@@ -196,6 +196,7 @@ static int ParseCommandLine(int argc, WCHAR *argv[])
                     return i;
                 }
                 break;
+            }
 
             default:
             {

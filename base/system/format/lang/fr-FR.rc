@@ -9,17 +9,17 @@ LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Utilisation : %s disque: [-FS:système_fichiers] [-V:nom] [-Q] [-A:taille] [-C]\n\n\
+    STRING_HELP "Utilisation : %s disque: [/FS:système_fichiers] [/V:nom] [/Q] [/A:taille] [/C]\n\n\
   [disque:]        Indique le disque à formater.\n\
-  -FS:système_fichiers  Indique le type du système de fichiers (%s).\n\
-  -V:nom           Détermine le nom du disque.\n\
-  -Q               Effectue un formatage rapide.\n\
-  -A:taille        Force une taille pour les unités d'allocations. Les valeurs par défaut\n\
+  /FS:système_fichiers  Indique le type du système de fichiers (%s).\n\
+  /V:nom           Détermine le nom du disque.\n\
+  /Q               Effectue un formatage rapide.\n\
+  /A:taille        Force une taille pour les unités d'allocations. Les valeurs par défaut\n\
                    sont fortement recommandées pour une utilisation courante\n\
                    NTFS peut utiliser 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT peut utiliser 8192, 16K, 32K, 64K, 128K, 256K.\n\
                    La compression NTFS n'est pas possible au delà de 4096.\n\
-  -C               Les fichiers sur le nouveau disque seront compressés automatiquement.\n\n"
+  /C               Les fichiers sur le nouveau disque seront compressés automatiquement.\n\n"
     STRING_COMPLETE "%lu pourcent effectués.\r"
     STRING_FORMAT_FAIL "FormatEx n'a pas pu terminer avec succès.\n\n"
     STRING_FORMAT_NOT_AVAILABLE "FormatEx n'est pas disponible pour %s.\n"

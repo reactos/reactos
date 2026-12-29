@@ -10,12 +10,12 @@ LANGUAGE LANG_HUNGARIAN, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Használat: %s kötet: [-FS:fájlrendszer] [-V:címke] [-Q] [-A:méret] [-C]\n\n\
+    STRING_HELP "Használat: %s kötet: [/FS:fájlrendszer] [/V:címke] [/Q] [/A:méret] [/C]\n\n\
   [kötet:]         A formázandó meghajtó betűjelet adja meg.\n\
-  -FS:fájlrendszer A fájlrendszer típusát adja meg (%s).\n\
-  -V:címke         A kötetcímkét adja meg.\n\
-  -Q               Gyorsformázást hajt végre.\n\
-  -A:méret         Felülbírálja az alapértelmezett szektorcsoport méretet.\n\
+  /FS:fájlrendszer A fájlrendszer típusát adja meg (%s).\n\
+  /V:címke         A kötetcímkét adja meg.\n\
+  /Q               Gyorsformázást hajt végre.\n\
+  /A:méret         Felülbírálja az alapértelmezett szektorcsoport méretet.\n\
                    Általános használathoz az alapértelmezett\n\
                    értékek ajánlottak.\n\
                    Az NTFS a következő értékeket támogatja: 512, 1024, 2048,\n\
@@ -24,7 +24,7 @@ BEGIN
                    128K, 256K.\n\
                    NTFS-tömörítés nem lehetséges 4096 bájtnál nagyobb\n\
                    szektorcsoportoknál.\n\
-  -C               Az új köteten létrehozott állományok alapból tömörítve\n\
+  /C               Az új köteten létrehozott állományok alapból tömörítve\n\
                    jönnek létre.\n\n"
     STRING_COMPLETE "%lu százalék befejezve.\r"
     STRING_FORMAT_FAIL "A FormatEx végrehajtása sikertelenül fejeződött be.\n\n"

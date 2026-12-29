@@ -10,16 +10,16 @@ LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "用法：%s 磁碟: [-FS:檔案系統] [-V:標籤] [-Q] [-A:大小] [-C]\n\n\
+    STRING_HELP "用法：%s 磁碟: [/FS:檔案系統] [/V:標籤] [/Q] [/A:大小] [/C]\n\n\
   [磁碟:]             指定要格式化的磁碟代號。\n\
-  -FS:檔案系統        指定檔案系統的類型 (%s)。\n\
-  -V:標籤             指定磁碟區標籤。\n\
-  -Q                  執行快速格式化。\n\
-  -A:大小             覆寫預設分配單元的大小。建議在一般情況下使用預設設定。\n\
+  /FS:檔案系統        指定檔案系統的類型 (%s)。\n\
+  /V:標籤             指定磁碟區標籤。\n\
+  /Q                  執行快速格式化。\n\
+  /A:大小             覆寫預設分配單元的大小。建議在一般情況下使用預設設定。\n\
                         NTFS 支援 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                         FAT 支援 8192, 16K, 32K, 64K, 128K, 256K.\n\
                         NTFS 壓縮不支援 4096 以上的分配單元大小。\n\
-  -C                  在新的磁碟區上建立的檔案預設將會被壓縮。\n\n"
+  /C                  在新的磁碟區上建立的檔案預設將會被壓縮。\n\n"
     STRING_COMPLETE   "已完成百分之 %lu。\r"
     STRING_FORMAT_FAIL "FormatEx 無法成功完成。\n\n"
     STRING_FORMAT_NOT_AVAILABLE "FormatEx 不適用於 %s。\n"

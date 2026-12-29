@@ -10,18 +10,18 @@ LANGUAGE LANG_LITHUANIAN, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Naudojimas: %s diskas: [-FS:bylų-sistema] [-V:žymė] [-Q] [-A:dydis] [-C]\n\n\
+    STRING_HELP "Naudojimas: %s diskas: [/FS:bylų-sistema] [/V:žymė] [/Q] [/A:dydis] [/C]\n\n\
   [diskas:]        Nurodo diską formavimui.\n\
-  -FS:bylų-sistema Nurodo bylų sistemos tipą (%s).\n\
-  -V:žymė          Nurodo tomo žymę.\n\
-  -Q               Atliekamas spartus formavimas.\n\
-  -A:dydis         Pakeičia numatytąjį klasterio dydį. Bendram naudojimui\n\
+  /FS:bylų-sistema Nurodo bylų sistemos tipą (%s).\n\
+  /V:žymė          Nurodo tomo žymę.\n\
+  /Q               Atliekamas spartus formavimas.\n\
+  /A:dydis         Pakeičia numatytąjį klasterio dydį. Bendram naudojimui\n\
                    rekomenduojami numatytieji nustatymai\n\
                    NTFS palaiko 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT palaiko 8192, 16K, 32K, 64K, 128K, 256K.\n\
                    NTFS glaudinimas nėra palaikomas klasteriams, kurių dydis\n\
                    viršija 4096.\n\
-  -C               Naujai sukurtos bylos bus automatiškai suglaudintos.\n\n"
+  /C               Naujai sukurtos bylos bus automatiškai suglaudintos.\n\n"
     STRING_COMPLETE "%lu procentų baigta.\r"
     STRING_FORMAT_FAIL "FormatEx nepavyko sėkmingai užbaigti operacijos.\n\n"
     STRING_FORMAT_NOT_AVAILABLE "FormatEx neprieinama %s failų sistemai.\n"

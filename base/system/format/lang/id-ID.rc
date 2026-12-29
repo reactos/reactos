@@ -10,18 +10,18 @@ LANGUAGE LANG_INDONESIAN, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Pemakaian: %s drive: [-FS:file-system] [-V:label] [-Q] [-A:size] [-C]\n\n\
+    STRING_HELP "Pemakaian: %s drive: [/FS:file-system] [/V:label] [/Q] [/A:size] [/C]\n\n\
   [drive:]         Menetapkan drive yang akan diformat.\n\
-  -FS:file-system  Menetapkan jenis berkas sistem (%s).\n\
-  -V:label         Menetapkan label volume.\n\
-  -Q               Melakukan format cepat.\n\
-  -A:size          Mengganti unit alokasi standar. Setelan standar\n\
+  /FS:file-system  Menetapkan jenis berkas sistem (%s).\n\
+  /V:label         Menetapkan label volume.\n\
+  /Q               Melakukan format cepat.\n\
+  /A:size          Mengganti unit alokasi standar. Setelan standar\n\
                    sangat direkomendasikan untuk penggunaan umum\n\
                    NTFS mendukung 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT mendukung 8192, 16K, 32K, 64K, 128K, 256K.\n\
                    Kompresi NTFS tidak didukung untuk ukuran unit alokasi\n\
                    di atas 4096.\n\
-  -C               Berkas dibuat pada volume yang baru akan dikompres\n\
+  /C               Berkas dibuat pada volume yang baru akan dikompres\n\
                    sesuai standar.\n\n"
     STRING_COMPLETE "%lu persen selesai.\r"
     STRING_FORMAT_FAIL "FormatEx tidak bisa diselesaikan dengan sukses.\n\n"

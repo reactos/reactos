@@ -10,14 +10,14 @@ LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Utilizare: %s disc: [-FS:sistem-de-fișiere] [-V:etichetă]\n\
-                       [-Q] [-A:dimensiune] [-C]\n\n\
+    STRING_HELP "Utilizare: %s disc: [/FS:sistem-de-fișiere] [/V:etichetă]\n\
+                       [/Q] [/A:dimensiune] [/C]\n\n\
   [disc:]                Unitatea de stocare de formatat.\n\
-  -FS:sistem-de-fișiere  Specifică tipul sistemului de fișiere\n\
+  /FS:sistem-de-fișiere  Specifică tipul sistemului de fișiere\n\
                          (%s).\n\
-  -V:etichetă            Eticheta volumului după formatare.\n\
-  -Q                     Execută doar o formatare superficială.\n\
-  -A:dimensiune          Indică explicit valoarea pentru dimensiunea\n\
+  /V:etichetă            Eticheta volumului după formatare.\n\
+  /Q                     Execută doar o formatare superficială.\n\
+  /A:dimensiune          Indică explicit valoarea pentru dimensiunea\n\
                          unității de alocare. Pentru uzul general este\n\
                          recomandată consimțirea valorilor implicite.\n\
                          Valorile valide pentru NTFS sunt 512, 1024, 2048,\n\
@@ -25,7 +25,7 @@ BEGIN
                          16K, 32K, 64K, 128K, 256K.\n\
                          Compresia NTFS nu este suportată pentru unități\n\
                          de alocare mai mari de 4096.\n\
-  -C                     Fișierele create pe noul volum vor fi comprimate\n\
+  /C                     Fișierele create pe noul volum vor fi comprimate\n\
                          în mod implicit.\n\n"
     STRING_COMPLETE "%lu %%.\r"
     STRING_FORMAT_FAIL "FormatEx nu a fost realizată cu succes.\n\n"

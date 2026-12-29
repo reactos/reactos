@@ -9,18 +9,18 @@ LANGUAGE LANG_NORWEGIAN, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "bruk: %s stasjon: [-FS:fil-system] [-V:merke] [-Q] [-A:størrelse] [-C]\n\n\
+    STRING_HELP "bruk: %s stasjon: [/FS:fil-system] [/V:merke] [/Q] [/A:størrelse] [/C]\n\n\
   [stasjon:]       Spesifisere stasjon til formater.\n\
-  -FS:file-system  Spesifisere typen av fil system (%s).\n\
-  -V:merke         Spesifisere volum merke.\n\
-  -Q               Fullføre en rask formatering.\n\
-  -A:størrelse     Dominerende standard fordeling enhet størrelse. Standard innstilling\n\
+  /FS:file-system  Spesifisere typen av fil system (%s).\n\
+  /V:merke         Spesifisere volum merke.\n\
+  /Q               Fullføre en rask formatering.\n\
+  /A:størrelse     Dominerende standard fordeling enhet størrelse. Standard innstilling\n\
                    er sterkt anbefalt for generielt bruk\n\
                    NTFS støtter 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT støtter 8192, 16K, 32K, 64K, 128K, 256K.\n\
                    NTFS komprimering er ikke støttet for fordeling enhet størrelse\n\
                    ovenfor 4096.\n\
-  -C               Filer opprettet på nytt volum vil bli komprimert etter\n\
+  /C               Filer opprettet på nytt volum vil bli komprimert etter\n\
                    standard.\n\n"
     STRING_COMPLETE "%lu prosent ferdig.\r"
     STRING_FORMAT_FAIL "FormatEx var ikke i stand til fullstendig vellykket.\n\n"

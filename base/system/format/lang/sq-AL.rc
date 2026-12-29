@@ -9,18 +9,18 @@ LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Përdorim: %s drive: [-FS:file-system] [-V:label] [-Q] [-A:size] [-C]\n\n\
+    STRING_HELP "Përdorim: %s drive: [/FS:file-system] [/V:label] [/Q] [/A:size] [/C]\n\n\
   [drive:]         Specifiko driverin per te formatuar.\n\
-  -FS:file-system  Specifiko tipin e sistemit te dokumentave (%s).\n\
-  -V:label         Specifiko etiketen e volumit.\n\
-  -Q               Performon një formatim të shpejte.\n\
-  -A:size          Mbishkruan alokimin e parazgjedhur te mases per njesi. Konfigurimet e parazgjedhura\n\
+  /FS:file-system  Specifiko tipin e sistemit te dokumentave (%s).\n\
+  /V:label         Specifiko etiketen e volumit.\n\
+  /Q               Performon një formatim të shpejte.\n\
+  /A:size          Mbishkruan alokimin e parazgjedhur te mases per njesi. Konfigurimet e parazgjedhura\n\
                    janë të rekomanduara per perdorim te pergjithshem\n\
                    NTFS suporton 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT suporton 8192, 16K, 32K, 64K, 128K, 256K.\n\
                    NTFS kompresimi nuk suportohet alokimet e mases per njesi\n\
                    mbi 4096.\n\
-  -C               Dokumentat e krijuar ne volumin e ri do te kompresohen me\n\
+  /C               Dokumentat e krijuar ne volumin e ri do te kompresohen me\n\
                    parazgjedhje.\n\n"
     STRING_COMPLETE "%lu përgjindja e kompletuar.\r"
     STRING_FORMAT_FAIL "FormatEx ishte e pamundur te mbaroje me sukses.\n\n"

@@ -9,18 +9,18 @@ LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Uso: %s drive: [-FS:file-system] [-V:label] [-Q] [-A:size] [-C]\n\n\
+    STRING_HELP "Uso: %s drive: [/FS:file-system] [/V:label] [/Q] [/A:size] [/C]\n\n\
   [drive:]         Specifica l'unità disco da formattare.\n\
-  -FS:file-system  Specifica il tipo di filesystem (%s).\n\
-  -V:label         Specifica l'etichetta del volume.\n\
-  -Q               Esegue una formattazione rapida.\n\
-  -A:size          Altera la dimensione predefinita della unità di allocazione.\n\
+  /FS:file-system  Specifica il tipo di filesystem (%s).\n\
+  /V:label         Specifica l'etichetta del volume.\n\
+  /Q               Esegue una formattazione rapida.\n\
+  /A:size          Altera la dimensione predefinita della unità di allocazione.\n\
                    Le impostazioni predefinite sono fortemente consigliate per un uso normale\n\
                    NTFS supporta 512, 1024, 2048, 4096, 8192, 16K, 32K, 64K.\n\
                    FAT supporta 8192, 16K, 32K, 64K, 128K, 256K.\n\
                    la compressione NTFS non è supportata per unità di allocazione\n\
                    maggiori di 4096.\n\
-  -C               I file creati sul nuovo volume saranno compressi.\n\n"
+  /C               I file creati sul nuovo volume saranno compressi.\n\n"
     STRING_COMPLETE "%lu percento completato.\r"
     STRING_FORMAT_FAIL "FormatEx non ha completato l'operazione in modo regolare.\n\n"
     STRING_FORMAT_NOT_AVAILABLE "FormatEx non è disponibile per %s.\n"

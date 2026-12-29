@@ -10,12 +10,12 @@ LANGUAGE LANG_POLISH, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    STRING_HELP "Sposób użycia: %s wolumin: [-FS:syst-plik] [-V:etykieta] [-Q] [-A:rozmiar] [-C]\n\n\
+    STRING_HELP "Sposób użycia: %s wolumin: [/FS:syst-plik] [/V:etykieta] [/Q] [/A:rozmiar] [/C]\n\n\
   [wolumin:]      Określa literę dysku przeznaczonego do formatowania.\n\
-  -FS:syst-plik   Określa rodzaj systemu plików (%s).\n\
-  -V:etykieta     Określa etykietę woluminu.\n\
-  -Q              Przeprowadza szybkie formatowanie.\n\
-  -A:rozmiar      Zastępuje domyślny rozmiar jednostki alokacji. Dla zastosowań\n\
+  /FS:syst-plik   Określa rodzaj systemu plików (%s).\n\
+  /V:etykieta     Określa etykietę woluminu.\n\
+  /Q              Przeprowadza szybkie formatowanie.\n\
+  /A:rozmiar      Zastępuje domyślny rozmiar jednostki alokacji. Dla zastosowań\n\
                   ogólnych zaleca się używanie ustawień domyślnych.\n\
                   System NTFS obsługuje rozmiary: 512, 1024, 2048, 4096, 8192,\n\
                   16 KB, 32 KB, 64 KB.\n\
@@ -23,7 +23,7 @@ BEGIN
                   16 KB, 32 KB, 64 KB, 128 KB, 256 KB.\n\
                   Kompresja NTFS nie jest obsługiwana dla jednostek alokacji\n\
                   większych niż 4096 bajtów.\n\
-  -C              Pliki utworzone na nowym woluminie będą domyślnie poddane\n\
+  /C              Pliki utworzone na nowym woluminie będą domyślnie poddane\n\
                   kompresji.\n\n"
     STRING_COMPLETE "%lu procent ukończone.\r"
     STRING_FORMAT_FAIL "FormatEx nie mógł zakończyć działania pomyślnie.\n\n"
