@@ -88,8 +88,8 @@ PciReadDeviceExtendedCapability(
 
 /**
  * @brief
- * Records the Express capability of a new function and whether its
- * extended configuration space can be reached.
+ * Records the Express capability of a new function, the number of the slot
+ * below it and whether its extended configuration space can be reached.
  *
  * @param[in,out] PdoExtension
  * The PDO extension of the function being enumerated.
@@ -100,6 +100,7 @@ PciGetExpressCapabilities(
     _Inout_ PPCI_PDO_EXTENSION PdoExtension)
 {
     PCI_EXPRESS_CAPABILITY Express;
+    PCI_EXPRESS_SLOT_CAPABILITIES_REGISTER SlotCapabilities;
     PPCI_FDO_EXTENSION ParentFdo;
     PPCI_PDO_EXTENSION ParentBridge;
     UCHAR Offset;
@@ -107,6 +108,7 @@ PciGetExpressCapabilities(
 
     PdoExtension->ExpressCapabilityPtr = 0;
     PdoExtension->ExpressDeviceType = 0;
+    PdoExtension->ExpressSlotNumber = 0;
     PdoExtension->IsExtendedConfigReachable = FALSE;
 
     if (!PdoExtension->CapabilitiesPtr)
@@ -115,7 +117,7 @@ PciGetExpressCapabilities(
     if (PdoExtension->HackFlags & PCI_HACK_NO_EXPRESS_CAP)
         return;
 
-    /* Only the capabilities register is needed */
+    /* The rest of the structure depends on the port type */
     Offset = PciReadDeviceCapability(PdoExtension,
                                      PdoExtension->CapabilitiesPtr,
                                      PCI_CAPABILITY_ID_PCI_EXPRESS,
@@ -127,6 +129,18 @@ PciGetExpressCapabilities(
 
     PdoExtension->ExpressCapabilityPtr = Offset;
     PdoExtension->ExpressDeviceType = (UCHAR)Express.ExpressCapabilities.DeviceType;
+
+    /* Only downstream ports can have a slot below them */
+    if (Express.ExpressCapabilities.SlotImplemented &&
+        (PdoExtension->ExpressDeviceType == PciExpressRootPort ||
+         PdoExtension->ExpressDeviceType == PciExpressDownstreamSwitchPort))
+    {
+        PciReadDeviceConfig(PdoExtension,
+                            &SlotCapabilities,
+                            Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, SlotCapabilities),
+                            sizeof(SlotCapabilities));
+        PdoExtension->ExpressSlotNumber = (USHORT)SlotCapabilities.PhysicalSlotNumber;
+    }
 
     /* Every bridge between the root and this function has to pass extended config cycles */
     ParentFdo = PdoExtension->ParentFdoExtension;

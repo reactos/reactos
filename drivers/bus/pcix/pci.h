@@ -469,6 +469,7 @@ typedef struct _PCI_PDO_EXTENSION
     USHORT InitialCommand;
     USHORT ExpressCapabilityPtr;
     UCHAR ExpressDeviceType;
+    USHORT ExpressSlotNumber;
     BOOLEAN IsExtendedConfigReachable;
     PCI_RESIZABLE_BAR_STATE ResizableBarState;
     ROUTING_TOKEN RoutingToken;
