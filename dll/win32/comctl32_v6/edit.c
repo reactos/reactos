@@ -2231,6 +2231,12 @@ static void EDIT_AdjustFormatRect(EDITSTATE *es)
 	    vlc = get_vertical_line_count(es);
 	    es->format_rect.bottom = es->format_rect.top + vlc * es->line_height;
 
+#ifdef __REACTOS__
+	    /* Rewrap first: the offsets and scroll info below depend on line_count */
+	    if (!(es->style & ES_AUTOHSCROLL))
+	        EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+#endif
+
 	    /* correct es->x_offset */
 	    fw = es->format_rect.right - es->format_rect.left;
 	    max_x_offset = es->text_width - fw;
@@ -2257,8 +2263,10 @@ static void EDIT_AdjustFormatRect(EDITSTATE *es)
             es->format_rect.bottom = min(es->format_rect.bottom, ClientRect.bottom);
         }
 
+#ifndef __REACTOS__
 	if ((es->style & ES_MULTILINE) && !(es->style & ES_AUTOHSCROLL))
 		EDIT_BuildLineDefs_ML(es, 0, get_text_length(es), 0, NULL);
+#endif
 
 	EDIT_SetCaretPos(es, es->selection_end, es->flags & EF_AFTER_WRAP);
 }
