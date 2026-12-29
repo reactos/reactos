@@ -11,6 +11,8 @@
  */
 
 #include "precomp.h"
+#include "lwip/prot/dhcp.h"
+#include "lwip/prot/iana.h"
 
 LIST_ENTRY ReassemblyListHead;
 KSPIN_LOCK ReassemblyListLock;
@@ -552,6 +554,48 @@ VOID IPDatagramReassemblyTimeout(
     TcpipReleaseSpinLockFromDpcLevel(&ReassemblyListLock);
 }
 
+static BOOLEAN
+IsLocalIPv4Destination(PIP_INTERFACE IF, PIP_PACKET Packet)
+{
+    PIPv4_HEADER Header = Packet->Header;
+    IPv4_RAW_ADDRESS Destination = Header->DstAddr;
+    UDP_HEADER Udp;
+    struct dhcp_msg Reply;
+
+    if (IF == Loopback)
+        return TRUE;
+
+    if (!Destination ||
+        (Destination & LOOPBACK_ADDRMASK_IPv4) == (LOOPBACK_ADDRESS_IPv4 & LOOPBACK_ADDRMASK_IPv4))
+        return FALSE;
+
+    /* The weak host model accepts addresses owned by any local interface. */
+    if (Destination == IF->Unicast.Address.IPv4Address || Destination == MAXULONG ||
+        IP_MULTICAST(DN2H(Destination)) || AddrLocateInterface(&Packet->DstAddr))
+        return TRUE;
+
+    /* DHCP replies may be unicast to an address we have not installed yet. */
+    if (Header->Protocol != IPPROTO_UDP ||
+        (WN2H(Header->FlagsFragOfs) & (IPv4_MF_MASK | IPv4_FRAGOFS_MASK)) ||
+        Packet->TotalSize < Packet->HeaderSize + sizeof(Udp) + DHCP_OPTIONS_OFS)
+        return FALSE;
+
+    if (CopyPacketToBuffer((PCHAR)&Udp, Packet->NdisPacket,
+                           Packet->Position + Packet->HeaderSize, sizeof(Udp)) != sizeof(Udp) ||
+        Udp.SourcePort != WH2N(LWIP_IANA_PORT_DHCP_SERVER) ||
+        Udp.DestPort != WH2N(LWIP_IANA_PORT_DHCP_CLIENT) ||
+        WN2H(Udp.Length) != Packet->TotalSize - Packet->HeaderSize)
+        return FALSE;
+
+    return CopyPacketToBuffer((PCHAR)&Reply, Packet->NdisPacket,
+                              Packet->Position + Packet->HeaderSize + sizeof(Udp),
+                              DHCP_OPTIONS_OFS) == DHCP_OPTIONS_OFS &&
+           Reply.op == DHCP_BOOTREPLY && Reply.cookie == DH2N(DHCP_MAGIC_COOKIE) &&
+           Reply.yiaddr.addr == Destination && Reply.htype == LWIP_IANA_HWTYPE_ETHERNET &&
+           Reply.hlen == IEEE_802_ADDR_LENGTH && IF->AddressLength == Reply.hlen &&
+           RtlCompareMemory(Reply.chaddr, IF->Address, Reply.hlen) == Reply.hlen;
+}
+
 VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
 /*
  * FUNCTION: Receives an IPv4 datagram (or fragment)
@@ -562,6 +606,7 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
 {
     UCHAR FirstByte;
     ULONG BytesCopied;
+    USHORT TotalLength;
 
     TI_DbgPrint(DEBUG_IP, ("Received IPv4 datagram.\n"));
 
@@ -580,7 +625,8 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     IPPacket->HeaderSize = (FirstByte & 0x0F) << 2;
     TI_DbgPrint(DEBUG_IP, ("IPPacket->HeaderSize = %d\n", IPPacket->HeaderSize));
 
-    if (IPPacket->HeaderSize > IPv4_MAX_HEADER_SIZE) {
+    if (IPPacket->HeaderSize < sizeof(IPv4_HEADER) ||
+        IPPacket->HeaderSize > IPv4_MAX_HEADER_SIZE) {
         TI_DbgPrint(MIN_TRACE, ("Datagram received with incorrect header size (%d).\n",
 	      IPPacket->HeaderSize));
         /* Discard packet */
@@ -619,7 +665,11 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
         return;
     }
 
-    IPPacket->TotalSize = WN2H(((PIPv4_HEADER)IPPacket->Header)->TotalLength);
+    TotalLength = WN2H(((PIPv4_HEADER)IPPacket->Header)->TotalLength);
+    if (TotalLength < IPPacket->HeaderSize ||
+        IPPacket->Position + TotalLength > IPPacket->TotalSize)
+        return;
+    IPPacket->TotalSize = TotalLength;
 
     AddrInitIPv4(&IPPacket->SrcAddr, ((PIPv4_HEADER)IPPacket->Header)->SrcAddr);
     AddrInitIPv4(&IPPacket->DstAddr, ((PIPv4_HEADER)IPPacket->Header)->DstAddr);
@@ -627,11 +677,9 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     TI_DbgPrint(MID_TRACE,("IPPacket->Position = %d\n",
                            IPPacket->Position));
 
-    /* FIXME: Possibly forward packets with multicast addresses */
-
-    /* FIXME: Should we allow packets to be received on the wrong interface? */
-    /* XXX Find out if this packet is destined for us */
-    ProcessFragment(IF, IPPacket);
+    /* Only local datagrams belong in the reassembly queue. */
+    if (IsLocalIPv4Destination(IF, IPPacket))
+        ProcessFragment(IF, IPPacket);
 }
 
 
