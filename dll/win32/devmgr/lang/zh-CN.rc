@@ -17,7 +17,7 @@ BEGIN
     IDS_LOCATION "位置: %1"
     IDS_STATUS "设备状态: %1"
     IDS_UNKNOWN "未知"
-    IDS_LOCATIONSTR "位置 %1!u!（%2）"
+    IDS_LOCATIONSTR "位置 %1!u!"
     IDS_DEVCODE "（代码 %1!u!）"
     IDS_DEVCODE2 "（代码 %2!u!）"
     IDS_ENABLEDEVICE "使用这个设备（启用）"

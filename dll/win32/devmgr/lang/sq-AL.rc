@@ -12,7 +12,7 @@ BEGIN
     IDS_LOCATION "Vendnodhje: %1"
     IDS_STATUS "Gjendja Pjesës Elektronike: %1"
     IDS_UNKNOWN "Panjohur"
-    IDS_LOCATIONSTR "Vendnodhje %1!u! (%2)"
+    IDS_LOCATIONSTR "Vendnodhje %1!u!"
     IDS_DEVCODE " (Kode %1!u!)"
     IDS_DEVCODE2 " (Kode %2!u!)"
     IDS_ENABLEDEVICE "Përdor këtët pjesë (mundëso)"

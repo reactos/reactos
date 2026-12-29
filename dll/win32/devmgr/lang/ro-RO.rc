@@ -17,7 +17,7 @@ BEGIN
     IDS_LOCATION "Locație: %1"
     IDS_STATUS "Stare dispozitiv: %1"
     IDS_UNKNOWN "Necunoscut"
-    IDS_LOCATIONSTR "Locație %1!u! (%2)"
+    IDS_LOCATIONSTR "Locație %1!u!"
     IDS_DEVCODE " (Cod %1!u!)"
     IDS_DEVCODE2 " (Cod %2!u!)"
     IDS_ENABLEDEVICE "Folosește acest dispozitiv (activare)"

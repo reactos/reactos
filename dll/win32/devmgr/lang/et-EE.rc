@@ -15,7 +15,7 @@ BEGIN
     IDS_LOCATION "Asukoht: %1"
     IDS_STATUS "Seadme olek: %1"
     IDS_UNKNOWN "Tundmatu"
-    IDS_LOCATIONSTR "Asukoht %1!u! (%2)"
+    IDS_LOCATIONSTR "Asukoht %1!u!"
     IDS_DEVCODE " (Kood %1!u!)"
     IDS_DEVCODE2 " (Kood %2!u!)"
     IDS_ENABLEDEVICE "Kasuta seda seadet (luba)"
