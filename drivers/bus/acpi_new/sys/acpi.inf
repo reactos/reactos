@@ -22,6 +22,9 @@ DefaultDestDir = 12
 %COMPOSITE_BATTERY.DeviceDesc% = CompBatt_Inst,COMPOSITE_BATTERY
 %*PNP0C09.DeviceDesc% = ACPI_NoDrv,*PNP0C09
 %*PNP0C32.DeviceDesc% = ACPI_NoDrv,*PNP0C32
+%*PNP0D80.DeviceDesc% = ACPI_NoDrv,*PNP0D80
+%*ACPI0004.DeviceDesc% = ACPI_NoDrv,*ACPI0004
+%*ACPI0010.DeviceDesc% = ACPI_NoDrv,*ACPI0010
 
 ;------------------------------ ACPI DRIVER -----------------------------
 
@@ -78,6 +81,9 @@ GenericMfg = "(Generic system devices)"
 COMPOSITE_BATTERY.DeviceDesc = "Composite battery"
 *PNP0C09.DeviceDesc = "ACPI embedded controller"
 *PNP0C32.DeviceDesc = "Direct application launch button"
+*PNP0D80.DeviceDesc = "ACPI power management controller"
+*ACPI0004.DeviceDesc = "ACPI module container"
+*ACPI0010.DeviceDesc = "ACPI processor container"
 
 [Strings.0405]
 GenericMfg = "(Generická systémová zařízení)"
