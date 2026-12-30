@@ -454,7 +454,7 @@ PPBridge_SaveCurrentSettings(IN PPCI_CONFIGURATOR_CONTEXT Context)
             PdoExtension->Dependent.type1.VgaBitSet = TRUE;
 
             /* And on positive decode, we'll also need extra resources locked */
-            PdoExtension->AdditionalResourceCount = 4;
+            PdoExtension->AdditionalResourceCount = 3;
         }
 
         /* Check if legacy ISA decoding is enabled */
@@ -664,36 +664,33 @@ PPBridge_GetAdditionalResourceDescriptors(IN PPCI_CONFIGURATOR_CONTEXT Context,
     /* Does this bridge have VGA decodes on it? */
     if (PciData->u.type1.BridgeControl & PCI_ENABLE_BRIDGE_VGA)
     {
-        /* Build a private descriptor with 3 entries */
-        IoDescriptor->Type = CmResourceTypeDevicePrivate;
-        IoDescriptor->u.DevicePrivate.Data[0] = 3;
-        IoDescriptor->u.DevicePrivate.Data[1] = 3;
+        /* No private descriptor here, PnP rejects a list that starts with one */
 
         /* First, the VGA range at 0xA0000 */
-        IoDescriptor[1].Type = CmResourceTypeMemory;
-        IoDescriptor[1].Flags = CM_RESOURCE_MEMORY_READ_WRITE;
-        IoDescriptor[1].u.Port.Length = 0x20000;
-        IoDescriptor[1].u.Port.Alignment = 1;
-        IoDescriptor[1].u.Port.MinimumAddress.QuadPart = 0xA0000;
-        IoDescriptor[1].u.Port.MaximumAddress.QuadPart = 0xBFFFF;
+        IoDescriptor[0].Type = CmResourceTypeMemory;
+        IoDescriptor[0].Flags = CM_RESOURCE_MEMORY_READ_WRITE;
+        IoDescriptor[0].u.Port.Length = 0x20000;
+        IoDescriptor[0].u.Port.Alignment = 1;
+        IoDescriptor[0].u.Port.MinimumAddress.QuadPart = 0xA0000;
+        IoDescriptor[0].u.Port.MaximumAddress.QuadPart = 0xBFFFF;
 
         /* Then, the VGA registers at 0x3B0 */
+        IoDescriptor[1].Type = CmResourceTypePort;
+        IoDescriptor[1].Flags = CM_RESOURCE_PORT_POSITIVE_DECODE |
+                                CM_RESOURCE_PORT_10_BIT_DECODE;
+        IoDescriptor[1].u.Port.Length = 12;
+        IoDescriptor[1].u.Port.Alignment = 1;
+        IoDescriptor[1].u.Port.MinimumAddress.QuadPart = 0x3B0;
+        IoDescriptor[1].u.Port.MaximumAddress.QuadPart = 0x3BB;
+
+        /* And finally the VGA registers at 0x3C0 */
         IoDescriptor[2].Type = CmResourceTypePort;
         IoDescriptor[2].Flags = CM_RESOURCE_PORT_POSITIVE_DECODE |
                                 CM_RESOURCE_PORT_10_BIT_DECODE;
-        IoDescriptor[2].u.Port.Length = 12;
+        IoDescriptor[2].u.Port.Length = 32;
         IoDescriptor[2].u.Port.Alignment = 1;
-        IoDescriptor[2].u.Port.MinimumAddress.QuadPart = 0x3B0;
-        IoDescriptor[2].u.Port.MaximumAddress.QuadPart = 0x3BB;
-
-        /* And finally the VGA registers at 0x3C0 */
-        IoDescriptor[3].Type = CmResourceTypePort;
-        IoDescriptor[3].Flags = CM_RESOURCE_PORT_POSITIVE_DECODE |
-                                CM_RESOURCE_PORT_10_BIT_DECODE;
-        IoDescriptor[3].u.Port.Length = 32;
-        IoDescriptor[3].u.Port.Alignment = 1;
-        IoDescriptor[3].u.Port.MinimumAddress.QuadPart = 0x3C0;
-        IoDescriptor[3].u.Port.MaximumAddress.QuadPart = 0x3DF;
+        IoDescriptor[2].u.Port.MinimumAddress.QuadPart = 0x3C0;
+        IoDescriptor[2].u.Port.MaximumAddress.QuadPart = 0x3DF;
     }
 }
 
