@@ -2891,7 +2891,7 @@ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
 
     *ppv = NULL;
 
-    if (iImageList < -1 || iImageList > SHIL_LAST + 1)
+    if (iImageList < -1 || iImageList > SHIL_JUMBO + 1)
         return E_INVALIDARG;
 
     /* This also initializes the icon cache */
@@ -2899,9 +2899,7 @@ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
 
     switch (iImageList)
     {
-        case -1:
-            hNew = ShellHiddenLargeIconList;
-            break;
+        case -1: /* Shares the large list on Windows */
         case SHIL_LARGE:
             hNew = hLarge;
             break;
@@ -2909,7 +2907,7 @@ HRESULT WINAPI SHGetImageList(int iImageList, REFIID riid, void **ppv)
         case SHIL_SYSSMALL:
             hNew = hSmall;
             break;
-        case SHIL_LAST + 1:
+        case SHIL_JUMBO + 1:
             hNew = ShellHiddenSmallIconList;
             break;
         default:

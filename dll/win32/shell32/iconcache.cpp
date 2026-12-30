@@ -27,7 +27,6 @@ static HDPA        sic_hdpa = 0;
 
 static HIMAGELIST ShellSmallIconList;
 static HIMAGELIST ShellBigIconList;
-HIMAGELIST ShellHiddenLargeIconList; /* SHGetImageList(-1) */
 HIMAGELIST ShellHiddenSmallIconList; /* SHGetImageList(SHIL_JUMBO+1) */
 INT ShellSmallIconSize = 0;
 INT ShellLargeIconSize = 0;
@@ -358,7 +357,7 @@ fail:
 static INT SIC_IconAppend (LPCWSTR sSourceFile, INT dwSourceIndex, HICON hSmallIcon, HICON hBigIcon, DWORD dwFlags)
 {
     LPSIC_ENTRY lpsice;
-    INT ret, index, index1, index2, index3, indexDPA;
+    INT ret, index, index1, index2, indexDPA;
     WCHAR path[MAX_PATH];
     TRACE("%s %i %p %p\n", debugstr_w(sSourceFile), dwSourceIndex, hSmallIcon ,hBigIcon);
 
@@ -381,26 +380,24 @@ static INT SIC_IconAppend (LPCWSTR sSourceFile, INT dwSourceIndex, HICON hSmallI
         goto leave;
     }
 
-    index = ImageList_AddIcon (ShellSmallIconList, hSmallIcon);
-    index1= ImageList_AddIcon (ShellBigIconList, hBigIcon);
-    index2 = ImageList_AddIcon(ShellHiddenLargeIconList, hBigIcon);
-    index3 = ImageList_AddIcon(ShellHiddenSmallIconList, hSmallIcon);
+    index  = ImageList_AddIcon(ShellSmallIconList, hSmallIcon);
+    index1 = ImageList_AddIcon(ShellBigIconList, hBigIcon);
+    index2 = ImageList_AddIcon(ShellHiddenSmallIconList, hSmallIcon);
 
     /* Something went wrong when allocating a new image in the list. Abort. */
-    if (index == -1 || index1 == -1 || index2 == -1 || index3 == -1)
+    if (index == -1 || index1 == -1 || index2 == -1)
     {
-        WARN("Failed to add the icon: 0x%x, 0x%x, 0x%x, 0x%x\n", index, index1, index2, index3);
+        WARN("Failed to add the icon: 0x%x, 0x%x, 0x%x\n", index, index1, index2);
         if (index != -1) ImageList_Remove(ShellSmallIconList, index);
         if (index1 != -1) ImageList_Remove(ShellBigIconList, index1);
-        if (index2 != -1) ImageList_Remove(ShellHiddenLargeIconList, index2);
-        if (index3 != -1) ImageList_Remove(ShellHiddenSmallIconList, index3);
+        if (index2 != -1) ImageList_Remove(ShellHiddenSmallIconList, index2);
         ret = INVALID_INDEX;
         goto leave;
     }
 
-    if (index != index1 || index != index2 || index != index3)
+    if (index != index1 || index != index2)
     {
-        FIXME("iconlists out of sync 0x%x 0x%x 0x%x 0x%x\n", index, index1, index2, index3);
+        FIXME("iconlists out of sync 0x%x 0x%x 0x%x\n", index, index1, index2);
         /* What to do ???? */
     }
     lpsice->dwListIndex = index;
@@ -571,14 +568,6 @@ BOOL SIC_Initialize(void)
         goto end;
     }
 
-    ShellHiddenLargeIconList = ImageList_Create(ShellLargeIconSize, ShellLargeIconSize,
-                                                ilMask, 100, 100);
-    if (!ShellHiddenLargeIconList)
-    {
-        ERR("Failed to create the hidden large icon list.\n");
-        goto end;
-    }
-
     /* Windows uses 12px when small icons are 16px */
     nHiddenSmallSize = MulDiv(ShellSmallIconSize, 3, 4);
     ShellHiddenSmallIconList = ImageList_Create(nHiddenSmallSize, nHiddenSmallSize,
@@ -633,12 +622,10 @@ end:
         if(sic_hdpa) DPA_Destroy(sic_hdpa);
         if(ShellSmallIconList) ImageList_Destroy(ShellSmallIconList);
         if(ShellBigIconList) ImageList_Destroy(ShellBigIconList);
-        if(ShellHiddenLargeIconList) ImageList_Destroy(ShellHiddenLargeIconList);
         if(ShellHiddenSmallIconList) ImageList_Destroy(ShellHiddenSmallIconList);
         sic_hdpa = NULL;
         ShellSmallIconList = NULL;
         ShellBigIconList = NULL;
-        ShellHiddenLargeIconList = NULL;
         ShellHiddenSmallIconList = NULL;
     }
 
@@ -672,8 +659,6 @@ void SIC_Destroy(void)
     ShellSmallIconList = 0;
     ImageList_Destroy(ShellBigIconList);
     ShellBigIconList = 0;
-    ImageList_Destroy(ShellHiddenLargeIconList);
-    ShellHiddenLargeIconList = NULL;
     ImageList_Destroy(ShellHiddenSmallIconList);
     ShellHiddenSmallIconList = NULL;
 
