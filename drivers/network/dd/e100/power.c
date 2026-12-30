@@ -277,8 +277,8 @@ EeRemoveWakeUpPattern(
     _In_ PE100_ADAPTER Adapter,
     _In_ PNDIS_PM_PACKET_PATTERN PmPattern)
 {
-    PLIST_ENTRY Entry;
     ULONG MaskSize, FilterSize, Signature;
+    PLIST_ENTRY Entry;
 
     MaskSize = min(PmPattern->MaskSize, FXP_WOL_FILTER_MASKS * sizeof(ULONG));
 

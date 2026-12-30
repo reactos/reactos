@@ -1158,7 +1158,7 @@ EeFreeAdapter(
         NdisFreeSpinLock(&Adapter->ReceiveLock);
     }
 
-    NdisFreeMemory(Adapter->AdapterOriginal, sizeof(*Adapter), 0);
+    NdisFreeMemory(Adapter->AdapterOriginal, Adapter->AdapterSize, 0);
 }
 
 CODE_SEG("PAGE")

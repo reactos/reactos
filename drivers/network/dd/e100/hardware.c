@@ -904,9 +904,10 @@ EeSetupAdapter(
     PAGED_CODE();
 
     Adapter->HardError = FALSE;
+    Adapter->CommandUnitActive = FALSE;
     Adapter->TxTimeOut = 0;
     Adapter->ReceiverUnitIdleTicks = 0;
-    Adapter->CommandUnitActive = FALSE;
+    Adapter->MediaTick = 0;
     Adapter->CurrentMedia = E100_MEDIA_NONE;
 
     EeInitTxRing(Adapter);

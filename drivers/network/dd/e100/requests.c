@@ -776,6 +776,8 @@ MiniportSetInformation(
                 break;
             }
 
+            *BytesRead = sizeof(*PmPattern);
+
             if (Oid == OID_PNP_ADD_WAKE_UP_PATTERN)
                 Status = EeAddWakeUpPattern(Adapter, PmPattern);
             else
