@@ -373,10 +373,10 @@ ROSDATA VSC_LPWSTR extended_key_names[] = {
   { 0x51, L"Bild-Nach-Unten" },
   { 0x52, L"Einfg" },
   { 0x53, L"Entf" },
-  { 0x54, L"<ReactOS>" },
+  { 0x54, L"Windows" },
   { 0x56, L"Hilfe" },
-  { 0x5b, L"Linke <ReactOS>" },
-  { 0x5c, L"Rechte <ReactOS>" },
+  { 0x5b, L"Linke Windows" },
+  { 0x5c, L"Rechte Windows" },
   { 0x5d, L"Application" },
   { 0, NULL },
 };
