@@ -10278,11 +10278,10 @@ static LRESULT LISTVIEW_KeyDown(LISTVIEW_INFO *infoPtr, INT nVirtualKey, LONG lK
         {
             /* LVN_ITEMACTIVATE receivers expect a full NMITEMACTIVATE, not just NMHDR */
             LVHITTESTINFO ht = { { 0 } };
-            HWND hwnd = infoPtr->hwndSelf;
-
             ht.iItem = infoPtr->nFocusedItem;
             notify_itemactivate(infoPtr, &ht);
-            if (!IsWindow(hwnd)) return 0;
+            if (!IsWindow(hwndSelf))
+                return 0;
         }
 #else
         if (!notify(infoPtr, LVN_ITEMACTIVATE)) return 0;
