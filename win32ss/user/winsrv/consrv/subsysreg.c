@@ -238,16 +238,10 @@ CSR_API(SrvUnregisterConsoleIME)
     {
         Console->hWndConsoleIME = NULL;
         Console->dwConsoleIMEThreadId = 0;
-        Status = STATUS_SUCCESS;
-    }
-    else
-    {
-        DPRINT1("Already unregistered console IME\n");
-        Status = STATUS_INVALID_PARAMETER;
     }
 
     ConSrvReleaseConsole(Console, TRUE);
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 /* EOF */
