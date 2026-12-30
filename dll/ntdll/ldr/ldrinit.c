@@ -51,7 +51,11 @@ RTL_BITMAP TlsExpansionBitMap;
 RTL_BITMAP FlsBitMap;
 BOOLEAN LdrpImageHasTls;
 LIST_ENTRY LdrpTlsList;
+LIST_ENTRY LdrpTlsVectorList;
+LIST_ENTRY LdrpTlsVectorToFreeList;
 ULONG LdrpNumberOfTlsEntries;
+ULONG LdrpTlsArrayCapacity;
+#define TLS_ARRAY_RESERVE 8
 ULONG LdrpNumberOfProcessors;
 PVOID NtDllBase;
 extern LARGE_INTEGER RtlpTimeout;
@@ -1284,6 +1288,8 @@ LdrpInitializeTls(VOID)
 
     /* Initialize the TLS List */
     InitializeListHead(&LdrpTlsList);
+    InitializeListHead(&LdrpTlsVectorList);
+    InitializeListHead(&LdrpTlsVectorToFreeList);
 
     /* Loop all the modules */
     ListHead = &NtCurrentPeb()->Ldr->InLoadOrderModuleList;
@@ -1303,8 +1309,7 @@ LdrpInitializeTls(VOID)
         /* Check if we have a directory */
         if (!TlsDirectory) continue;
 
-        /* Check if the image has TLS */
-        if (!LdrpImageHasTls) LdrpImageHasTls = TRUE;
+        LdrpImageHasTls = TRUE;
 
         /* Show debug message */
         if (ShowSnaps)
@@ -1331,8 +1336,35 @@ LdrpInitializeTls(VOID)
         TlsData->TlsDirectory.Characteristics = LdrpNumberOfTlsEntries++;
     }
 
+    /* Reserve room for modules that are loaded later */
+    LdrpTlsArrayCapacity = LdrpNumberOfTlsEntries + TLS_ARRAY_RESERVE;
+
     /* Done setting up TLS, allocate entries */
     return LdrpAllocateTls();
+}
+
+static
+PLDRP_TLS_VECTOR
+LdrpAllocateTlsVector(ULONG Capacity)
+{
+    SIZE_T TlsVectorSize;
+    PLDRP_TLS_VECTOR TlsVector;
+
+    ASSERT(Capacity != 0);
+
+    /* Allocate the vector */
+    TlsVectorSize = FIELD_OFFSET(LDRP_TLS_VECTOR, Array) +
+                    (Capacity * sizeof(PVOID));
+    TlsVector = RtlAllocateHeap(RtlGetProcessHeap(),
+                                HEAP_ZERO_MEMORY,
+                                TlsVectorSize);
+    if (!TlsVector)
+        return NULL;
+
+    /* Link the Teb */
+    TlsVector->Teb = NtCurrentTeb();
+
+    return TlsVector;
 }
 
 NTSTATUS
@@ -1343,19 +1375,20 @@ LdrpAllocateTls(VOID)
     PLIST_ENTRY NextEntry, ListHead;
     PLDRP_TLS_DATA TlsData;
     SIZE_T TlsDataSize, TlsBlockSize;
-    PVOID *TlsVector;
+    PLDRP_TLS_VECTOR TlsVector;
     PVOID TlsBlock;
+    ULONG Index;
 
-    /* Check if we have any entries */
-    if (!LdrpNumberOfTlsEntries)
-        return STATUS_SUCCESS;
+    LdrpEnsureLoaderLockIsHeld();
 
-    /* Allocate the vector array */
-    TlsVector = RtlAllocateHeap(RtlGetProcessHeap(),
-                                    0,
-                                    LdrpNumberOfTlsEntries * sizeof(PVOID));
+    /*
+     * Allocate the vector array. This is needed even without any TLS entries,
+     * so that LdrpUpdateTls can find this thread later.
+     */
+    TlsVector = LdrpAllocateTlsVector(LdrpTlsArrayCapacity);
     if (!TlsVector) return STATUS_NO_MEMORY;
-    Teb->ThreadLocalStoragePointer = TlsVector;
+    InsertTailList(&LdrpTlsVectorList, &TlsVector->ListLink);
+    Teb->ThreadLocalStoragePointer = TlsVector->Array;
 
     /* Loop the TLS Array */
     ListHead = &LdrpTlsList;
@@ -1373,7 +1406,8 @@ LdrpAllocateTls(VOID)
         TlsBlock = RtlAllocateHeap(RtlGetProcessHeap(),
                                    HEAP_ZERO_MEMORY,
                                    TlsBlockSize);
-        TlsVector[TlsData->TlsDirectory.Characteristics] = TlsBlock;
+        Index = TlsData->TlsDirectory.Characteristics;
+        TlsVector->Array[Index] = TlsBlock;
         if (TlsBlock == NULL)
         {
             /* Out of memory */
@@ -1383,16 +1417,16 @@ LdrpAllocateTls(VOID)
         /* Show debug message */
         if (ShowSnaps)
         {
-            DPRINT1("LDR: TlsVector %p Index %lu = %p copied from %x to %p\n",
+            DPRINT1("LDR: TlsVector %p Index %lu = %p copied from %Ix to %p\n",
                     TlsVector,
-                    TlsData->TlsDirectory.Characteristics,
-                    &TlsVector[TlsData->TlsDirectory.Characteristics],
+                    Index,
+                    &TlsVector->Array[Index],
                     TlsData->TlsDirectory.StartAddressOfRawData,
-                    TlsVector[TlsData->TlsDirectory.Characteristics]);
+                    TlsVector->Array[Index]);
         }
 
         /* Copy the data */
-        RtlCopyMemory(TlsVector[TlsData->TlsDirectory.Characteristics],
+        RtlCopyMemory(TlsBlock,
                       (PVOID)TlsData->TlsDirectory.StartAddressOfRawData,
                       TlsDataSize);
     }
@@ -1407,12 +1441,18 @@ LdrpFreeTls(VOID)
 {
     PLIST_ENTRY ListHead, NextEntry;
     PLDRP_TLS_DATA TlsData;
-    PVOID *TlsVector;
+    PLDRP_TLS_VECTOR TlsVector;
     PTEB Teb = NtCurrentTeb();
+    ULONG Index;
 
-    /* Get a pointer to the vector array */
-    TlsVector = Teb->ThreadLocalStoragePointer;
-    if (!TlsVector) return;
+    LdrpEnsureLoaderLockIsHeld();
+
+    /* Get a pointer to the vector */
+    if (!Teb->ThreadLocalStoragePointer) return;
+    TlsVector = CONTAINING_RECORD(Teb->ThreadLocalStoragePointer,
+                                  LDRP_TLS_VECTOR,
+                                  Array);
+    ASSERT(TlsVector->Teb == Teb);
 
     /* Loop through it */
     ListHead = &LdrpTlsList;
@@ -1423,15 +1463,17 @@ LdrpFreeTls(VOID)
         NextEntry = NextEntry->Flink;
 
         /* Free each entry */
-        if (TlsVector[TlsData->TlsDirectory.Characteristics])
+        Index = TlsData->TlsDirectory.Characteristics;
+        if (TlsVector->Array[Index])
         {
             RtlFreeHeap(RtlGetProcessHeap(),
                         0,
-                        TlsVector[TlsData->TlsDirectory.Characteristics]);
+                        TlsVector->Array[Index]);
         }
     }
 
-    /* Free the array itself */
+    /* Free the vector itself */
+    RemoveEntryList(&TlsVector->ListLink);
     RtlFreeHeap(RtlGetProcessHeap(),
                 0,
                 TlsVector);
