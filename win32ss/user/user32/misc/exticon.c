@@ -848,8 +848,8 @@ static UINT ICO_ExtractIconExW(
 	      RetPtr[i]=0;
 	      continue;
 	    }
-#ifdef __REACTOS__
-        if (cx2 && cy2 && nIcons % 2 == 0 && i % 2 != 0)
+#if defined(__REACTOS__) && !defined(_WIN64) // Fall back to old behavior if AMD64
+        if (cx2 && cy2 && (i & 1))
         {
             /* Handling pair of icons */
             RetPtr[i] = CreateIconFromResourceEx(idata, idataent->Size, TRUE, 0x00030000, cx2, cy2, flags);
