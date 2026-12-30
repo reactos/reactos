@@ -175,10 +175,10 @@ CSR_API(SrvRegisterConsoleIME)
 {
     NTSTATUS Status;
     PCONSRV_CONSOLE Console;
-    PCONSOLE_REGISTERCONSOLEIME RegisterIMERequest =
-        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.RegisterConsoleIME;
     PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrGetClientThread()->Process);
     PCONSOLE_PROCESS_DATA Leader;
+    PCONSOLE_REGISTERCONSOLEIME RegisterIMERequest =
+        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.RegisterConsoleIME;
 
     DPRINT1("SrvRegisterConsoleIME(hWnd=%p, ThreadId=%lu)\n", RegisterIMERequest->hWnd,
             RegisterIMERequest->dwThreadId);
@@ -192,6 +192,7 @@ CSR_API(SrvRegisterConsoleIME)
 
     if (!RegisterIMERequest->hWnd || !RegisterIMERequest->dwThreadId)
     {
+        DPRINT1("Invalid IME request\n");
         ConSrvReleaseConsole(Console, TRUE);
         return STATUS_INVALID_PARAMETER;
     }
@@ -219,10 +220,10 @@ CSR_API(SrvRegisterConsoleIME)
 CSR_API(SrvUnregisterConsoleIME)
 {
     NTSTATUS Status;
-    PCONSOLE_UNREGISTERCONSOLEIME UnregisterIMERequest =
-        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.UnregisterConsoleIME;
     PCONSRV_CONSOLE Console;
     PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrGetClientThread()->Process);
+    PCONSOLE_UNREGISTERCONSOLEIME UnregisterIMERequest =
+        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.UnregisterConsoleIME;
 
     DPRINT1("SrvUnregisterConsoleIME(ThreadId=%lu)\n", UnregisterIMERequest->dwThreadId);
 
@@ -233,7 +234,7 @@ CSR_API(SrvUnregisterConsoleIME)
         return Status;
     }
 
-    if (Console->dwConsoleIMEThreadId != 0 &&
+    if (Console->dwConsoleIMEThreadId &&
         Console->dwConsoleIMEThreadId == UnregisterIMERequest->dwThreadId)
     {
         Console->hWndConsoleIME = NULL;
