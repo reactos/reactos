@@ -82,7 +82,7 @@ Cardbus_SaveCurrentSettings(IN PPCI_CONFIGURATOR_CONTEXT Context)
     if (Current->u.type2.BridgeControl & PCI_ENABLE_BRIDGE_VGA)
     {
         PdoExtension->Dependent.type1.VgaBitSet = TRUE;
-        PdoExtension->AdditionalResourceCount = 4;
+        PdoExtension->AdditionalResourceCount = 3;
     }
 }
 
