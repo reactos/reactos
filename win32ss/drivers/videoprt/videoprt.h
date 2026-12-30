@@ -52,8 +52,6 @@ typedef struct _VIDEO_PORT_ADDRESS_MAPPING
    UINT MappingCount;
 } VIDEO_PORT_ADDRESS_MAPPING, *PVIDEO_PORT_ADDRESS_MAPPING;
 
-struct _VIDEO_PORT_AGP_VIRTUAL_MAPPING;
-
 typedef struct _VIDEO_PORT_AGP_MAPPING
 {
    ULONG NumberOfPages;
@@ -125,8 +123,12 @@ typedef struct _VIDEO_PORT_DEVICE_EXTENSTION
         ULONG PeripheralNumber;
     } EnumDevice;
 
-    CHAR POINTER_ALIGNMENT MiniPortDeviceExtension[1];
+    CHAR POINTER_ALIGNMENT MiniPortDeviceExtension[ANYSIZE_ARRAY];
 } VIDEO_PORT_DEVICE_EXTENSION, *PVIDEO_PORT_DEVICE_EXTENSION;
+
+#define VIDEO_PORT_GET_DEVICE_EXTENSION(MiniportExtension) \
+   CONTAINING_RECORD((MiniportExtension), \
+                     VIDEO_PORT_DEVICE_EXTENSION, MiniPortDeviceExtension)
 
 typedef struct _VIDEO_PORT_CHILD_EXTENSION
 {
@@ -143,20 +145,12 @@ typedef struct _VIDEO_PORT_CHILD_EXTENSION
 
     LIST_ENTRY ListEntry;
 
-    CHAR ChildDeviceExtension[1];
+    CHAR POINTER_ALIGNMENT ChildDeviceExtension[ANYSIZE_ARRAY];
 } VIDEO_PORT_CHILD_EXTENSION, *PVIDEO_PORT_CHILD_EXTENSION;
 
 #define VIDEO_PORT_GET_CHILD_EXTENSION(MiniportExtension) \
-   CONTAINING_RECORD( \
-       MiniportExtension, \
-       VIDEO_PORT_CHILD_EXTENSION, \
-       ChildDeviceExtension)
-
-#define VIDEO_PORT_GET_DEVICE_EXTENSION(MiniportExtension) \
-   CONTAINING_RECORD( \
-      MiniportExtension, \
-      VIDEO_PORT_DEVICE_EXTENSION, \
-      MiniPortDeviceExtension)
+   CONTAINING_RECORD((MiniportExtension), \
+                     VIDEO_PORT_CHILD_EXTENSION, ChildDeviceExtension)
 
 typedef struct _VIDEO_PORT_EVENT
 {
