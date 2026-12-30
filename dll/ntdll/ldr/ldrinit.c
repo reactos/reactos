@@ -1342,8 +1342,9 @@ LdrpAllocateTls(VOID)
     PTEB Teb = NtCurrentTeb();
     PLIST_ENTRY NextEntry, ListHead;
     PLDRP_TLS_DATA TlsData;
-    SIZE_T TlsDataSize;
+    SIZE_T TlsDataSize, TlsBlockSize;
     PVOID *TlsVector;
+    PVOID TlsBlock;
 
     /* Check if we have any entries */
     if (!LdrpNumberOfTlsEntries)
@@ -1365,13 +1366,15 @@ LdrpAllocateTls(VOID)
         TlsData = CONTAINING_RECORD(NextEntry, LDRP_TLS_DATA, TlsLinks);
         NextEntry = NextEntry->Flink;
 
-        /* Allocate this vector */
+        /* Allocate this block */
         TlsDataSize = TlsData->TlsDirectory.EndAddressOfRawData -
                       TlsData->TlsDirectory.StartAddressOfRawData;
-        TlsVector[TlsData->TlsDirectory.Characteristics] = RtlAllocateHeap(RtlGetProcessHeap(),
-                                                                           0,
-                                                                           TlsDataSize);
-        if (!TlsVector[TlsData->TlsDirectory.Characteristics])
+        TlsBlockSize = TlsDataSize +  TlsData->TlsDirectory.SizeOfZeroFill;
+        TlsBlock = RtlAllocateHeap(RtlGetProcessHeap(),
+                                   HEAP_ZERO_MEMORY,
+                                   TlsBlockSize);
+        TlsVector[TlsData->TlsDirectory.Characteristics] = TlsBlock;
+        if (TlsBlock == NULL)
         {
             /* Out of memory */
             return STATUS_NO_MEMORY;
