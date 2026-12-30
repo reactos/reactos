@@ -173,15 +173,81 @@ CSR_API(SrvSetConsoleOS2OemFormat)
 /* API_NUMBER: ConsolepRegisterConsoleIME */
 CSR_API(SrvRegisterConsoleIME)
 {
-    DPRINT1("%s not yet implemented\n", __FUNCTION__);
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+    PCONSRV_CONSOLE Console;
+    PCONSOLE_REGISTERCONSOLEIME RegisterIMERequest =
+        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.RegisterConsoleIME;
+    PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrGetClientThread()->Process);
+    PCONSOLE_PROCESS_DATA Leader;
+
+    DPRINT1("SrvRegisterConsoleIME(hWnd=%p, ThreadId=%lu)\n", RegisterIMERequest->hWnd,
+            RegisterIMERequest->dwThreadId);
+
+    Status = ConSrvGetConsole(ProcessData, &Console, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("ConSrvGetConsole failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    if (!RegisterIMERequest->hWnd || !RegisterIMERequest->dwThreadId)
+    {
+        ConSrvReleaseConsole(Console, TRUE);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Console->hWndConsoleIME       = RegisterIMERequest->hWnd;
+    Console->dwConsoleIMEThreadId = RegisterIMERequest->dwThreadId;
+
+    Leader = ConSrvGetConsoleLeaderProcess(Console);
+    if (Leader && Leader->Process)
+    {
+        RegisterIMERequest->dwAttachToThreadId =
+            HandleToUlong(Leader->Process->ClientId.UniqueThread);
+    }
+    else
+    {
+        RegisterIMERequest->dwAttachToThreadId =
+            HandleToUlong(CsrGetClientThread()->ClientId.UniqueThread);
+    }
+
+    ConSrvReleaseConsole(Console, TRUE);
+    return STATUS_SUCCESS;
 }
 
 /* API_NUMBER: ConsolepUnregisterConsoleIME */
 CSR_API(SrvUnregisterConsoleIME)
 {
-    DPRINT1("%s not yet implemented\n", __FUNCTION__);
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+    PCONSOLE_UNREGISTERCONSOLEIME UnregisterIMERequest =
+        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.UnregisterConsoleIME;
+    PCONSRV_CONSOLE Console;
+    PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrGetClientThread()->Process);
+
+    DPRINT1("SrvUnregisterConsoleIME(ThreadId=%lu)\n", UnregisterIMERequest->dwThreadId);
+
+    Status = ConSrvGetConsole(ProcessData, &Console, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("ConSrvGetConsole failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    if (Console->dwConsoleIMEThreadId != 0 &&
+        Console->dwConsoleIMEThreadId == UnregisterIMERequest->dwThreadId)
+    {
+        Console->hWndConsoleIME = NULL;
+        Console->dwConsoleIMEThreadId = 0;
+        Status = STATUS_SUCCESS;
+    }
+    else
+    {
+        DPRINT1("Already unregistered console IME\n");
+        Status = STATUS_INVALID_PARAMETER;
+    }
+
+    ConSrvReleaseConsole(Console, TRUE);
+    return Status;
 }
 
 /* EOF */
