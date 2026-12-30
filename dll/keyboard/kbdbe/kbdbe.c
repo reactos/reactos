@@ -357,9 +357,10 @@ ROSDATA VSC_LPWSTR extended_key_names[] = {
   { 0x52, L"Insert" },
   { 0x53, L"Delete" },
   { 0x54, L"<ReactOS>" },
-  { 0x55, L"Help" },
-  { 0x56, L"Left Windows" },
-  { 0x5b, L"Right Windows" },
+  { 0x56, L"Help" },
+  { 0x5b, L"Left Windows" },
+  { 0x5c, L"Right Windows" },
+  { 0x5d, L"Application" },
   { 0, NULL },
 };
 
