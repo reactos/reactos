@@ -1512,7 +1512,7 @@ BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, PWSTR pszPath, DWORD c
     TRACE_(shell)("(pidl=%p,%p,%lu,%x)\n", pidl, pszPath, cchPath, uOpts);
     pdump(pidl);
 
-    if (uOpts != GPFIDL_DEFAULT)
+    if (uOpts != GPFIDL_DEFAULT && uOpts != GPFIDL_ALTNAME)
         FIXME("Unsupported flags %x\n", uOpts);
 
     *pszPath = '\0';
@@ -1524,16 +1524,24 @@ BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, PWSTR pszPath, DWORD c
 
     dwAttributes = SFGAO_FILESYSTEM;
     hr = IShellFolder_GetAttributesOf(psfFolder, 1, &pidlLast, &dwAttributes);
-    if (FAILED(hr) || !(dwAttributes & SFGAO_FILESYSTEM)) {
+    if (FAILED(hr) || (!(dwAttributes & SFGAO_FILESYSTEM) && uOpts != GPFIDL_UNCPRINTER))
+    {
         IShellFolder_Release(psfFolder);
         return FALSE;
     }
-                
+
     hr = IShellFolder_GetDisplayNameOf(psfFolder, pidlLast, SHGDN_FORPARSING, &strret);
     IShellFolder_Release(psfFolder);
     if (FAILED(hr)) return FALSE;
 
     hr = StrRetToBufW(&strret, pidlLast, pszPath, cchPath);
+    if (SUCCEEDED(hr) && uOpts == GPFIDL_ALTNAME)
+    {
+        WCHAR buf[MAX_PATH];
+        UINT cch = GetShortPathNameW(pszPath, buf, _countof(buf));
+        if (cch && cch < _countof(buf) && cch < cchPath)
+            lstrcpyW(pszPath, buf);
+    }
 
     TRACE_(shell)("-- %s, 0x%08lx\n",debugstr_w(pszPath), hr);
     return SUCCEEDED(hr);
