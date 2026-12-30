@@ -1259,15 +1259,26 @@ KiCheckForSListFault(PKTRAP_FRAME TrapFrame)
         ULARGE_INTEGER SListHeader;
         PVOID ResumeAddress;
 
+#if DBG
+        PUCHAR Instruction = (PUCHAR)TrapFrame->Eip;
         /* Sanity check that the assembly is correct:
            This must be mov ebx, [eax]
-           Followed by cmpxchg8b [ebp] */
-        ASSERT((((UCHAR*)TrapFrame->Eip)[0] == 0x8B) &&
-               (((UCHAR*)TrapFrame->Eip)[1] == 0x18) &&
-               (((UCHAR*)TrapFrame->Eip)[2] == 0x0F) &&
-               (((UCHAR*)TrapFrame->Eip)[3] == 0xC7) &&
-               (((UCHAR*)TrapFrame->Eip)[4] == 0x4D) &&
-               (((UCHAR*)TrapFrame->Eip)[5] == 0x00));
+           Followed by [lock] cmpxchg8b [ebp] */
+        ASSERT(Instruction[0] == 0x8B && Instruction[1] == 0x18);
+        Instruction += 2;
+#ifndef CONFIG_SMP
+        /* The UP kernel omits the LOCK prefix */
+        if (TrapFrame->Eip == (ULONG_PTR)KeUserPopEntrySListFault)
+#endif
+        {
+            ASSERT(*Instruction == 0xF0);
+            Instruction += 1;
+        }
+        ASSERT(Instruction[0] == 0x0F &&
+               Instruction[1] == 0xC7 &&
+               Instruction[2] == 0x4D &&
+               Instruction[3] == 0x00);
+#endif
 
         /* Check if this is a user fault */
         if (TrapFrame->Eip == (ULONG_PTR)KeUserPopEntrySListFault)
