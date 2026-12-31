@@ -217,10 +217,10 @@ GenFbVmpSetupCurrentMode(
     VideoMode->NumberOfPlanes = 1;
     VideoMode->BitsPerPlane = VideoData->BitsPerPixel / VideoMode->NumberOfPlanes;
 
-    /* Video frequency in Hertz */
+    /* Video frequency in Hertz - Default to 60Hz if invalid */
     VideoMode->Frequency = VideoData->VideoClock;
-    if (VideoMode->Frequency == 0) // or 1 ?
-        VideoMode->Frequency = 60; // Default value.
+    if (VideoMode->Frequency == 0)
+        VideoMode->Frequency = 60;
 
     /* Use metrics from the monitor, if any */
     VideoMode->XMillimeter = MonitorData->HorizontalScreenSize;
@@ -229,8 +229,6 @@ GenFbVmpSetupCurrentMode(
     {
         /* Assume 96 DPI and 25.4 millimeters per inch, round to nearest */
         static const ULONG dpi = 96;
-        // VideoMode->XMillimeter = VideoData->ScreenWidth  * 254 / 960;
-        // VideoMode->YMillimeter = VideoData->ScreenHeight * 254 / 960;
         VideoMode->XMillimeter = ((ULONGLONG)VideoData->ScreenWidth  * 254 + (dpi * 5)) / (dpi * 10);
         VideoMode->YMillimeter = ((ULONGLONG)VideoData->ScreenHeight * 254 + (dpi * 5)) / (dpi * 10);
     }
@@ -264,7 +262,6 @@ GenFbVmpSetupCurrentMode(
                     break;
                 default:
                     /* Unsupported BPP */
-                    UNIMPLEMENTED;
                     DPRINT1("BitsPerPixel %d not implemented\n", VideoData->BitsPerPixel);
                     VideoMode->RedMask   = 0;
                     VideoMode->GreenMask = 0;
@@ -395,7 +392,10 @@ GenFbVmpSetupCurrentMode(
  * - ERROR_DEV_NOT_EXIST if we did not find the device.
  * - ERROR_INVALID_PARAMETER otherwise.
  **/
-static VP_STATUS
+#if (DRIVER_MODE & DRIVER_LEGACY)
+static
+#endif
+VP_STATUS
 NTAPI
 GenFbGetDeviceDataCallback(
     _In_ PVOID HwDeviceExtension,
@@ -1557,8 +1557,8 @@ DriverEntry(
     /* Set up the initialization data structure; support older NT versions */
     VideoPortZeroMemory(&VideoInitData, sizeof(VideoInitData));
 
-    if ((OsMajorVersion < 3) || // Windows NT 3.1
-        (OsMajorVersion == 3) && (OsMinorVersion < 5))
+    if ( (OsMajorVersion < 3) || // Windows NT 3.1
+        ((OsMajorVersion == 3) && (OsMinorVersion < 5)) )
     {
         // RTL_SIZEOF_THROUGH_FIELD(VIDEO_HW_INITIALIZATION_DATA, StartingDeviceNumber);
         VideoInitData.HwInitDataSize = FIELD_OFFSET(VIDEO_HW_INITIALIZATION_DATA, HwResetHw);
@@ -1567,8 +1567,8 @@ DriverEntry(
     {
         VideoInitData.HwInitDataSize = RTL_SIZEOF_THROUGH_FIELD(VIDEO_HW_INITIALIZATION_DATA, HwTimer);
     }
-    else if ((OsMajorVersion == 3) && (OsMinorVersion > 5) || // Windows NT 3.51
-             (OsMajorVersion == 4)) // Windows NT 4.x
+    else if (((OsMajorVersion == 3) && (OsMinorVersion > 5)) || // Windows NT 3.51
+              (OsMajorVersion == 4)) // Windows NT 4.x
     {
         VideoInitData.HwInitDataSize = SIZE_OF_NT4_VIDEO_HW_INITIALIZATION_DATA;
     }
@@ -1585,12 +1585,10 @@ DriverEntry(
     }
 
     VideoInitData.HwInitialize = GenFbVmpInitialize;
-    // VideoInitData.HwInterrupt = NULL;
     VideoInitData.HwStartIO = GenFbVmpStartIO;
     VideoInitData.HwDeviceExtensionSize = sizeof(GENFB_DEVICE_EXTENSION);
     // VideoInitData.HwResetHw = NULL; // TODO
     // VideoInitData.HwTimer = NULL;
-    // VideoInitData.HwStartDma = NULL;
 
     /* Start with parameters for Device0 */
     VideoInitData.StartingDeviceNumber = 0;
