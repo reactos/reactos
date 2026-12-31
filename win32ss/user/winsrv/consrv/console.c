@@ -1544,6 +1544,17 @@ CON_API_NOCONSOLE(SrvAllocConsole,
     ProcessData->PropRoutine = AllocConsoleRequest->PropRoutine;
     ProcessData->CtrlRoutine = AllocConsoleRequest->CtrlRoutine;
 
+    /* Launch Console IME only for CJK (East-Asian) codepages */
+    if (ProcessData->ImeRoutine && IsCJKCodePage(ConsoleInitInfo.ConsoleStartInfo->uCodePage))
+    {
+        HANDLE hThread = CreateRemoteThread(ProcessData->Process->ProcessHandle, NULL, 0,
+                                            ProcessData->ImeRoutine, NULL, 0, NULL);
+        if (hThread)
+            CloseHandle(hThread);
+        else
+            DPRINT1("Failed to start ConsoleIMERoutine: 0x%08lx\n", RtlGetLastNtStatus());
+    }
+
     return STATUS_SUCCESS;
 }
 
