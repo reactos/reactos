@@ -80,6 +80,28 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
         return;
     }
 
+    if (Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
+    {
+        switch (msg->message)
+        {
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+            case WM_CHAR:
+            case WM_DEADCHAR:
+            case WM_SYSKEYDOWN:
+            case WM_SYSKEYUP:
+            case WM_SYSCHAR:
+            case WM_SYSDEADCHAR:
+                PostMessageW(Console->hWndConsoleIME,
+                             msg->message + 0x800, /* WM_ROUTE */
+                             msg->wParam,
+                             msg->lParam);
+                return;
+            default:
+                break;
+        }
+    }
+
     VirtualScanCode = HIWORD(msg->lParam) & 0xFF;
     Down = msg->message == WM_KEYDOWN || msg->message == WM_CHAR ||
            msg->message == WM_SYSKEYDOWN || msg->message == WM_SYSCHAR;
