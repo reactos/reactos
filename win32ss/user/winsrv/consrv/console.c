@@ -829,13 +829,13 @@ ConSrvDeleteConsole(PCONSRV_CONSOLE Console)
 
     if (Console->hWndConsoleIME)
     {
-        HANDLE hConsole = NULL;
-        PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
-        if (Leader)
-            hConsole = Leader->ConsoleHandle;
-
         if (IsWindow(Console->hWndConsoleIME))
         {
+            HANDLE hConsole = NULL;
+            PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
+            if (Leader)
+                hConsole = Leader->ConsoleHandle;
+
             PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT, (WPARAM)hConsole, 0);
             PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
         }
