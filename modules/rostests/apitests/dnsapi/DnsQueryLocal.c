@@ -2,7 +2,7 @@
  * PROJECT:     ReactOS API Tests
  * LICENSE:     GPL-2.0-or-later
  * PURPOSE:     Check cached DNS replies against the requested record type
- * COPYRIGHT:   See COPYING in the top level directory
+ * COPYRIGHT:   Copyright 2026 YourName <your_email@reactos.org>
  */
 
 #include <winsock2.h>
