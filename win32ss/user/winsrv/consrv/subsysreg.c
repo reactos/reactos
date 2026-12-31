@@ -239,6 +239,7 @@ CSR_API(SrvUnregisterConsoleIME)
     {
         Console->hWndConsoleIME = NULL;
         Console->dwConsoleIMEThreadId = 0;
+        Console->bConsoleIMEInitialized = FALSE;
     }
 
     ConSrvReleaseConsole(Console, TRUE);

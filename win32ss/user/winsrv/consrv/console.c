@@ -208,7 +208,6 @@ RemoveConsole(IN PCONSOLE Console)
 }
 #endif
 
-
 /* PRIVATE FUNCTIONS **********************************************************/
 
 // Adapted from reactos/lib/rtl/unicode.c, RtlCreateUnicodeString line 2180
@@ -830,8 +829,16 @@ ConSrvDeleteConsole(PCONSRV_CONSOLE Console)
 
     if (Console->hWndConsoleIME)
     {
+        HANDLE hConsole = NULL;
+        PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
+        if (Leader)
+            hConsole = Leader->ConsoleHandle;
+
         if (IsWindow(Console->hWndConsoleIME))
+        {
+            PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT, (WPARAM)hConsole, 0);
             PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
+        }
 
         Console->hWndConsoleIME = NULL;
         Console->dwConsoleIMEThreadId = 0;
@@ -1485,6 +1492,38 @@ ConSrvSetConsoleProcessFocus(IN PCONSRV_CONSOLE Console,
     return STATUS_SUCCESS;
 }
 
+static HANDLE
+ConSrvGetConsoleHandleForIME(PCONSRV_CONSOLE Console)
+{
+    PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
+    return Leader ? Leader->ConsoleHandle : NULL;
+}
+
+VOID
+ConSrvNotifyConsoleIMEScreenSize(PCONSRV_CONSOLE Console, COORD Size)
+{
+    HANDLE hConsole;
+
+    if (!Console->hWndConsoleIME || !IsWindow(Console->hWndConsoleIME))
+        return;
+
+    hConsole = ConSrvGetConsoleHandleForIME(Console);
+    PostMessageW(Console->hWndConsoleIME, WM_USER_SETSCREENSIZE,
+                 (WPARAM)hConsole, MAKELPARAM(Size.X, Size.Y));
+}
+
+VOID
+ConSrvNotifyConsoleIMECodePage(PCONSRV_CONSOLE Console, BOOL bOutput, UINT CodePage)
+{
+    HANDLE hConsole;
+
+    if (!Console->hWndConsoleIME || !IsWindow(Console->hWndConsoleIME))
+        return;
+
+    hConsole = ConSrvGetConsoleHandleForIME(Console);
+    PostMessageW(Console->hWndConsoleIME, WM_USER_SETCODEPAGE,
+                 (WPARAM)hConsole, MAKELPARAM(bOutput ? TRUE : FALSE, CodePage));
+}
 
 /* PUBLIC SERVER APIS *********************************************************/
 
@@ -1914,12 +1953,20 @@ ConDrvSetConsoleCP(IN PCONSOLE Console,
 CON_API(SrvSetConsoleCP,
         CONSOLE_SETINPUTOUTPUTCP, SetConsoleCPRequest)
 {
+    NTSTATUS Status;
+
     DPRINT("SrvSetConsoleCP, setting %s Code Page\n",
             SetConsoleCPRequest->OutputCP ? "Output" : "Input");
 
-    return ConDrvSetConsoleCP((PCONSOLE)Console,
-                              SetConsoleCPRequest->CodePage,
-                              SetConsoleCPRequest->OutputCP);
+    Status = ConDrvSetConsoleCP((PCONSOLE)Console, SetConsoleCPRequest->CodePage,
+                                SetConsoleCPRequest->OutputCP);
+    if (NT_SUCCESS(Status))
+    {
+        ConSrvNotifyConsoleIMECodePage(Console, SetConsoleCPRequest->OutputCP,
+                                       SetConsoleCPRequest->CodePage);
+    }
+
+    return Status;
 }
 
 /* API_NUMBER: ConsolepGetProcessList */

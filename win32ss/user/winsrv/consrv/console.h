@@ -52,3 +52,6 @@ NTSTATUS
 ConSrvConsoleCtrlEventTimeout(IN ULONG CtrlEvent,
                               IN PCONSOLE_PROCESS_DATA ProcessData,
                               IN ULONG Timeout);
+
+VOID ConSrvNotifyConsoleIMEScreenSize(PCONSRV_CONSOLE Console, COORD Size);
+VOID ConSrvNotifyConsoleIMECodePage(PCONSRV_CONSOLE Console, BOOL bOutput, UINT CodePage);

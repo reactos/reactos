@@ -789,8 +789,23 @@ OnFocus(PGUI_CONSOLE_DATA GuiData, BOOL SetFocus)
 
         if (SetFocus)
         {
-            PostMessageW(Console->hWndConsoleIME, WM_USER_INIT, (WPARAM)hConsole,
-                         (LPARAM)GuiData->hWindow);
+            if (!Console->bConsoleIMEInitialized) /* Console IME not initialized yet? */
+            {
+                PostMessageW(Console->hWndConsoleIME, WM_USER_INIT,
+                             (WPARAM)hConsole, (LPARAM)GuiData->hWindow);
+                Console->bConsoleIMEInitialized = TRUE;
+
+                if (GuiData->ActiveBuffer)
+                {
+                    PostMessageW(Console->hWndConsoleIME, WM_USER_SETSCREENSIZE, (WPARAM)hConsole,
+                                 MAKELPARAM(GuiData->ActiveBuffer->ViewSize.X,
+                                            GuiData->ActiveBuffer->ViewSize.Y));
+                }
+            }
+            else /* Re-focus */
+            {
+                PostMessageW(Console->hWndConsoleIME, WM_USER_SETIMESTATE, (WPARAM)hConsole, 0);
+            }
         }
         else
         {
@@ -2206,6 +2221,8 @@ OnSize(PGUI_CONSOLE_DATA GuiData, WPARAM wParam, LPARAM lParam)
         if ((Buff->ScreenBufferSize.Y - Buff->ViewOrigin.Y) < Buff->ViewSize.Y) Buff->ViewOrigin.Y = Buff->ScreenBufferSize.Y - Buff->ViewSize.Y;
         InvalidateRect(GuiData->hWindow, NULL, TRUE);
 
+        ConSrvNotifyConsoleIMEScreenSize(Console, Buff->ViewSize);
+
         GuiData->WindowSizeLock = FALSE;
     }
 
@@ -2663,6 +2680,8 @@ ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
             GuiData->WindowSizeLock = TRUE;
             ResizeConWnd(GuiData, WidthUnit, HeightUnit);
             GuiData->WindowSizeLock = FALSE;
+
+            ConSrvNotifyConsoleIMEScreenSize(Console, Buff->ViewSize);
             break;
         }
 
