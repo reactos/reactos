@@ -780,6 +780,19 @@ OnFocus(PGUI_CONSOLE_DATA GuiData, BOOL SetFocus)
     er.Event.FocusEvent.bSetFocus = SetFocus;
     ConioProcessInputEvent(Console, &er);
 
+    if (Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
+    {
+        if (SetFocus)
+        {
+            PostMessageW(Console->hWndConsoleIME, WM_USER_INIT, (WPARAM)NULL,
+                         (LPARAM)GuiData->hWindow);
+        }
+        else
+        {
+            PostMessageW(Console->hWndConsoleIME, WM_USER_DEACTIVATE, (WPARAM)NULL, 0);
+        }
+    }
+
     LeaveCriticalSection(&Console->Lock);
 
     if (SetFocus)
@@ -2372,25 +2385,37 @@ ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_SYSKEYUP:
         case WM_SYSCHAR:
         case WM_SYSDEADCHAR:
+        /* Messages from conime */
+        case WM_KEYDOWN     + WM_ROUTE:
+        case WM_KEYUP       + WM_ROUTE:
+        case WM_CHAR        + WM_ROUTE:
+        case WM_DEADCHAR    + WM_ROUTE:
+        case WM_SYSKEYDOWN  + WM_ROUTE:
+        case WM_SYSKEYUP    + WM_ROUTE:
+        case WM_SYSCHAR     + WM_ROUTE:
+        case WM_SYSDEADCHAR + WM_ROUTE:
         {
-            /* Detect Alt-Enter presses and switch back and forth to fullscreen mode */
-            if (msg == WM_SYSKEYDOWN && (HIWORD(lParam) & KF_ALTDOWN) && wParam == VK_RETURN)
+            if (msg < WM_ROUTE) /* Stamdard message? */
             {
-                /* Switch only at first Alt-Enter press, and ignore subsequent key repetitions */
-                if ((HIWORD(lParam) & (KF_UP | KF_REPEAT)) != KF_REPEAT)
-                    GuiConsoleSwitchFullScreen(GuiData);
+                /* Detect Alt-Enter presses and switch back and forth to fullscreen mode */
+                if (msg == WM_SYSKEYDOWN && (HIWORD(lParam) & KF_ALTDOWN) && wParam == VK_RETURN)
+                {
+                    /* Switch only at first Alt-Enter press, and ignore subsequent key repetitions */
+                    if ((HIWORD(lParam) & (KF_UP | KF_REPEAT)) != KF_REPEAT)
+                        GuiConsoleSwitchFullScreen(GuiData);
 
-                break;
-            }
-            /* Detect Alt-Esc/Space/Tab presses defer to DefWindowProc */
-            if ( (HIWORD(lParam) & KF_ALTDOWN) && (wParam == VK_ESCAPE || wParam == VK_SPACE || wParam == VK_TAB))
-            {
-                return DefWindowProcW(hWnd, msg, wParam, lParam);
-            }
-            /* Detect Alt+Shift */
-            if (wParam == VK_SHIFT && (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP))
-            {
-                return DefWindowProcW(hWnd, msg, wParam, lParam);
+                    break;
+                }
+                /* Detect Alt-Esc/Space/Tab presses defer to DefWindowProc */
+                if ( (HIWORD(lParam) & KF_ALTDOWN) && (wParam == VK_ESCAPE || wParam == VK_SPACE || wParam == VK_TAB))
+                {
+                    return DefWindowProcW(hWnd, msg, wParam, lParam);
+                }
+                /* Detect Alt+Shift */
+                if (wParam == VK_SHIFT && (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP))
+                {
+                    return DefWindowProcW(hWnd, msg, wParam, lParam);
+                }
             }
 
             OnKey(GuiData, msg, wParam, lParam);

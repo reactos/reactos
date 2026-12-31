@@ -75,6 +75,9 @@ ConsoleClientShutdown(IN PCSR_PROCESS CsrProcess,
                       IN ULONG Flags,
                       IN BOOLEAN FirstPhase);
 
-#define WM_ROUTE 0x800 /* See also: base/system/conime */
+/* See also: base/system/conime */
+#define WM_ROUTE 0x800
+#define WM_USER_INIT (WM_USER + 0x00)
+#define WM_USER_DEACTIVATE (WM_USER + 0x03)
 
 #endif /* __CONSRV_H__ */

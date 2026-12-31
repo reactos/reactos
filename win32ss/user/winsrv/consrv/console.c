@@ -828,6 +828,15 @@ ConSrvDeleteConsole(PCONSRV_CONSOLE Console)
     // have a reference to the console and thus this function would not have
     // been called in the first place.
 
+    if (Console->hWndConsoleIME)
+    {
+        if (IsWindow(Console->hWndConsoleIME))
+            PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
+
+        Console->hWndConsoleIME = NULL;
+        Console->dwConsoleIMEThreadId = 0;
+    }
+
     /* Remove the console from the list */
     RemoveConsoleByPointer(Console);
 
