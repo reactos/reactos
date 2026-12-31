@@ -71,7 +71,8 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
     BOOL Down;
     BOOLEAN Fake;          // Synthesized, not a real event
     BOOLEAN NotChar;       // Message should not be used to return a character
-    BOOL bFromIme = (msg->message >= WM_ROUTE);
+    BOOL bFromIme = (msg->message >= (WM_KEYFIRST + WM_ROUTE) &&
+                     msg->message <= (WM_KEYLAST  + WM_ROUTE));
 
     INPUT_RECORD er;
 
@@ -100,6 +101,9 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
                 break;
         }
     }
+
+    if (bFromIme)
+        msg->message -= WM_ROUTE;
 
     VirtualScanCode = HIWORD(msg->lParam) & 0xFF;
     Down = msg->message == WM_KEYDOWN || msg->message == WM_CHAR ||
