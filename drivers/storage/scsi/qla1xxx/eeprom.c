@@ -53,7 +53,7 @@ IspNvramShiftOut(
     LONG i;
 
     /* Shift the data out to the EEPROM */
-    for (i = BitCount; i >= 0; i--)
+    for (i = BitCount - 1; i >= 0; i--)
     {
         USHORT DataIn = ((Sequence >> i) & 1) << QL_NVRAM_DATAIN_SHIFT;
 
@@ -109,7 +109,7 @@ IspNvramRead(
         AddressBusWidth = 8;
     }
     Command = QL_NVRAM_CMD_READ << AddressBusWidth;
-    Bits = QL_NVRAM_CMD_LENGTH + AddressBusWidth - 1;
+    Bits = QL_NVRAM_CMD_LENGTH + AddressBusWidth;
 
     NVRAM_WRITE(HwExt, QL_NVRAM_SELECT);
     NVRAM_WRITE(HwExt, QL_NVRAM_SELECT | QL_NVRAM_CLOCK);
@@ -133,16 +133,12 @@ IspNvramRead(
                 (Header->Version < ((HwExt->IspFamily == QL_ISP_FAMILY_1040) ? 2 : 1)))
             {
                 ERR("Bad NVRAM header %02X.%02X.%02X.%02X ver %02X\n",
-                    Header->Id[0],
-                    Header->Id[1],
-                    Header->Id[2],
-                    Header->Id[3],
-                    Header->Version);
+                    Header->Id[0], Header->Id[1], Header->Id[2], Header->Id[3], Header->Version);
                 return FALSE;
             }
         }
 
-        TRACE("Data %02X: %4X\n", Address, NvramImage[Address]);
+        TRACE("Data %02lX: %4X\n", Address, NvramImage[Address]);
     }
 
     /* Validate the NVRAM checksum */
