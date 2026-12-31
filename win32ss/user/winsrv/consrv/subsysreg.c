@@ -218,7 +218,7 @@ CSR_API(SrvRegisterConsoleIME)
 
     hWndCon = TermGetConsoleWindowHandle(Console);
     dwThreadId = hWndCon ? GetWindowThreadProcessId(hWndCon, NULL) : 0;
-    if (!dwThreadId)
+    if (!dwThreadId || Console->hWndConsoleIME)
     {
         ConSrvReleaseConsole(Console, TRUE);
         return STATUS_UNSUCCESSFUL;
@@ -227,8 +227,16 @@ CSR_API(SrvRegisterConsoleIME)
     Console->hWndConsoleIME          = RegisterIMERequest->hWnd;
     Console->dwConsoleIMEThreadId    = RegisterIMERequest->dwThreadId;
     Console->hConsoleIMEHandle       = hConsole;
-    Console->bConsoleIMEInitialized  = FALSE;
+    Console->bConsoleIMEInitialized  = TRUE;
     RegisterIMERequest->dwAttachToThreadId = dwThreadId;
+
+    PostMessageW(Console->hWndConsoleIME, WM_USER_INIT, (WPARAM)hConsole, (LPARAM)hWndCon);
+
+    if (Console->ActiveBuffer)
+    {
+        PTEXTMODE_SCREEN_BUFFER Buff = (PTEXTMODE_SCREEN_BUFFER)Console->ActiveBuffer;
+        ConSrvNotifyConsoleIMEScreenSize(Console, Buff->ViewSize);
+    }
 
     ConSrvReleaseConsole(Console, TRUE);
     return STATUS_SUCCESS;
