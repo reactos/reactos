@@ -1515,9 +1515,9 @@ BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, PWSTR pszPath, DWORD c
     if ((uOpts & ~GPFIDL_ALTNAME) != 0)
         FIXME("Unsupported flags %x\n", uOpts & ~GPFIDL_ALTNAME);
 
-    *pszPath = '\0';
-    if (!pidl)
+    if (!pidl || !cchPath)
         return FALSE;
+    *pszPath = '\0';
 
     hr = SHBindToParent(pidl, &IID_IShellFolder, (VOID**)&psfFolder, &pidlLast);
     if (FAILED(hr)) return FALSE;
@@ -1539,8 +1539,14 @@ BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, PWSTR pszPath, DWORD c
     {
         WCHAR buf[MAX_PATH];
         UINT cch = GetShortPathNameW(pszPath, buf, _countof(buf));
-        if (cch && cch < _countof(buf) && cch < cchPath)
-            lstrcpyW(pszPath, buf);
+        if (cch && cch < _countof(buf))
+        {
+            *pszPath = UNICODE_NULL;
+            if (cch < cchPath)
+                lstrcpyW(pszPath, buf);
+            else
+                hr = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        }
     }
 
     TRACE_(shell)("-- %s, 0x%08lx\n",debugstr_w(pszPath), hr);
