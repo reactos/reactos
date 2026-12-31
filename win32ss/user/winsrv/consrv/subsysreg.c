@@ -175,42 +175,60 @@ CSR_API(SrvRegisterConsoleIME)
 {
     NTSTATUS Status;
     PCONSRV_CONSOLE Console;
-    PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrGetClientThread()->Process);
-    PCONSOLE_PROCESS_DATA Leader;
+    PROCESS_BASIC_INFORMATION Info;
+    PCSR_PROCESS Parent;
+    PCONSOLE_PROCESS_DATA ParentData;
     PCONSOLE_REGISTERCONSOLEIME RegisterIMERequest =
         &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.RegisterConsoleIME;
+    HANDLE hConsole;
+    HWND hWndCon;
+    DWORD dwThreadId;
 
-    DPRINT1("SrvRegisterConsoleIME(hWnd=%p, ThreadId=%lu)\n", RegisterIMERequest->hWnd,
-            RegisterIMERequest->dwThreadId);
+    DPRINT("SrvRegisterConsoleIME(hWnd=%p, ThreadId=%lu)\n",
+           RegisterIMERequest->hWnd, RegisterIMERequest->dwThreadId);
 
-    Status = ConSrvGetConsole(ProcessData, &Console, TRUE);
+    if (!RegisterIMERequest->hWnd || !RegisterIMERequest->dwThreadId)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = NtQueryInformationProcess(CsrGetClientThread()->Process->ProcessHandle,
+                                       ProcessBasicInformation,
+                                       &Info, sizeof(Info), NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("NtQueryInformationProcess failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    Status = CsrLockProcessByClientId((HANDLE)Info.InheritedFromUniqueProcessId, &Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CsrLockProcessByClientId failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    ParentData = ConsoleGetPerProcessData(Parent);
+    hConsole = ParentData->ConsoleHandle;
+    Status = ConSrvGetConsole(ParentData, &Console, TRUE);
+    CsrUnlockProcess(Parent);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("ConSrvGetConsole failed: 0x%08lx\n", Status);
         return Status;
     }
 
-    if (!RegisterIMERequest->hWnd || !RegisterIMERequest->dwThreadId)
+    hWndCon = TermGetConsoleWindowHandle(Console);
+    dwThreadId = hWndCon ? GetWindowThreadProcessId(hWndCon, NULL) : 0;
+    if (!dwThreadId)
     {
-        DPRINT1("Invalid IME request\n");
         ConSrvReleaseConsole(Console, TRUE);
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_UNSUCCESSFUL;
     }
 
-    Console->hWndConsoleIME       = RegisterIMERequest->hWnd;
-    Console->dwConsoleIMEThreadId = RegisterIMERequest->dwThreadId;
-
-    Leader = ConSrvGetConsoleLeaderProcess(Console);
-    if (Leader && Leader->Process)
-    {
-        RegisterIMERequest->dwAttachToThreadId =
-            HandleToUlong(Leader->Process->ClientId.UniqueThread);
-    }
-    else
-    {
-        RegisterIMERequest->dwAttachToThreadId =
-            HandleToUlong(CsrGetClientThread()->ClientId.UniqueThread);
-    }
+    Console->hWndConsoleIME          = RegisterIMERequest->hWnd;
+    Console->dwConsoleIMEThreadId    = RegisterIMERequest->dwThreadId;
+    Console->hConsoleIMEHandle       = hConsole;
+    Console->bConsoleIMEInitialized  = FALSE;
+    RegisterIMERequest->dwAttachToThreadId = dwThreadId;
 
     ConSrvReleaseConsole(Console, TRUE);
     return STATUS_SUCCESS;
@@ -219,30 +237,13 @@ CSR_API(SrvRegisterConsoleIME)
 /* API_NUMBER: ConsolepUnregisterConsoleIME */
 CSR_API(SrvUnregisterConsoleIME)
 {
-    NTSTATUS Status;
-    PCONSRV_CONSOLE Console;
-    PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrGetClientThread()->Process);
     PCONSOLE_UNREGISTERCONSOLEIME UnregisterIMERequest =
         &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.UnregisterConsoleIME;
 
-    DPRINT1("SrvUnregisterConsoleIME(ThreadId=%lu)\n", UnregisterIMERequest->dwThreadId);
+    DPRINT("SrvUnregisterConsoleIME(ThreadId=%lu)\n", UnregisterIMERequest->dwThreadId);
 
-    Status = ConSrvGetConsole(ProcessData, &Console, TRUE);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("ConSrvGetConsole failed: 0x%08lx\n", Status);
-        return Status;
-    }
+    ConSrvRemoveConsoleIME(UnregisterIMERequest->dwThreadId);
 
-    if (Console->dwConsoleIMEThreadId &&
-        Console->dwConsoleIMEThreadId == UnregisterIMERequest->dwThreadId)
-    {
-        Console->hWndConsoleIME = NULL;
-        Console->dwConsoleIMEThreadId = 0;
-        Console->bConsoleIMEInitialized = FALSE;
-    }
-
-    ConSrvReleaseConsole(Console, TRUE);
     return STATUS_SUCCESS;
 }
 

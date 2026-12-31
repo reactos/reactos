@@ -527,6 +527,9 @@ ConSrvConnect(IN PCSR_PROCESS CsrProcess,
     ProcessData->PropRoutine = ConnectInfo->PropRoutine;
     ProcessData->ImeRoutine = ConnectInfo->ImeRoutine;
 
+    /* Launch Console IME if necessary */
+    ConSrvStartConsoleIME(ProcessData, ConnectInfo->ConsoleStartInfo.uCodePage);
+
     return STATUS_SUCCESS;
 }
 

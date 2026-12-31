@@ -53,5 +53,7 @@ ConSrvConsoleCtrlEventTimeout(IN ULONG CtrlEvent,
                               IN PCONSOLE_PROCESS_DATA ProcessData,
                               IN ULONG Timeout);
 
+VOID ConSrvStartConsoleIME(PCONSOLE_PROCESS_DATA ProcessData, UINT CodePage);
+VOID ConSrvRemoveConsoleIME(DWORD dwThreadId);
 VOID ConSrvNotifyConsoleIMEScreenSize(PCONSRV_CONSOLE Console, COORD Size);
 VOID ConSrvNotifyConsoleIMECodePage(PCONSRV_CONSOLE Console, BOOL bOutput, UINT CodePage);

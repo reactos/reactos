@@ -2309,6 +2309,12 @@ CreateFrameBufferBitmap(HDC hDC, int width, int height)
     return CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, NULL, NULL, 0);
 }
 
+/* WM_COPYDATA */
+static BOOL GuiConsoleHandleImeData(PGUI_CONSOLE_DATA GuiData, PCOPYDATASTRUCT pCopyData)
+{
+    return FALSE; // FIXME
+}
+
 static LRESULT CALLBACK
 ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -2705,6 +2711,14 @@ ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
          case PM_CONSOLE_SET_TITLE:
             SetWindowTextW(GuiData->hWindow, GuiData->Console->Title.Buffer);
             break;
+
+        case WM_COPYDATA:
+        {
+            PCOPYDATASTRUCT pCopyData = (PCOPYDATASTRUCT)lParam;
+            if (!pCopyData || !pCopyData->lpData)
+                return FALSE;
+            return GuiConsoleHandleImeData(GuiData, pCopyData);
+        }
 
         default: Default:
             Result = DefWindowProcW(hWnd, msg, wParam, lParam);

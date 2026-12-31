@@ -175,6 +175,7 @@ typedef struct _CONSRV_CONSOLE
 /****************************** Console IME support ***************************/
     HWND    hWndConsoleIME;             /* window of the registered conime.exe */
     DWORD   dwConsoleIMEThreadId;       /* thread ID of the registered conime.exe */
+    HANDLE  hConsoleIMEHandle;          /* Console IME handle */
     BOOL    bConsoleIMEInitialized;     /* TRUE after first WM_USER_INIT */
 
 /****************************** Other properties ******************************/

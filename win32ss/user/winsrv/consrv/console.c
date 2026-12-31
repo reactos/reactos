@@ -832,17 +832,15 @@ ConSrvDeleteConsole(PCONSRV_CONSOLE Console)
     {
         if (IsWindow(Console->hWndConsoleIME))
         {
-            HANDLE hConsole = NULL;
-            PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
-            if (Leader)
-                hConsole = Leader->ConsoleHandle;
-
-            PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT, (WPARAM)hConsole, 0);
+            PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT,
+                         (WPARAM)Console->hConsoleIMEHandle, 0);
             PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
         }
 
         Console->hWndConsoleIME = NULL;
         Console->dwConsoleIMEThreadId = 0;
+        Console->hConsoleIMEHandle = NULL;
+        Console->bConsoleIMEInitialized = FALSE;
     }
 
     /* Remove the console from the list */
@@ -1493,6 +1491,46 @@ ConSrvSetConsoleProcessFocus(IN PCONSRV_CONSOLE Console,
     return STATUS_SUCCESS;
 }
 
+VOID ConSrvStartConsoleIME(PCONSOLE_PROCESS_DATA ProcessData, UINT CodePage)
+{
+    HANDLE hThread;
+    if (!ProcessData->ImeRoutine || !IsCJKCodePage(CodePage))
+        return;
+    hThread = CreateRemoteThread(ProcessData->Process->ProcessHandle, NULL, 0,
+                                 ProcessData->ImeRoutine, NULL, 0, NULL);
+    if (hThread)
+        CloseHandle(hThread);
+}
+
+VOID ConSrvRemoveConsoleIME(DWORD dwThreadId)
+{
+    PCONSRV_CONSOLE Console;
+    ULONG i, Count;
+
+    ConSrvLockConsoleListShared();
+    Count = ConsoleListSize;
+    ConSrvUnlockConsoleList();
+
+    for (i = 0; i < Count; i++)
+    {
+        if (!ConSrvValidateConsole(&Console, ULongToHandle((i << 2) | 0x3),
+                                   CONSOLE_RUNNING, TRUE))
+        {
+            continue;
+        }
+
+        if (Console->dwConsoleIMEThreadId == dwThreadId)
+        {
+            Console->hWndConsoleIME = NULL;
+            Console->dwConsoleIMEThreadId = 0;
+            Console->hConsoleIMEHandle = NULL;
+            Console->bConsoleIMEInitialized = FALSE;
+        }
+
+        LeaveCriticalSection(&Console->Lock);
+    }
+}
+
 static HANDLE
 ConSrvGetConsoleHandleForIME(PCONSRV_CONSOLE Console)
 {
@@ -1593,16 +1631,8 @@ CON_API_NOCONSOLE(SrvAllocConsole,
     ProcessData->PropRoutine = AllocConsoleRequest->PropRoutine;
     ProcessData->CtrlRoutine = AllocConsoleRequest->CtrlRoutine;
 
-    /* Launch Console IME only for CJK (East-Asian) codepages */
-    if (ProcessData->ImeRoutine && IsCJKCodePage(ConsoleInitInfo.ConsoleStartInfo->uCodePage))
-    {
-        HANDLE hThread = CreateRemoteThread(ProcessData->Process->ProcessHandle, NULL, 0,
-                                            ProcessData->ImeRoutine, NULL, 0, NULL);
-        if (hThread)
-            CloseHandle(hThread);
-        else
-            DPRINT1("Failed to start ConsoleIMERoutine: 0x%08lx\n", RtlGetLastNtStatus());
-    }
+    /* Launch Console IME if necessary */
+    ConSrvStartConsoleIME(ProcessData, ConsoleInitInfo.ConsoleStartInfo->uCodePage);
 
     return STATUS_SUCCESS;
 }
