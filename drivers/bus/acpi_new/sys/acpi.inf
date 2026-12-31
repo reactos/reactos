@@ -122,6 +122,12 @@ GenericMfg = "(dispozitiv de sistem generic)"
 [Strings.0419]
 GenericMfg = "(Стандартные системные устройства)"
 *PNP0C08.DeviceDesc = "Устройства ACPI"
+COMPOSITE_BATTERY.DeviceDesc = "Составная батарея"
+*PNP0C09.DeviceDesc = "ACPI встроенный контроллер"
+*PNP0C32.DeviceDesc = "Кнопка прямого запуска приложения"
+*PNP0D80.DeviceDesc = "ACPI контроллер управлением питания"
+*ACPI0004.DeviceDesc = "ACPI контейнер модуля"
+*ACPI0010.DeviceDesc = "ACPI контейнер процессора"
 
 [Strings.041B]
 GenericMfg = "(Generické systémové zariadenia)"
