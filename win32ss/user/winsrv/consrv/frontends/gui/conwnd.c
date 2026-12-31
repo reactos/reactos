@@ -1291,6 +1291,9 @@ OnKey(PGUI_CONSOLE_DATA GuiData, UINT msg, WPARAM wParam, LPARAM lParam)
     {
         MSG Message;
 
+        if ((WM_KEYFIRST + WM_ROUTE) <= msg && msg <= (WM_KEYLAST + WM_ROUTE))
+            msg -= WM_ROUTE;
+
         Message.hwnd = GuiData->hWindow;
         Message.message = msg;
         Message.wParam = wParam;

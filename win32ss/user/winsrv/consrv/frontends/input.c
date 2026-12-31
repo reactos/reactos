@@ -71,6 +71,7 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
     BOOL Down;
     BOOLEAN Fake;          // Synthesized, not a real event
     BOOLEAN NotChar;       // Message should not be used to return a character
+    BOOL bFromIme = (msg->message >= WM_ROUTE);
 
     INPUT_RECORD er;
 
@@ -80,7 +81,7 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
         return;
     }
 
-    if (Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
+    if (!bFromIme && Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
     {
         switch (msg->message)
         {
@@ -92,10 +93,8 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
             case WM_SYSKEYUP:
             case WM_SYSCHAR:
             case WM_SYSDEADCHAR:
-                PostMessageW(Console->hWndConsoleIME,
-                             msg->message + 0x800, /* WM_ROUTE */
-                             msg->wParam,
-                             msg->lParam);
+                PostMessageW(Console->hWndConsoleIME, msg->message + WM_ROUTE,
+                             msg->wParam, msg->lParam);
                 return;
             default:
                 break;
