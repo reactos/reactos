@@ -15,6 +15,8 @@
 /* GLOBALS *******************************************************************/
 
 #define THREAD_BOOST_PRIORITY (LOW_REALTIME_PRIORITY - 1)
+#define READY_WAIT_TICKS 300
+
 ULONG KiReadyScanLast;
 
 /* PRIVATE FUNCTIONS *********************************************************/
@@ -31,7 +33,7 @@ KiScanReadyQueues(IN PKDPC Dpc,
     ULONG Count = 10, Number = 16;
     PKPRCB Prcb = KiProcessorBlock[ScanIndex];
     ULONG Index = Prcb->QueueIndex;
-    ULONG WaitLimit = KeTickCount.LowPart - 300;
+    ULONG CurrentTick;
     ULONG Summary;
     KIRQL OldIrql;
     PLIST_ENTRY ListHead, NextEntry;
@@ -44,6 +46,9 @@ KiScanReadyQueues(IN PKDPC Dpc,
     Summary = Prcb->ReadySummary & ((1 << THREAD_BOOST_PRIORITY) - 2);
     if (Summary)
     {
+        /* Read the tick count under the PRCB lock to avoid underflow for newly queued threads */
+        CurrentTick = KeTickCount.LowPart;
+
         /* Start scan loop */
         do
         {
@@ -69,7 +74,7 @@ KiScanReadyQueues(IN PKDPC Dpc,
                     ASSERT(Thread->Priority == Index);
 
                     /* Check if the thread has been waiting too long */
-                    if (WaitLimit >= Thread->WaitTime)
+                    if (CurrentTick - Thread->WaitTime >= READY_WAIT_TICKS)
                     {
                         /* Remove the thread from the queue */
                         NextEntry = NextEntry->Blink;
