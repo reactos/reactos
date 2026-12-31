@@ -14,13 +14,13 @@ Syntax: ping [-t] [-a] [-n antal] [-l storlek] [-f] [-i TTL] [-v TOS]\n\
 \n\
 Alternativ:\n\
     -t          Pinga den angivna värden tills kommandot avbryts.\n\
-                Skriv Control-Break för att visa statistik och fortsätta.\n\
-                Skriv Control-C för att avbryta.\n\
+                Tryck på Control-Break för att visa statistik och fortsätta.\n\
+                Tryck på Control-C för att avbryta.\n\
     -a          Slå upp adresser till värdnamn.\n\
     -n antal    Antal ekobegäranden som ska skickas.\n\
     -l storlek  Sändbuffertens storlek.\n\
     -f          Ange flaggan Don't Fragment i paketet (endast IPv4).\n\
-    -i TTL      Livstid.\n\
+    -i TTL      Livslängd (TTL).\n\
     -v TOS      Tjänsttyp (endast IPv4). Inställningen är föråldrad och\n\
                 påverkar inte tjänsttypsfältet i IP-huvudet.\n\
     -w tidsgräns Vänta högst angivet antal millisekunder på varje svar.\n\
@@ -47,7 +47,7 @@ Alternativ:\n\
     IDS_REPLY_TIME_MS "tid=%lums "
     IDS_REPLY_TIME_0MS "tid<1ms "
     IDS_REPLY_TTL "TTL=%d\n"
-    IDS_REPLY_STATUS "Ekosvaret returnerade %lu.\n"
+    IDS_REPLY_STATUS "Ekosvaret gav status %lu.\n"
     IDS_DEST_HOST_UNREACHABLE "Målvärden kan inte nås.\n"
     IDS_DEST_NET_UNREACHABLE "Målnätverket kan inte nås.\n"
     IDS_REQUEST_TIMED_OUT "Tidsgränsen för begäran överskreds.\n"
