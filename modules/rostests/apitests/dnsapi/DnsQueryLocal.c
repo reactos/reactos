@@ -1,6 +1,6 @@
 /*
  * PROJECT:     ReactOS API Tests
- * LICENSE:     GPL-2.0-or-later
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Check cached DNS replies against the requested record type
  * COPYRIGHT:   Copyright 2026 YourName <your_email@reactos.org>
  */
