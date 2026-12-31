@@ -782,14 +782,19 @@ OnFocus(PGUI_CONSOLE_DATA GuiData, BOOL SetFocus)
 
     if (Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
     {
+        HANDLE hConsole = NULL;
+        PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
+        if (Leader)
+            hConsole = Leader->ConsoleHandle;
+
         if (SetFocus)
         {
-            PostMessageW(Console->hWndConsoleIME, WM_USER_INIT, (WPARAM)NULL,
+            PostMessageW(Console->hWndConsoleIME, WM_USER_INIT, (WPARAM)hConsole,
                          (LPARAM)GuiData->hWindow);
         }
         else
         {
-            PostMessageW(Console->hWndConsoleIME, WM_USER_DEACTIVATE, (WPARAM)NULL, 0);
+            PostMessageW(Console->hWndConsoleIME, WM_USER_DEACTIVATE, (WPARAM)hConsole, 0);
         }
     }
 
