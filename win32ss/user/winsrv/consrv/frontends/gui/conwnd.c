@@ -643,6 +643,7 @@ OnNcCreate(HWND hWnd, LPCREATESTRUCTW Create)
     GuiData->hWindow = hWnd;
     GuiData->hSysMenu = GetSystemMenu(hWnd, FALSE);
     GuiData->IsWindowActive = FALSE;
+    GuiData->Console->dwInputThreadId = GetCurrentThreadId();
 
     /* Initialize the fonts */
     if (!InitFonts(GuiData,

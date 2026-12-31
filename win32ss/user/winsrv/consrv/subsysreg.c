@@ -217,8 +217,8 @@ CSR_API(SrvRegisterConsoleIME)
     }
 
     hWndCon = TermGetConsoleWindowHandle(Console);
-    dwThreadId = hWndCon ? GetWindowThreadProcessId(hWndCon, NULL) : 0;
-    if (!dwThreadId || (Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME)))
+    dwThreadId = Console->dwInputThreadId;
+    if (!hWndCon || !dwThreadId || Console->hWndConsoleIME)
     {
         ConSrvReleaseConsole(Console, TRUE);
         return STATUS_UNSUCCESSFUL;

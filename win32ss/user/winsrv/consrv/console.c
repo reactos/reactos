@@ -830,12 +830,9 @@ ConSrvDeleteConsole(PCONSRV_CONSOLE Console)
 
     if (Console->hWndConsoleIME)
     {
-        if (IsWindow(Console->hWndConsoleIME))
-        {
-            PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT,
-                         (WPARAM)Console->hConsoleIMEHandle, 0);
-            PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
-        }
+        PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT,
+                     (WPARAM)Console->hConsoleIMEHandle, 0);
+        PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
 
         Console->hWndConsoleIME = NULL;
         Console->dwConsoleIMEThreadId = 0;
@@ -1543,7 +1540,7 @@ ConSrvNotifyConsoleIMEScreenSize(PCONSRV_CONSOLE Console, COORD Size)
 {
     HANDLE hConsole;
 
-    if (!Console->hWndConsoleIME || !IsWindow(Console->hWndConsoleIME))
+    if (!Console->hWndConsoleIME)
         return;
 
     hConsole = ConSrvGetConsoleHandleForIME(Console);
@@ -1556,7 +1553,7 @@ ConSrvNotifyConsoleIMECodePage(PCONSRV_CONSOLE Console, BOOL bOutput, UINT CodeP
 {
     HANDLE hConsole;
 
-    if (!Console->hWndConsoleIME || !IsWindow(Console->hWndConsoleIME))
+    if (!Console->hWndConsoleIME)
         return;
 
     hConsole = ConSrvGetConsoleHandleForIME(Console);
