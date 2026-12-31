@@ -208,6 +208,7 @@ RemoveConsole(IN PCONSOLE Console)
 }
 #endif
 
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 // Adapted from reactos/lib/rtl/unicode.c, RtlCreateUnicodeString line 2180
