@@ -197,13 +197,12 @@ MiniportHandleInterrupt(
                     Adapter->Statistics.XmtBufferUnderflows++;
                   if (Descriptor->FLAGS2 & TD2_BUFF)
                     Adapter->Statistics.XmtBufferErrors++;
-                  break;
                 }
+              else
+                Adapter->Statistics.XmtGoodFrames++;
 
               Adapter->CurrentTransmitStartIndex++;
               Adapter->CurrentTransmitStartIndex %= Adapter->BufferCount;
-
-              Adapter->Statistics.XmtGoodFrames++;
             }
           NdisMSendResourcesAvailable(Adapter->MiniportAdapterHandle);
         }
