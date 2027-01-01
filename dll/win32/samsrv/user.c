@@ -418,7 +418,15 @@ SampRemoveUserFromDomainAliases(
                             &AliasesMembersKeyHandle);
     if (!NT_SUCCESS(Status))
     {
-        ERR("Failed to open the Members key (Status %08lX)\n", Status);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+        {
+            /* Success, because the Aliases does not have any Members */
+            Status = STATUS_SUCCESS;
+        }
+        else
+        {
+            ERR("Failed to open the Members key (Status %08lX)\n", Status);
+        }
         goto done;
     }
 
