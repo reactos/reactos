@@ -305,6 +305,12 @@ HOTKEY_KeyDown (HOTKEY_INFO *infoPtr, DWORD key, DWORD flags)
 	case VK_DELETE:
 	case VK_ESCAPE:
 	case VK_BACK:
+#ifdef __REACTOS__
+	/* These keys cannot be part of a hotkey */
+	case VK_LWIN:
+	case VK_RWIN:
+	case VK_APPS:
+#endif
 	    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
 	    return DefWindowProcW (infoPtr->hwndSelf, WM_KEYDOWN, key, flags);
 
