@@ -2371,7 +2371,13 @@ static void parse_file_elem( xmlbuf_t* xmlbuf, struct assembly* assembly,
         }
         else if (xml_attr_cmp(&attr, L"loadFrom"))
         {
+#ifdef __REACTOS__
+            /* An empty loadFrom uses the assembly directory. */
+            if (attr.value.len && !(dll->load_from = xmlstrdupW(&attr.value)))
+                set_error( xmlbuf );
+#else
             if (!(dll->load_from = xmlstrdupW(&attr.value))) set_error( xmlbuf );
+#endif // __REACTOS__
         }
         else if (xml_attr_cmp(&attr, L"hash"))
         {
@@ -3690,6 +3696,39 @@ static NTSTATUS build_dllredirect_section(ACTIVATION_CONTEXT* actctx, struct str
 
             /* setup data */
             data = (ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION *)((BYTE *)header + index->data_offset);
+#ifdef __REACTOS__
+            /* Size covers the header. The index also counts the path segment and its text. */
+            data->Size = sizeof(*data);
+            if (dll->load_from)
+            {
+                ULONG len = wcslen(dll->load_from) * sizeof(WCHAR);
+                WCHAR last = dll->load_from[len / sizeof(WCHAR) - 1];
+
+                index->data_len += sizeof(*path) + len;
+                data->Flags = 0;
+                data->TotalPathLength = len;
+                data->PathSegmentCount = 1;
+                data->PathSegmentOffset = index->data_offset + sizeof(*data);
+                path = (ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_SEGMENT *)(data + 1);
+                path->Offset = data->PathSegmentOffset + sizeof(*path);
+                path->Length = len;
+                ptrW = (WCHAR *)((BYTE *)header + path->Offset);
+                memcpy( ptrW, dll->load_from, len );
+                if (last != L'\\' && last != L'/')
+                    data->Flags |= ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_INCLUDES_BASE_NAME;
+                if (wcschr( dll->load_from, '%' ))
+                    data->Flags |= ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_EXPAND;
+            }
+            else
+            {
+                data->Flags = ACTIVATION_CONTEXT_DATA_DLL_REDIRECTION_PATH_OMITS_ASSEMBLY_ROOT;
+                data->TotalPathLength = 0;
+                data->PathSegmentCount = 0;
+                data->PathSegmentOffset = 0;
+            }
+            name_offset += aligned_string_len(index->data_len);
+#else
+            /* Wine counts the path segment in Size and pads TotalPathLength. */
             if (dll->load_from)
             {
                 ULONG len = wcslen(dll->load_from) * sizeof(WCHAR);
@@ -3715,6 +3754,7 @@ static NTSTATUS build_dllredirect_section(ACTIVATION_CONTEXT* actctx, struct str
                 data->PathSegmentOffset = 0;
             }
             name_offset += data->Size + data->TotalPathLength;
+#endif // __REACTOS__
 
             index++;
         }
@@ -3813,7 +3853,11 @@ static NTSTATUS find_dll_redirection(ACTIVATION_CONTEXT* actctx, const UNICODE_S
 
         data->ulDataFormatVersion = 1;
         data->lpData = dll;
+#ifdef __REACTOS__
+        data->ulLength = index->data_len;
+#else
         data->ulLength = dll->Size;
+#endif // __REACTOS__
         data->lpSectionGlobalData = NULL;
         data->ulSectionGlobalDataLength = 0;
         data->lpSectionBase = actctx->dllredirect_section;
