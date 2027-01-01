@@ -348,12 +348,12 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
 
     if (!SHELL_ConfirmIDs(nKindOfDialog, &ids)) return FALSE;
 
-    LoadStringW(shell32_hInstance, ids.caption_resource_id, szCaption, sizeof(szCaption)/sizeof(WCHAR));
-    LoadStringW(shell32_hInstance, ids.text_resource_id, szText, sizeof(szText)/sizeof(WCHAR));
+    LoadStringW(shell32_hInstance, ids.caption_resource_id, szCaption, _countof(szCaption));
+    LoadStringW(shell32_hInstance, ids.text_resource_id, szText, _countof(szText));
 
     args[0] = (DWORD_PTR)szDir;
     FormatMessageW(FORMAT_MESSAGE_FROM_STRING|FORMAT_MESSAGE_ARGUMENT_ARRAY,
-                   szText, 0, 0, szBuffer, sizeof(szBuffer), (va_list*)args);
+                   szText, 0, 0, szBuffer, _countof(szBuffer), (va_list*)args);
     hIcon = LoadIconW(ids.hIconInstance, (LPWSTR)MAKEINTRESOURCE(ids.icon_resource_id));
 
     ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, op && op->bManyItems);
