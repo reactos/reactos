@@ -1512,28 +1512,47 @@ BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, PWSTR pszPath, DWORD c
     TRACE_(shell)("(pidl=%p,%p,%lu,%x)\n", pidl, pszPath, cchPath, uOpts);
     pdump(pidl);
 
-    if (uOpts != GPFIDL_DEFAULT)
-        FIXME("Unsupported flags %x\n", uOpts);
+    if ((uOpts & ~GPFIDL_ALTNAME) != 0)
+        FIXME("Unsupported flags %x\n", uOpts & ~GPFIDL_ALTNAME);
 
-    *pszPath = '\0';
-    if (!pidl)
+    if (!pidl || !cchPath)
         return FALSE;
+    *pszPath = '\0';
 
     hr = SHBindToParent(pidl, &IID_IShellFolder, (VOID**)&psfFolder, &pidlLast);
-    if (FAILED(hr)) return FALSE;
-
-    dwAttributes = SFGAO_FILESYSTEM;
-    hr = IShellFolder_GetAttributesOf(psfFolder, 1, &pidlLast, &dwAttributes);
-    if (FAILED(hr) || !(dwAttributes & SFGAO_FILESYSTEM)) {
-        IShellFolder_Release(psfFolder);
+    if (FAILED(hr))
         return FALSE;
-    }
-                
-    hr = IShellFolder_GetDisplayNameOf(psfFolder, pidlLast, SHGDN_FORPARSING, &strret);
-    IShellFolder_Release(psfFolder);
-    if (FAILED(hr)) return FALSE;
 
-    hr = StrRetToBufW(&strret, pidlLast, pszPath, cchPath);
+    hr = IShellFolder_GetDisplayNameOf(psfFolder, pidlLast, SHGDN_FORPARSING, &strret);
+    if (SUCCEEDED(hr))
+        hr = StrRetToBufW(&strret, pidlLast, pszPath, cchPath);
+
+    if (SUCCEEDED(hr))
+    {
+        dwAttributes = SFGAO_FILESYSTEM;
+        hr = IShellFolder_GetAttributesOf(psfFolder, 1, &pidlLast, &dwAttributes);
+        if (SUCCEEDED(hr) && !(dwAttributes & SFGAO_FILESYSTEM))
+        {
+            /* TODO: if (uOpts & GPFIDL_UNCPRINTER) ? */
+            *pszPath = '\0';
+            hr = E_FAIL;
+        }
+    }
+    IShellFolder_Release(psfFolder);
+
+    if (SUCCEEDED(hr) && (uOpts & GPFIDL_ALTNAME))
+    {
+        WCHAR buf[MAX_PATH];
+        UINT cch = GetShortPathNameW(pszPath, buf, _countof(buf));
+        if (cch && cch < _countof(buf))
+        {
+            *pszPath = UNICODE_NULL;
+            if (cch < cchPath)
+                lstrcpyW(pszPath, buf);
+            else
+                hr = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        }
+    }
 
     TRACE_(shell)("-- %s, 0x%08lx\n",debugstr_w(pszPath), hr);
     return SUCCEEDED(hr);
