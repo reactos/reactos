@@ -251,6 +251,41 @@ KdpCommandString(
 );
 
 //
+// System Image Notifications
+//
+
+typedef VOID
+(NTAPI *PKD_SYSTEM_IMAGE_NOTIFY_ROUTINE)(
+    _Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+
+typedef struct _KD_SYSTEM_IMAGE_CALLBACKS
+{
+    PKD_SYSTEM_IMAGE_NOTIFY_ROUTINE Load;
+    PKD_SYSTEM_IMAGE_NOTIFY_ROUTINE Unload;
+} KD_SYSTEM_IMAGE_CALLBACKS;
+
+_IRQL_requires_max_(APC_LEVEL)
+_Requires_lock_held_(MmSystemLoadLock)
+VOID
+NTAPI
+KdRegisterSystemImageCallbacks(
+    _In_ const KD_SYSTEM_IMAGE_CALLBACKS *Callbacks);
+
+_IRQL_requires_max_(APC_LEVEL)
+_Requires_lock_held_(MmSystemLoadLock)
+VOID
+NTAPI
+KdNotifySystemImageLoad(
+    _Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+
+_IRQL_requires_max_(APC_LEVEL)
+_Requires_lock_held_(MmSystemLoadLock)
+VOID
+NTAPI
+KdNotifySystemImageUnload(
+    _Inout_ PLDR_DATA_TABLE_ENTRY LdrEntry);
+
+//
 // State Change Notifications
 //
 VOID
