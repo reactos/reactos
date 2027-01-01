@@ -20,8 +20,8 @@
 static signed char g_ReportProductType = 0;
 
 /* HACK: ReactOS specific changes, see bug-reports CORE-6611 and CORE-4620 (aka. #5003) */
-static VOID NTAPI
-SetRosSpecificInfo(IN OUT PRTL_OSVERSIONINFOEXW VersionInformation)
+static UCHAR NTAPI
+GetRosProductType()
 {
     CHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
     PKEY_VALUE_PARTIAL_INFORMATION kvpInfo = (PVOID)Buffer;
@@ -67,14 +67,10 @@ SetRosSpecificInfo(IN OUT PRTL_OSVERSIONINFOEXW VersionInformation)
 
     if (g_ReportProductType > 0)
     {
-        VersionInformation->wProductType = g_ReportProductType;
-        DPRINT("We modified the reported OS product type from %d to %d\n",
-                SharedUserData->NtProductType, VersionInformation->wProductType);
+        return g_ReportProductType;
     }
-    else
-    {
-        g_ReportProductType = -1; /* No override, caller gets the real value */
-    }
+
+    return SharedUserData->NtProductType;
 }
 
 /**********************************************************************
@@ -109,10 +105,7 @@ RtlGetNtProductType(_Out_ PNT_PRODUCT_TYPE ProductType)
     if (g_ReportProductType == 0)
     {
         /* Initialize cached value */
-        RTL_OSVERSIONINFOEXW ovi;
-        ovi.dwOSVersionInfoSize = sizeof(ovi);
-        ovi.wProductType = *ProductType;
-        SetRosSpecificInfo(&ovi);
+        GetRosProductType();
     }
 
     if (g_ReportProductType > 0)
@@ -184,7 +177,9 @@ RtlGetVersion(IN OUT PRTL_OSVERSIONINFOW lpVersionInformation)
     SIZE_T Length;
     PPEB Peb = NtCurrentPeb();
 
-    if (lpVersionInformation->dwOSVersionInfoSize != sizeof(RTL_OSVERSIONINFOW) &&
+    if (lpVersionInformation->dwOSVersionInfoSize != sizeof(RTL_OSVERSIONINFOA) &&
+        lpVersionInformation->dwOSVersionInfoSize != sizeof(RTL_OSVERSIONINFOW) &&
+        lpVersionInformation->dwOSVersionInfoSize != sizeof(RTL_OSVERSIONINFOEXA) &&
         lpVersionInformation->dwOSVersionInfoSize != sizeof(RTL_OSVERSIONINFOEXW))
     {
         return STATUS_INVALID_PARAMETER;
@@ -194,23 +189,41 @@ RtlGetVersion(IN OUT PRTL_OSVERSIONINFOW lpVersionInformation)
     lpVersionInformation->dwMinorVersion = Peb->OSMinorVersion;
     lpVersionInformation->dwBuildNumber = Peb->OSBuildNumber;
     lpVersionInformation->dwPlatformId = Peb->OSPlatformId;
-    RtlZeroMemory(lpVersionInformation->szCSDVersion, sizeof(lpVersionInformation->szCSDVersion));
 
-    /* If we have a CSD version string, initialized by Application Compatibility... */
-    if (Peb->CSDVersion.Length && Peb->CSDVersion.Buffer && Peb->CSDVersion.Buffer[0] != UNICODE_NULL)
+    if (lpVersionInformation->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOW) ||
+        lpVersionInformation->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXW))
     {
-        /* ... copy it... */
-        Length = min(wcslen(Peb->CSDVersion.Buffer), ARRAYSIZE(lpVersionInformation->szCSDVersion) - 1);
-        wcsncpy(lpVersionInformation->szCSDVersion, Peb->CSDVersion.Buffer, Length);
+        RtlZeroMemory(lpVersionInformation->szCSDVersion, sizeof(lpVersionInformation->szCSDVersion));
+
+        /* If we have a CSD version string, initialized by Application Compatibility... */
+        if (Peb->CSDVersion.Length && Peb->CSDVersion.Buffer && Peb->CSDVersion.Buffer[0] != UNICODE_NULL)
+        {
+            Length = min(wcslen(Peb->CSDVersion.Buffer), ARRAYSIZE(lpVersionInformation->szCSDVersion) - 1);
+            wcsncpy(lpVersionInformation->szCSDVersion, Peb->CSDVersion.Buffer, Length);
+        }
+        else
+        {
+            Length = 0;
+        }
+
+        lpVersionInformation->szCSDVersion[Length] = UNICODE_NULL;
     }
     else
     {
-        /* ... otherwise we just null-terminate it */
-        Length = 0;
-    }
+        PRTL_OSVERSIONINFOA Info = (PRTL_OSVERSIONINFOA)lpVersionInformation;
 
-    /* Always null-terminate the user CSD version string */
-    lpVersionInformation->szCSDVersion[Length] = UNICODE_NULL;
+        RtlZeroMemory(Info->szCSDVersion, sizeof(Info->szCSDVersion));
+
+        if (Peb->CSDVersion.Length && Peb->CSDVersion.Buffer &&
+            Peb->CSDVersion.Buffer[0] != UNICODE_NULL)
+        {
+            RtlUnicodeToMultiByteN(Info->szCSDVersion,
+                                   sizeof(Info->szCSDVersion) - 1,
+                                   NULL,
+                                   Peb->CSDVersion.Buffer,
+                                   Peb->CSDVersion.Length);
+        }
+    }
 
     if (lpVersionInformation->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXW))
     {
@@ -218,11 +231,21 @@ RtlGetVersion(IN OUT PRTL_OSVERSIONINFOW lpVersionInformation)
         InfoEx->wServicePackMajor = (Peb->OSCSDVersion >> 8) & 0xFF;
         InfoEx->wServicePackMinor = Peb->OSCSDVersion & 0xFF;
         InfoEx->wSuiteMask = SharedUserData->SuiteMask & 0xFFFF;
-        InfoEx->wProductType = SharedUserData->NtProductType;
         InfoEx->wReserved = 0;
 
         /* HACK: ReactOS specific changes, see bug-reports CORE-6611 and CORE-4620 (aka. #5003) */
-        SetRosSpecificInfo(InfoEx);
+        InfoEx->wProductType = GetRosProductType();
+    }
+    else if (lpVersionInformation->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXA))
+    {
+        PRTL_OSVERSIONINFOEXA InfoEx = (PRTL_OSVERSIONINFOEXA)lpVersionInformation;
+        InfoEx->wServicePackMajor = (Peb->OSCSDVersion >> 8) & 0xFF;
+        InfoEx->wServicePackMinor = Peb->OSCSDVersion & 0xFF;
+        InfoEx->wSuiteMask = SharedUserData->SuiteMask & 0xFFFF;
+        InfoEx->wReserved = 0;
+
+        /* HACK: ReactOS specific changes, see bug-reports CORE-6611 and CORE-4620 (aka. #5003) */
+        InfoEx->wProductType = GetRosProductType();
     }
 
     return STATUS_SUCCESS;
