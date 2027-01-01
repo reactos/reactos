@@ -214,6 +214,5 @@ OpenThemeDataForDpi(
     _In_ LPCWSTR pszClassList,
     _In_ UINT dpi)
 {
-    FIXME("dpi (%x) is currently ignored", dpi);
     return OpenThemeData(hwnd, pszClassList);
 }
