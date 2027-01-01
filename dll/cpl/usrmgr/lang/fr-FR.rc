@@ -171,7 +171,7 @@ BEGIN
     END
     POPUP ""
     BEGIN
-        MENUITEM "Ajouter membre", IDM_GROUP_ADD_MEMBER, GRAYED
+        MENUITEM "Ajouter membre", IDM_GROUP_ADD_MEMBER
         MENUITEM SEPARATOR
         MENUITEM "Supprimer", IDM_GROUP_DELETE
         MENUITEM "Renommer", IDM_GROUP_RENAME

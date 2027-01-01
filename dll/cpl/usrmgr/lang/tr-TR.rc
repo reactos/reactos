@@ -173,7 +173,7 @@ BEGIN
     END
     POPUP ""
     BEGIN
-        MENUITEM "Üye &Ekle", IDM_GROUP_ADD_MEMBER, GRAYED
+        MENUITEM "Üye &Ekle", IDM_GROUP_ADD_MEMBER
         MENUITEM SEPARATOR
         MENUITEM "&Sil", IDM_GROUP_DELETE
         MENUITEM "&Yeniden Adlandır", IDM_GROUP_RENAME

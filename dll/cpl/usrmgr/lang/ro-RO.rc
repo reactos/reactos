@@ -173,7 +173,7 @@ BEGIN
     END
     POPUP ""
     BEGIN
-        MENUITEM "Adaugă membru", IDM_GROUP_ADD_MEMBER, GRAYED
+        MENUITEM "Adaugă membru", IDM_GROUP_ADD_MEMBER
         MENUITEM SEPARATOR
         MENUITEM "Șterge", IDM_GROUP_DELETE
         MENUITEM "Redenumește", IDM_GROUP_RENAME

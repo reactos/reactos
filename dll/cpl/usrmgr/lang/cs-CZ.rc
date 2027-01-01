@@ -176,7 +176,7 @@ BEGIN
     END
     POPUP ""
     BEGIN
-        MENUITEM "Přidat člena", IDM_GROUP_ADD_MEMBER, GRAYED
+        MENUITEM "Přidat člena", IDM_GROUP_ADD_MEMBER
         MENUITEM SEPARATOR
         MENUITEM "Odstranit", IDM_GROUP_DELETE
         MENUITEM "Přejmenovat", IDM_GROUP_RENAME

@@ -66,6 +66,7 @@ UpdateGroupsList(HWND hwndListView)
 
         for (i = 0; i < entriesread; i++)
         {
+           ERR("User %S  Description %S\n", pBuffer[i].lgrpi1_name, pBuffer[i].lgrpi1_comment);
            memset(&lvi, 0x00, sizeof(lvi));
            lvi.mask = LVIF_TEXT | LVIF_STATE | LVIF_IMAGE;
            lvi.pszText = pBuffer[i].lgrpi1_name;
@@ -388,6 +389,8 @@ OnGroupsPageNotify(HWND hwndDlg, PGROUP_DATA pGroupData, NMHDR *phdr)
             {
                 case NM_CLICK:
                     pGroupData->iCurrentItem = lpnmlv->iItem;
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_GROUPS_REMOVE), (lpnmlv->iItem != -1));
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_GROUPS_PROPERTIES), (lpnmlv->iItem != -1));
                     break;
 
                 case NM_DBLCLK:
@@ -403,6 +406,8 @@ OnGroupsPageNotify(HWND hwndDlg, PGROUP_DATA pGroupData, NMHDR *phdr)
                     break;
 
                 case NM_RCLICK:
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_GROUPS_REMOVE), (lpnmlv->iItem != -1));
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_GROUPS_PROPERTIES), (lpnmlv->iItem != -1));
                     ClientToScreen(GetDlgItem(hwndDlg, IDC_GROUPS_LIST), &lpnmlv->ptAction);
                     TrackPopupMenu(GetSubMenu(pGroupData->hPopupMenu, (lpnmlv->iItem == -1) ? 0 : 1),
                                    TPM_LEFTALIGN, lpnmlv->ptAction.x, lpnmlv->ptAction.y, 0, hwndDlg, NULL);
@@ -448,6 +453,8 @@ GroupsPageProc(HWND hwndDlg,
             SetMenuDefaultItem(GetSubMenu(pGroupData->hPopupMenu, 1),
                                IDM_GROUP_PROPERTIES,
                                FALSE);
+            EnableWindow(GetDlgItem(hwndDlg, IDC_GROUPS_REMOVE), FALSE);
+            EnableWindow(GetDlgItem(hwndDlg, IDC_GROUPS_PROPERTIES), FALSE);
             break;
 
         case WM_COMMAND:
@@ -467,6 +474,7 @@ GroupsPageProc(HWND hwndDlg,
                     GroupDelete(hwndDlg);
                     break;
 
+                case IDM_GROUP_ADD_MEMBER:
                 case IDM_GROUP_PROPERTIES:
                 case IDC_GROUPS_PROPERTIES:
                     if (GroupProperties(hwndDlg) == IDOK)

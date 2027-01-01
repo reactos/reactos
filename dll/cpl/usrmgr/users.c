@@ -580,6 +580,8 @@ OnNotify(HWND hwndDlg, PUSER_DATA pUserData, NMHDR *phdr)
             {
                 case NM_CLICK:
                     pUserData->iCurrentItem = lpnmlv->iItem;
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_USERS_REMOVE), (lpnmlv->iItem != -1));
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_USERS_PROPERTIES), (lpnmlv->iItem != -1));
                     break;
 
                 case NM_DBLCLK:
@@ -595,6 +597,8 @@ OnNotify(HWND hwndDlg, PUSER_DATA pUserData, NMHDR *phdr)
                     break;
 
                 case NM_RCLICK:
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_USERS_REMOVE), (lpnmlv->iItem != -1));
+                    EnableWindow(GetDlgItem(hwndDlg, IDC_USERS_PROPERTIES), (lpnmlv->iItem != -1));
                     ClientToScreen(GetDlgItem(hwndDlg, IDC_USERS_LIST), &lpnmlv->ptAction);
                     TrackPopupMenu(GetSubMenu(pUserData->hPopupMenu, (lpnmlv->iItem == -1) ? 0 : 1),
                                    TPM_LEFTALIGN, lpnmlv->ptAction.x, lpnmlv->ptAction.y, 0, hwndDlg, NULL);
@@ -747,6 +751,9 @@ UsersPageProc(HWND hwndDlg,
             SetMenuDefaultItem(GetSubMenu(pUserData->hPopupMenu, 1),
                                IDM_USER_PROPERTIES,
                                FALSE);
+
+            EnableWindow(GetDlgItem(hwndDlg, IDC_USERS_REMOVE), FALSE);
+            EnableWindow(GetDlgItem(hwndDlg, IDC_USERS_PROPERTIES), FALSE);
             break;
         }
 
