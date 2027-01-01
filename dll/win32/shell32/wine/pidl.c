@@ -1520,21 +1520,26 @@ BOOL WINAPI SHGetPathFromIDListEx(PCIDLIST_ABSOLUTE pidl, PWSTR pszPath, DWORD c
     *pszPath = '\0';
 
     hr = SHBindToParent(pidl, &IID_IShellFolder, (VOID**)&psfFolder, &pidlLast);
-    if (FAILED(hr)) return FALSE;
-
-    dwAttributes = SFGAO_FILESYSTEM;
-    hr = IShellFolder_GetAttributesOf(psfFolder, 1, &pidlLast, &dwAttributes);
-    if (FAILED(hr) || (!(dwAttributes & SFGAO_FILESYSTEM) && !(uOpts & GPFIDL_UNCPRINTER)))
-    {
-        IShellFolder_Release(psfFolder);
+    if (FAILED(hr))
         return FALSE;
-    }
 
     hr = IShellFolder_GetDisplayNameOf(psfFolder, pidlLast, SHGDN_FORPARSING, &strret);
-    IShellFolder_Release(psfFolder);
-    if (FAILED(hr)) return FALSE;
+    if (SUCCEEDED(hr))
+        hr = StrRetToBufW(&strret, pidlLast, pszPath, cchPath);
 
-    hr = StrRetToBufW(&strret, pidlLast, pszPath, cchPath);
+    if (SUCCEEDED(hr))
+    {
+        dwAttributes = SFGAO_FILESYSTEM;
+        hr = IShellFolder_GetAttributesOf(psfFolder, 1, &pidlLast, &dwAttributes);
+        if (SUCCEEDED(hr) && !(dwAttributes & SFGAO_FILESYSTEM))
+        {
+            /* TODO: if (uOpts & GPFIDL_UNCPRINTER) ? */
+            *pszPath = '\0';
+            hr = E_FAIL;
+        }
+    }
+    IShellFolder_Release(psfFolder);
+
     if (SUCCEEDED(hr) && (uOpts & GPFIDL_ALTNAME))
     {
         WCHAR buf[MAX_PATH];
