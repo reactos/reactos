@@ -3250,7 +3250,12 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg,
         return LISTBOX_Destroy( descr );
 
     case WM_ENABLE:
+#ifdef __REACTOS__
+        /* The scrollbars need repainting too */
+        RedrawWindow( descr->self, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME );
+#else
         NtUserInvalidateRect( descr->self, NULL, TRUE );
+#endif // __REACTOS__
         return 0;
 
     case WM_SETREDRAW:
