@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     DnsQuery.c
+    DnsQueryLocal.c
     testlist.c)
 
 add_executable(dnsapi_apitest ${SOURCE})
