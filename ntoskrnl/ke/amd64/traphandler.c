@@ -226,6 +226,9 @@ KiSystemCallHandler(
         return (PVOID)NtSyscallFailure;
     }
 
+    /* Increase the count for this service */
+    KiIncreaseSystemCallCount(DescriptorTable, ServiceNumber);
+
     /* Get stack bytes and calculate argument count */
     Count = DescriptorTable->Number[ServiceNumber] / 8;
 

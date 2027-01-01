@@ -116,3 +116,6 @@ set(USE_DUMMY_PSEH FALSE CACHE BOOL
 
 set(DLL_EXPORT_VERSION "0x502" CACHE STRING
 "The NT version the user mode DLLs target.")
+
+set(SYSCALL_COUNTS FALSE CACHE BOOL
+"Whether to count calls per system service. Slows down system calls.")

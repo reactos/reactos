@@ -1819,8 +1819,8 @@ KiSystemServiceHandler(IN PKTRAP_FRAME TrapFrame,
     /* Increase system call count */
     KeGetCurrentPrcb()->KeSystemCalls++;
 
-    /* FIXME: Increase individual counts on debug systems */
-    //KiIncreaseSystemCallCount(DescriptorTable, Id);
+    /* Increase the count for this service */
+    KiIncreaseSystemCallCount(DescriptorTable, Id);
 
     /* Get stack bytes */
     StackBytes = DescriptorTable->Number[Id];
