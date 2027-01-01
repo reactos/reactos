@@ -237,6 +237,9 @@ KeSetTimeIncrement(IN ULONG MaxIncrement,
     KeTimeAdjustment = MaxIncrement;
     KeTimeIncrement = MaxIncrement;
     KiTickOffset = MaxIncrement;
+
+    /* Round the one second scan interval up to a whole number of ticks */
+    KiReadyScanInterval = (10000000 + MaxIncrement - 1) / MaxIncrement;
 }
 
 /* EOF */

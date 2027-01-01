@@ -14,40 +14,33 @@
 
 /* GLOBALS *******************************************************************/
 
-#define THREAD_BOOST_PRIORITY (LOW_REALTIME_PRIORITY - 1)
 #define READY_WAIT_TICKS 300
 
-ULONG KiReadyScanLast;
+ULONG KiReadyScanInterval;
+
+/* Consider using KPRCB.ReadyScanTick once we switch to NT 6.2+ layouts */
+ULONG KiLastReadyScan[MAXIMUM_PROCESSORS];
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
+/**
+ * @brief Boost threads that have spent at least READY_WAIT_TICKS on a ready queue.
+ */
+_Requires_lock_held_(Prcb->PrcbLock)
 VOID
-NTAPI
-KiScanReadyQueues(IN PKDPC Dpc,
-                  IN PVOID DeferredContext,
-                  IN PVOID SystemArgument1,
-                  IN PVOID SystemArgument2)
+KiScanReadyQueues(_Inout_ PKPRCB Prcb)
 {
-    PULONG ScanLast = DeferredContext;
-    ULONG ScanIndex = *ScanLast;
     ULONG Count = 10, Number = 16;
-    PKPRCB Prcb = KiProcessorBlock[ScanIndex];
     ULONG Index = Prcb->QueueIndex;
-    ULONG CurrentTick;
+    ULONG CurrentTick = KeTickCount.LowPart;
     ULONG Summary, Priorities;
-    KIRQL OldIrql;
     PLIST_ENTRY ListHead, NextEntry, Entry;
     PKTHREAD Thread;
 
-    /* Lock the dispatcher and PRCB */
-    OldIrql = KiAcquireDispatcherLock();
-    KiAcquirePrcbLock(Prcb);
+    KiLastReadyScan[Prcb->Number] = CurrentTick;
 
-    /* Read the tick count under the PRCB lock to avoid underflow for newly queued threads */
-    CurrentTick = KeTickCount.LowPart;
-
-    /* Exclude the zero page priority and priorities >= THREAD_BOOST_PRIORITY */
-    Summary = Prcb->ReadySummary & (PRIORITY_MASK(THREAD_BOOST_PRIORITY) - 2);
+    /* Exclude the zero page priority and priorities >= KI_ANTI_STARVATION_BOOST_PRIORITY */
+    Summary = Prcb->ReadySummary & (PRIORITY_MASK(KI_ANTI_STARVATION_BOOST_PRIORITY) - 2);
 
     /* Check up to Number threads and boost up to Count of them */
     while (Summary && Number && Count)
@@ -83,6 +76,12 @@ KiScanReadyQueues(IN PKDPC Dpc,
                 continue;
             }
 
+            /* Never wait for the thread lock with the PRCB locked */
+            if (!KiTryToAcquireThreadLock(Thread))
+            {
+                continue;
+            }
+
             /* Remove the thread from the queue */
             if (RemoveEntryList(Entry))
             {
@@ -93,12 +92,13 @@ KiScanReadyQueues(IN PKDPC Dpc,
             /* Verify priority decrement and set the new one */
             ASSERT((Thread->PriorityDecrement >= 0) &&
                    (Thread->PriorityDecrement <= Thread->Priority));
-            Thread->PriorityDecrement += THREAD_BOOST_PRIORITY - Thread->Priority;
+            Thread->PriorityDecrement += KI_ANTI_STARVATION_BOOST_PRIORITY - Thread->Priority;
 
             /* Update priority and insert into ready list */
-            Thread->Priority = THREAD_BOOST_PRIORITY;
+            Thread->Priority = KI_ANTI_STARVATION_BOOST_PRIORITY;
             Thread->Quantum = WAIT_QUANTUM_DECREMENT * 4;
             KiInsertDeferredReadyList(Thread);
+            KiReleaseThreadLock(Thread);
             Count--;
         } while ((NextEntry != ListHead) && Number && Count);
 
@@ -116,24 +116,12 @@ KiScanReadyQueues(IN PKDPC Dpc,
         /* Set the index we're in now */
         Prcb->QueueIndex = Index;
     }
-
-    /* Release the locks and dispatcher */
-    KiReleasePrcbLock(Prcb);
-    KiReleaseDispatcherLock(OldIrql);
-
-    /* Increment the CPU number for next time and normalize to CPU count */
-    ScanIndex++;
-    if (ScanIndex == KeNumberProcessors) ScanIndex = 0;
-
-    /* Return the index */
-    *ScanLast = ScanIndex;
 }
 
 VOID
 NTAPI
 KeBalanceSetManager(IN PVOID Context)
 {
-    KDPC ScanDpc;
     KTIMER PeriodTimer;
     LARGE_INTEGER DueTime;
     KWAIT_BLOCK WaitBlockArray[1];
@@ -143,13 +131,10 @@ KeBalanceSetManager(IN PVOID Context)
     /* Set us at a low real-time priority level */
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
 
-    /* Setup the timer and scanner DPC */
-    KeInitializeTimerEx(&PeriodTimer, SynchronizationTimer);
-    KeInitializeDpc(&ScanDpc, KiScanReadyQueues, &KiReadyScanLast);
-
     /* Setup the periodic timer */
+    KeInitializeTimerEx(&PeriodTimer, SynchronizationTimer);
     DueTime.QuadPart = -1 * 10 * 1000 * 1000;
-    KeSetTimerEx(&PeriodTimer, DueTime, 1000, &ScanDpc);
+    KeSetTimerEx(&PeriodTimer, DueTime, 1000, NULL);
 
     /* Setup the wait objects */
     WaitObjects[0] = &PeriodTimer;
