@@ -748,6 +748,7 @@ IMAGE_RESOURCE_DIRECTORY *find_entry_by_id( IMAGE_RESOURCE_DIRECTORY *dir,
                                             USHORT id, void *root, int want_dir );
 IMAGE_RESOURCE_DIRECTORY *find_first_entry( IMAGE_RESOURCE_DIRECTORY *dir,
                                             void *root, int want_dir );
+int push_language( USHORT *list, ULONG pos, WORD lang );
 
 /**********************************************************************
  *  find_entry
@@ -760,6 +761,11 @@ NTSTATUS find_entry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
     ULONG size;
     void *root;
     IMAGE_RESOURCE_DIRECTORY *resdirptr;
+    /* Maximum distinct languages pushed in the worst-case fallback path
+     * (sized to 9 to match ntdll/Wine's list buffer with headroom). */
+    USHORT list[9];
+    ULONG i, pos = 0;
+    LCID lcid;
 
     root = RtlImageDirectoryEntryToData( BaseAddress, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &size );
     if (!root) return STATUS_RESOURCE_DATA_NOT_FOUND;
@@ -779,9 +785,51 @@ NTSTATUS find_entry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
 
     resdirptr = *ret;
 
-    if ((*ret = find_first_entry( resdirptr, root, want_dir ))) return STATUS_SUCCESS;
+    /* Requested language itself */
+    pos = push_language(list, pos, info->Language);
 
-    return STATUS_RESOURCE_DATA_NOT_FOUND;
+    /* Push fallback candidates */
+    switch (PRIMARYLANGID(info->Language))
+    {
+        case LANG_NEUTRAL:
+            switch (SUBLANGID(info->Language))
+            {
+                case SUBLANG_NEUTRAL:
+                case SUBLANG_DEFAULT:
+                    if (NT_SUCCESS(ZwQueryDefaultLocale(TRUE, &lcid)))
+                    {
+                        pos = push_language(list, pos, LANGIDFROMLCID(lcid));
+                        pos = push_language(list, pos, PRIMARYLANGID(LANGIDFROMLCID(lcid)));
+                    }
+                    /* Fall through */
+                case SUBLANG_SYS_DEFAULT:
+                    if (NT_SUCCESS(ZwQueryDefaultLocale(FALSE, &lcid)))
+                    {
+                        pos = push_language(list, pos, LANGIDFROMLCID(lcid));
+                        pos = push_language(list, pos, PRIMARYLANGID(LANGIDFROMLCID(lcid)));
+                    }
+                    pos = push_language(list, pos, MAKELANGID(LANG_ENGLISH, SUBLANG_DEFAULT));
+                    break;
+            }
+            break;
+        default:
+            if (SUBLANGID(info->Language) != SUBLANG_NEUTRAL)
+                pos = push_language(list, pos, PRIMARYLANGID(info->Language));
+            break;
+    }
+
+    for (i = 0; i < pos; i++)
+        if ((*ret = find_entry_by_id(resdirptr, list[i], root, want_dir)))
+            return STATUS_SUCCESS;
+
+    /* Fallback to first entry if nothing found */
+    if (PRIMARYLANGID(info->Language) == LANG_NEUTRAL)
+    {
+        if ((*ret = find_first_entry(resdirptr, root, want_dir)))
+            return STATUS_SUCCESS;
+    }
+
+    return STATUS_RESOURCE_LANG_NOT_FOUND;
 
 done:
     *ret = resdirptr;
