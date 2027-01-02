@@ -250,9 +250,34 @@ NTSTATUS UDPSendDatagram(
     }
     else
     {
-        if(!(NCE = NBLocateNeighbor( &LocalAddress, NULL ))) {
+        PIP_INTERFACE LocalInterface = AddrLocateInterface(&LocalAddress);
+        if (!LocalInterface)
+        {
             UnlockObject(AddrFile);
             return STATUS_INVALID_PARAMETER;
+        }
+
+        /* Binding selects the source address, not the next hop for remote unicast. */
+        if (LocalInterface != Loopback &&
+            !AddrIsEqual(&LocalAddress, &RemoteAddress) &&
+            !IP_MULTICAST(DN2H(RemoteAddress.Address.IPv4Address)) &&
+            !UDPIsBroadcastAddress(&RemoteAddress))
+        {
+            NCE = RouteGetRouteToDestination(&RemoteAddress);
+            if (!NCE)
+            {
+                UnlockObject(AddrFile);
+                return STATUS_NETWORK_UNREACHABLE;
+            }
+        }
+        else
+        {
+            NCE = NBLocateNeighbor(&LocalAddress, NULL);
+            if (!NCE)
+            {
+                UnlockObject(AddrFile);
+                return STATUS_INVALID_PARAMETER;
+            }
         }
     }
 
