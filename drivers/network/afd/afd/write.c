@@ -257,72 +257,186 @@ static NTSTATUS NTAPI SendComplete
     return STATUS_SUCCESS;
 }
 
-static IO_COMPLETION_ROUTINE PacketSocketSendComplete;
-static NTSTATUS NTAPI PacketSocketSendComplete
-( PDEVICE_OBJECT DeviceObject,
-  PIRP Irp,
-  PVOID Context ) {
-    PAFD_FCB FCB = (PAFD_FCB)Context;
-    PLIST_ENTRY NextIrpEntry;
-    PIRP NextIrp;
-    PAFD_SEND_INFO SendReq;
+typedef struct _AFD_DATAGRAM_SEND
+{
+    PAFD_FCB Fcb;
+    TDI_CONNECTION_INFORMATION Target;
+    /* The transport address and optional gathered payload follow Target. */
+} AFD_DATAGRAM_SEND, *PAFD_DATAGRAM_SEND;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+static VOID
+FinishPacketSend(PAFD_DATAGRAM_SEND Send, NTSTATUS Status, ULONG_PTR Bytes)
+{
+    PAFD_FCB FCB = Send->Fcb;
+    PLIST_ENTRY Head = &FCB->PendingIrpList[FUNCTION_SEND], Entry;
 
-    AFD_DbgPrint(MID_TRACE,("Called, status %x, %u bytes used\n",
-                            Irp->IoStatus.Status,
-                            Irp->IoStatus.Information));
+    /* Cancellation may have removed this request while the transport was busy. */
+    for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+    {
+        PIRP Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+        PIO_STACK_LOCATION IrpSp;
+        PAFD_SEND_INFO Request;
 
-    if( !SocketAcquireStateLock( FCB ) )
-        return STATUS_FILE_CLOSED;
+        if (Irp->Tail.Overlay.DriverContext[2] != Send)
+            continue;
+        Irp->Tail.Overlay.DriverContext[2] = NULL;
+        if (!IoSetCancelRoutine(Irp, NULL))
+            break;
 
-    ASSERT(FCB->SendIrp.InFlightRequest == Irp);
-    FCB->SendIrp.InFlightRequest = NULL;
-    /* Request is not in flight any longer */
-
-    if( FCB->SharedData.State == SOCKET_STATE_CLOSED ) {
-        /* Cleanup our IRP queue because the FCB is being destroyed */
-        while( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_SEND] ) ) {
-            NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]);
-            NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-            SendReq = GetLockedData(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
-            NextIrp->IoStatus.Status = STATUS_FILE_CLOSED;
-            NextIrp->IoStatus.Information = 0;
-            (void)IoSetCancelRoutine(NextIrp, NULL);
-            UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
-            UnlockRequest( NextIrp, IoGetCurrentIrpStackLocation( NextIrp ) );
-            IoCompleteRequest( NextIrp, IO_NETWORK_INCREMENT );
-        }
-        SocketStateUnlock( FCB );
-        return STATUS_FILE_CLOSED;
+        RemoveEntryList(Entry);
+        IrpSp = IoGetCurrentIrpStackLocation(Irp);
+        Request = GetLockedData(Irp, IrpSp);
+        UnlockBuffers(Request->BufferArray, Request->BufferCount, FALSE);
+        UnlockRequest(Irp, IrpSp);
+        Irp->IoStatus.Status = Status;
+        Irp->IoStatus.Information = NT_SUCCESS(Status) ? Bytes : 0;
+        IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+        break;
     }
 
-    ASSERT(!IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]));
-
-    /* TDI spec guarantees FIFO ordering on IRPs */
-    NextIrpEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]);
-    NextIrp = CONTAINING_RECORD(NextIrpEntry, IRP, Tail.Overlay.ListEntry);
-
-    SendReq = GetLockedData(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
-
-    NextIrp->IoStatus.Status = Irp->IoStatus.Status;
-    NextIrp->IoStatus.Information = Irp->IoStatus.Information;
-
-    (void)IoSetCancelRoutine(NextIrp, NULL);
-
-    UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
-
-    UnlockRequest(NextIrp, IoGetCurrentIrpStackLocation(NextIrp));
-
-    IoCompleteRequest(NextIrp, IO_NETWORK_INCREMENT);
-
+    ExFreePoolWithTag(Send, TAG_AFD_TDI_CONNECTION_INFORMATION);
     FCB->PollState |= AFD_EVENT_SEND;
     FCB->PollStatus[FD_WRITE_BIT] = STATUS_SUCCESS;
     PollReeval(FCB->DeviceExt, FCB->FileObject);
+}
 
+static IO_COMPLETION_ROUTINE PacketSocketSendComplete;
+static NTSTATUS NTAPI
+PacketSocketSendComplete(PDEVICE_OBJECT DeviceObject, PIRP Irp, PVOID Context)
+{
+    PAFD_DATAGRAM_SEND Send = Context;
+    PAFD_FCB FCB = Send->Fcb;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    /* Release the transport MDL before freeing any gathered data it describes. */
+    if (Irp->MdlAddress)
+    {
+        MmUnlockPages(Irp->MdlAddress);
+        IoFreeMdl(Irp->MdlAddress);
+        Irp->MdlAddress = NULL;
+    }
+
+    NT_VERIFY(SocketAcquireStateLock(FCB));
+    FinishPacketSend(Send, Irp->IoStatus.Status, Irp->IoStatus.Information);
     SocketStateUnlock(FCB);
-
+    ObDereferenceObject(FCB->FileObject);
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+PacketSocketSend(PAFD_FCB FCB, PIRP Irp, PAFD_SEND_INFO Request, KPROCESSOR_MODE LockMode,
+                 PTRANSPORT_ADDRESS Address, USHORT AddressType)
+{
+    PAFD_DATAGRAM_SEND Send = NULL;
+    UINT Count = Request->BufferCount, i, Length = 0, Limit = MAXUSHORT;
+    UINT AddressSize = TaLengthOfTransportAddressByType(AddressType);
+    USHORT AddressLength;
+    PAFD_WSABUF Buffers;
+    PAFD_MAPBUF Map;
+    PCHAR Data;
+    PIRP TransportIrp = NULL;
+    NTSTATUS Status;
+
+    if (!AddressSize)
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+
+    Buffers = LockBuffers(Request->BufferArray, Count, NULL, NULL, FALSE, FALSE, LockMode);
+    if (!Buffers)
+        return UnlockAndMaybeComplete(FCB, STATUS_ACCESS_VIOLATION, Irp, 0);
+    Request->BufferArray = Buffers;
+    Map = (PAFD_MAPBUF)(Buffers + Count);
+
+    if (AddressType == TDI_ADDRESS_TYPE_IP && !(FCB->Flags & AFD_ENDPOINT_RAW))
+        Limit -= 20 + 8; /* IPv4 and UDP headers */
+    for (i = 0; i < Count; ++i)
+    {
+        if (Buffers[i].len > Limit - Length)
+        {
+            Status = STATUS_BUFFER_OVERFLOW;
+            goto Failed;
+        }
+        Length += Buffers[i].len;
+    }
+
+    Send = ExAllocatePoolWithTag(NonPagedPool,
+                                 sizeof(*Send) + AddressSize + (Count > 1 ? Length : 0),
+                                 TAG_AFD_TDI_CONNECTION_INFORMATION);
+    if (!Send)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Failed;
+    }
+    Send->Fcb = FCB;
+    Status = TdiBuildNullConnectionInfoInPlace(&Send->Target, AddressType);
+    if (!NT_SUCCESS(Status))
+        goto Failed;
+    Status = TdiBuildConnectionInfoInPlace(&Send->Target, Address);
+    if (!NT_SUCCESS(Status))
+        goto Failed;
+    Address = Send->Target.RemoteAddress;
+    AddressLength = (USHORT)TdiAddressSizeFromType(AddressType);
+    if (Address->TAAddressCount != 1 ||
+        Address->Address[0].AddressType != AddressType ||
+        Address->Address[0].AddressLength < AddressLength)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto Failed;
+    }
+    /* A padded sockaddr may be larger than the transport address copied above. */
+    Address->Address[0].AddressLength = AddressLength;
+
+    Data = Buffers[0].buf;
+    if (Count > 1)
+    {
+        UINT Offset = 0;
+
+        /* TCP/IP consumes a single MDL for a datagram. */
+        Data = (PCHAR)Send->Target.RemoteAddress + AddressSize;
+        for (i = 0; i < Count; ++i)
+        {
+            PVOID Source;
+
+            if (!Buffers[i].len)
+                continue;
+            Source = MmGetSystemAddressForMdlSafe(Map[i].Mdl, NormalPagePriority);
+            if (!Source)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Failed;
+            }
+            RtlCopyMemory(Data + Offset, Source, Buffers[i].len);
+            Offset += Buffers[i].len;
+        }
+    }
+
+    Irp->Tail.Overlay.DriverContext[2] = Send;
+    Status = QueueUserModeIrp(FCB, Irp, FUNCTION_SEND);
+    if (Status != STATUS_PENDING)
+    {
+        ExFreePoolWithTag(Send, TAG_AFD_TDI_CONNECTION_INFORMATION);
+        SocketStateUnlock(FCB);
+        return Status;
+    }
+
+    /* The user IRP can be cancelled before its independent transport IRP completes. */
+    ObReferenceObject(FCB->FileObject);
+    FCB->PollState &= ~AFD_EVENT_SEND;
+    Status = TdiSendDatagram(&TransportIrp, FCB->AddressFile.Object, Data, Length,
+                             &Send->Target, PacketSocketSendComplete, Send);
+    /* A submitted IRP owns completion, even when the transport completes inline. */
+    if (!TransportIrp)
+        FinishPacketSend(Send, Status, Length);
+    SocketStateUnlock(FCB);
+    if (!TransportIrp)
+        ObDereferenceObject(FCB->FileObject);
+    return STATUS_PENDING;
+
+Failed:
+    if (Send)
+        ExFreePoolWithTag(Send, TAG_AFD_TDI_CONNECTION_INFORMATION);
+    UnlockBuffers(Buffers, Count, FALSE);
+    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
 }
 
 NTSTATUS NTAPI
@@ -344,75 +458,23 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     FCB->EventSelectDisabled &= ~AFD_EVENT_SEND;
 
-    if( FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS )
+    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
     {
-        PAFD_SEND_INFO_UDP SendReq;
-        PTDI_CONNECTION_INFORMATION TargetAddress;
+        PTRANSPORT_ADDRESS Peer = FCB->RemoteAddress;
 
-        /* Check that the socket is bound */
-        if( FCB->SharedData.State != SOCKET_STATE_BOUND || !FCB->RemoteAddress )
+        if (FCB->SharedData.State != SOCKET_STATE_BOUND || !Peer ||
+            TaLengthOfTransportAddress(Peer) <
+                TaLengthOfTransportAddressByType(Peer->Address[0].AddressType))
         {
-            AFD_DbgPrint(MIN_TRACE,("Invalid parameter\n"));
-            return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp,
-                                           0 );
+            return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
         }
 
-        if( !(SendReq = LockRequest( Irp, IrpSp, FALSE, &LockMode )) )
-            return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY, Irp, 0 );
+        SendReq = LockRequest(Irp, IrpSp, FALSE, &LockMode);
+        if (!SendReq)
+            return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
 
-        /* Must lock buffers before handing off user data */
-        SendReq->BufferArray = LockBuffers( SendReq->BufferArray,
-                                            SendReq->BufferCount,
-                                            NULL, NULL,
-                                            FALSE, FALSE, LockMode );
-
-        if( !SendReq->BufferArray ) {
-            return UnlockAndMaybeComplete( FCB, STATUS_ACCESS_VIOLATION,
-                                           Irp, 0 );
-        }
-
-        Status = TdiBuildConnectionInfo( &TargetAddress, FCB->RemoteAddress );
-
-        if( NT_SUCCESS(Status) ) {
-            FCB->PollState &= ~AFD_EVENT_SEND;
-
-            Status = QueueUserModeIrp(FCB, Irp, FUNCTION_SEND);
-            if (Status == STATUS_PENDING)
-            {
-                if (SendReq->BufferCount > 1)
-                {
-                    AFD_DbgPrint(MIN_TRACE,("WARN: More than one buffer %ld\n", SendReq->BufferCount));
-                }
-                Status = TdiSendDatagram(&FCB->SendIrp.InFlightRequest,
-                                         FCB->AddressFile.Object,
-                                         SendReq->BufferArray[0].buf,
-                                         SendReq->BufferArray[0].len,
-                                         TargetAddress,
-                                         PacketSocketSendComplete,
-                                         FCB);
-                if (Status != STATUS_PENDING)
-                {
-                    NT_VERIFY(RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]) == &Irp->Tail.Overlay.ListEntry);
-                    Irp->IoStatus.Status = Status;
-                    Irp->IoStatus.Information = ((Status == STATUS_SUCCESS) ? SendReq->BufferArray[0].len : 0);
-                    (void)IoSetCancelRoutine(Irp, NULL);
-                    UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
-                    UnlockRequest(Irp, IoGetCurrentIrpStackLocation(Irp));
-                    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-                }
-            }
-
-            ExFreePoolWithTag(TargetAddress, TAG_AFD_TDI_CONNECTION_INFORMATION);
-
-            SocketStateUnlock(FCB);
-
-            return STATUS_PENDING;
-        }
-        else
-        {
-            UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
-            return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-        }
+        return PacketSocketSend(FCB, Irp, SendReq, LockMode, Peer,
+                                Peer->Address[0].AddressType);
     }
 
     if (FCB->PollState & AFD_EVENT_CLOSE)
@@ -568,7 +630,9 @@ NTSTATUS NTAPI
 AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
                          PIO_STACK_LOCATION IrpSp) {
     NTSTATUS Status = STATUS_SUCCESS;
-    PTDI_CONNECTION_INFORMATION TargetAddress;
+    PTRANSPORT_ADDRESS Address;
+    USHORT AddressType;
+    ULONG AddressSize;
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     PAFD_FCB FCB = FileObject->FsContext;
     PAFD_SEND_INFO_UDP SendReq;
@@ -599,88 +663,42 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     if( !(SendReq = LockRequest( Irp, IrpSp, FALSE, &LockMode )) )
         return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
 
+    Address = SendReq->TdiConnection.RemoteAddress;
+    if (!Address || SendReq->TdiConnection.RemoteAddressLength <
+                    (LONG)FIELD_OFFSET(TRANSPORT_ADDRESS, Address[0].Address))
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+
+    _SEH2_TRY
+    {
+        if (LockMode == UserMode)
+            ProbeForRead(Address, FIELD_OFFSET(TRANSPORT_ADDRESS, Address[0].Address), 1);
+        AddressType = Address->Address[0].AddressType;
+        AddressSize = TaLengthOfTransportAddressByType(AddressType);
+        if (!AddressSize || AddressSize > (ULONG)SendReq->TdiConnection.RemoteAddressLength)
+            _SEH2_YIELD(return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0));
+        if (LockMode == UserMode)
+            ProbeForRead(Address, AddressSize, 1);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+        _SEH2_YIELD(return UnlockAndMaybeComplete(FCB, Status, Irp, 0));
+    }
+    _SEH2_END;
+
     if (FCB->SharedData.State == SOCKET_STATE_CREATED)
     {
         if (FCB->LocalAddress)
-        {
             ExFreePoolWithTag(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
-        }
+        FCB->LocalAddress = TaBuildNullTransportAddress(AddressType);
+        if (!FCB->LocalAddress)
+            return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
 
-        FCB->LocalAddress =
-        TaBuildNullTransportAddress( ((PTRANSPORT_ADDRESS)SendReq->TdiConnection.RemoteAddress)->
-                                      Address[0].AddressType );
-
-        if( FCB->LocalAddress ) {
-            Status = WarmSocketForBind( FCB, AFD_SHARE_WILDCARD );
-
-            if( NT_SUCCESS(Status) )
-                FCB->SharedData.State = SOCKET_STATE_BOUND;
-            else
-                return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-        } else
-            return UnlockAndMaybeComplete
-            ( FCB, STATUS_NO_MEMORY, Irp, 0 );
+        Status = WarmSocketForBind(FCB, AFD_SHARE_WILDCARD);
+        if (!NT_SUCCESS(Status))
+            return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+        FCB->SharedData.State = SOCKET_STATE_BOUND;
     }
 
-    SendReq->BufferArray = LockBuffers( SendReq->BufferArray,
-                                        SendReq->BufferCount,
-                                        NULL, NULL,
-                                        FALSE, FALSE, LockMode );
-
-    if( !SendReq->BufferArray )
-        return UnlockAndMaybeComplete( FCB, STATUS_ACCESS_VIOLATION,
-                                       Irp, 0 );
-
-    AFD_DbgPrint
-        (MID_TRACE,("RemoteAddress #%d Type %u\n",
-                    ((PTRANSPORT_ADDRESS)SendReq->TdiConnection.RemoteAddress)->
-                    TAAddressCount,
-                    ((PTRANSPORT_ADDRESS)SendReq->TdiConnection.RemoteAddress)->
-                    Address[0].AddressType));
-
-    Status = TdiBuildConnectionInfo( &TargetAddress,
-                            ((PTRANSPORT_ADDRESS)SendReq->TdiConnection.RemoteAddress) );
-
-    /* Check the size of the Address given ... */
-
-    if( NT_SUCCESS(Status) ) {
-        FCB->PollState &= ~AFD_EVENT_SEND;
-
-        Status = QueueUserModeIrp(FCB, Irp, FUNCTION_SEND);
-        if (Status == STATUS_PENDING)
-        {
-            if (SendReq->BufferCount > 1)
-            {
-                AFD_DbgPrint(MIN_TRACE,("WARN: More than one buffer %ld\n", SendReq->BufferCount));
-            }
-            Status = TdiSendDatagram(&FCB->SendIrp.InFlightRequest,
-                                     FCB->AddressFile.Object,
-                                     SendReq->BufferArray[0].buf,
-                                     SendReq->BufferArray[0].len,
-                                     TargetAddress,
-                                     PacketSocketSendComplete,
-                                     FCB);
-            if (Status != STATUS_PENDING)
-            {
-                NT_VERIFY(RemoveHeadList(&FCB->PendingIrpList[FUNCTION_SEND]) == &Irp->Tail.Overlay.ListEntry);
-                Irp->IoStatus.Status = Status;
-                Irp->IoStatus.Information = ((Status == STATUS_SUCCESS) ? SendReq->BufferArray[0].len : 0);
-                (void)IoSetCancelRoutine(Irp, NULL);
-                UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
-                UnlockRequest(Irp, IoGetCurrentIrpStackLocation(Irp));
-                IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
-            }
-        }
-
-        ExFreePoolWithTag(TargetAddress, TAG_AFD_TDI_CONNECTION_INFORMATION);
-
-        SocketStateUnlock(FCB);
-
-        return STATUS_PENDING;
-    }
-    else
-    {
-        UnlockBuffers(SendReq->BufferArray, SendReq->BufferCount, FALSE);
-        return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-    }
+    return PacketSocketSend(FCB, Irp, (PAFD_SEND_INFO)SendReq, LockMode, Address, AddressType);
 }
