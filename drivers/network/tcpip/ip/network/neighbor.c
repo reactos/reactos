@@ -88,6 +88,72 @@ VOID NBFlushPacketQueue( PNEIGHBOR_CACHE_ENTRY NCE,
     }
 }
 
+VOID
+NBReferenceNeighbor(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE)
+{
+    InterlockedIncrement(&NCE->RefCount);
+}
+
+VOID
+NBDereferenceNeighbor(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE)
+{
+    if (InterlockedDecrement(&NCE->RefCount) == 0)
+        ExFreePoolWithTag(NCE, NCE_TAG);
+}
+
+BOOLEAN
+NBAddRouteReference(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE)
+{
+    KIRQL OldIrql;
+    ULONG HashValue;
+    BOOLEAN Added = FALSE;
+
+    HashValue  = *(PULONG)(&NCE->Address.Address);
+    HashValue ^= HashValue >> 16;
+    HashValue ^= HashValue >> 8;
+    HashValue ^= HashValue >> 4;
+    HashValue &= NB_HASHMASK;
+
+    /* The lock keeps NBTimeout from removing it meanwhile */
+    TcpipAcquireSpinLock(&NeighborCache[HashValue].Lock, &OldIrql);
+
+    if (!NCE->Removed)
+    {
+        NBReferenceNeighbor(NCE);
+        InterlockedIncrement(&NCE->RouteCount);
+        Added = TRUE;
+    }
+
+    TcpipReleaseSpinLock(&NeighborCache[HashValue].Lock, OldIrql);
+
+    return Added;
+}
+
+VOID
+NBRemoveRouteReference(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE)
+{
+    InterlockedDecrement(&NCE->RouteCount);
+    NBDereferenceNeighbor(NCE);
+}
+
+/* Must be called with table lock acquired, after unlinking the NCE */
+static
+VOID
+NBDiscardNeighbor(
+    _Inout_ PNEIGHBOR_CACHE_ENTRY NCE,
+    _In_ NTSTATUS ErrorCode)
+{
+    NCE->Removed = TRUE;
+    NBFlushPacketQueue(NCE, ErrorCode);
+
+    /* Drop the table's reference */
+    NBDereferenceNeighbor(NCE);
+}
+
 VOID NBTimeout(VOID)
 /*
  * FUNCTION: Neighbor address cache timeout handler
@@ -137,9 +203,6 @@ VOID NBTimeout(VOID)
                     NBSendSolicit(NCE);
                 }
                 if (NCE->EventTimer - NCE->EventCount == 0) {
-                    /* Unlink and destroy the NCE */
-                    *PrevNCE = NCE->Next;
-
                     /* Choose the proper failure status */
                     if (NCE->State & NUD_INCOMPLETE)
                     {
@@ -152,11 +215,20 @@ VOID NBTimeout(VOID)
                         Status = NDIS_STATUS_REQUEST_ABORTED;
                     }
 
+                    if (NCE->RouteCount == 0)
+                    {
+                        /* Unlink and destroy the NCE */
+                        *PrevNCE = NCE->Next;
+                        NBDiscardNeighbor(NCE, Status);
+
+                        continue;
+                    }
+
+                    /* Routes still use it, so resolve it again */
                     NBFlushPacketQueue(NCE, Status);
-
-                    ExFreePoolWithTag(NCE, NCE_TAG);
-
-                    continue;
+                    NCE->State = NUD_INCOMPLETE;
+                    NCE->EventTimer = ARP_INCOMPLETE_TIMEOUT;
+                    NCE->EventCount = 0;
                 }
             }
             PrevNCE = &NCE->Next;
@@ -202,10 +274,7 @@ VOID NBShutdown(VOID)
       while (CurNCE) {
           NextNCE = CurNCE->Next;
 
-          /* Flush wait queue */
-	  NBFlushPacketQueue( CurNCE, NDIS_STATUS_NOT_ACCEPTED );
-
-          ExFreePoolWithTag(CurNCE, NCE_TAG);
+          NBDiscardNeighbor(CurNCE, NDIS_STATUS_NOT_ACCEPTED);
 
 	  CurNCE = NextNCE;
       }
@@ -254,8 +323,7 @@ VOID NBDestroyNeighborsForInterface(PIP_INTERFACE Interface)
                 /* Unlink and destroy the NCE */
                 *PrevNCE = NCE->Next;
 
-                NBFlushPacketQueue(NCE, NDIS_STATUS_REQUEST_ABORTED);
-                ExFreePoolWithTag(NCE, NCE_TAG);
+                NBDiscardNeighbor(NCE, NDIS_STATUS_REQUEST_ABORTED);
 
                 continue;
             }
@@ -331,6 +399,9 @@ PNEIGHBOR_CACHE_ENTRY NBAddNeighbor(
   NCE->EventTimer = EventTimer;
   NCE->EventCount = 0;
   InitializeListHead( &NCE->PacketQueue );
+  NCE->RefCount = 2; /* Table and caller */
+  NCE->Removed = FALSE;
+  NCE->RouteCount = 0;
 
   TI_DbgPrint(MID_TRACE,("NCE: %x\n", NCE));
 
@@ -505,6 +576,9 @@ PNEIGHBOR_CACHE_ENTRY NBLocateNeighbor(
       }
   }
 
+  if (NCE != NULL)
+      NBReferenceNeighbor(NCE);
+
   TcpipReleaseSpinLock(&NeighborCache[HashValue].Lock, OldIrql);
 
   TI_DbgPrint(MAX_TRACE, ("Leaving.\n"));
@@ -588,6 +662,14 @@ BOOLEAN NBQueuePacket(
 
   TcpipAcquireSpinLock(&NeighborCache[HashValue].Lock, &OldIrql);
 
+  /* Nothing would ever complete a packet queued on a removed NCE */
+  if (NCE->Removed)
+  {
+      TcpipReleaseSpinLock(&NeighborCache[HashValue].Lock, OldIrql);
+      ExFreePoolWithTag(Packet, NEIGHBOR_PACKET_TAG);
+      return FALSE;
+  }
+
   Packet->Complete = PacketComplete;
   Packet->Context = PacketContext;
   Packet->Packet = NdisPacket;
@@ -636,8 +718,7 @@ VOID NBRemoveNeighbor(
           /* Found it, now unlink it from the list */
           *PrevNCE = CurNCE->Next;
 
-	  NBFlushPacketQueue( CurNCE, NDIS_STATUS_REQUEST_ABORTED );
-          ExFreePoolWithTag(CurNCE, NCE_TAG);
+          NBDiscardNeighbor(CurNCE, NDIS_STATUS_REQUEST_ABORTED);
 
 	  break;
         }

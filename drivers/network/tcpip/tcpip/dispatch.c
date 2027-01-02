@@ -1662,7 +1662,11 @@ WaitForHwAddress ( PDEVICE_OBJECT DeviceObject, PVOID Context) {
             break;
         }
 
-        NCE = NULL;
+        if (NCE) {
+            NBDereferenceNeighbor(NCE);
+            NCE = NULL;
+        }
+
         Wait.QuadPart = -10000;
         KeDelayExecutionThread(KernelMode, FALSE, &Wait);
         KeQuerySystemTime(&Now);
@@ -1679,6 +1683,8 @@ WaitForHwAddress ( PDEVICE_OBJECT DeviceObject, PVOID Context) {
             Irp->IoStatus.Information = NCE->LinkAddressLength;
             Status = STATUS_SUCCESS;
         }
+
+        NBDereferenceNeighbor(NCE);
     }
 
     ExFreePoolWithTag(WorkItem, QUERY_CONTEXT_TAG);
@@ -1738,6 +1744,7 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
         }
 
         Interface = NCE->Interface;
+        NBDereferenceNeighbor(NCE);
     }
     else {
         Interface = AddrLocateInterface(&Local);
@@ -1772,6 +1779,7 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
     NCE = NBLocateNeighbor(&Remote, Interface);
     if (NCE != NULL) {
         if (NCE->LinkAddressLength > IrpSp->Parameters.DeviceIoControl.OutputBufferLength) {
+            NBDereferenceNeighbor(NCE);
             IoFreeWorkItem(WorkItem->WorkItem);
             ExFreePoolWithTag(WorkItem, QUERY_CONTEXT_TAG);
             Status = STATUS_INVALID_BUFFER_SIZE;
@@ -1781,6 +1789,7 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
         if (!(NCE->State & NUD_INCOMPLETE)) {
             PVOID LinkAddress = ExAllocatePoolWithTag(PagedPool, NCE->LinkAddressLength, QUERY_CONTEXT_TAG);
             if (LinkAddress == NULL) {
+                NBDereferenceNeighbor(NCE);
                 IoFreeWorkItem(WorkItem->WorkItem);
                 ExFreePoolWithTag(WorkItem, QUERY_CONTEXT_TAG);
                 Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -1790,6 +1799,8 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
             NBUpdateNeighbor(NCE, LinkAddress, NUD_INCOMPLETE);
             ExFreePoolWithTag(LinkAddress, QUERY_CONTEXT_TAG);
         }
+
+        NBDereferenceNeighbor(NCE);
     }
 
     if (!ARPTransmit(&Remote, NULL, Interface)) {

@@ -276,12 +276,15 @@ VOID ARPReceive(
         /* We know the sender. Update the hardware address
            and state in our neighbor address cache */
         NBUpdateNeighbor(NCE, SenderHWAddress, 0);
+        NBDereferenceNeighbor(NCE);
     } else {
         /* The packet had our protocol address as target. The sender
            may want to communicate with us soon, so add his address
            to our address cache */
-        NBAddNeighbor(Interface, &SrcAddress, SenderHWAddress,
-                      Header->HWAddrLen, 0, ARP_COMPLETE_TIMEOUT);
+        NCE = NBAddNeighbor(Interface, &SrcAddress, SenderHWAddress,
+                            Header->HWAddrLen, 0, ARP_COMPLETE_TIMEOUT);
+        if (NCE)
+            NBDereferenceNeighbor(NCE);
     }
 
     if (Header->Opcode != ARP_OPCODE_REQUEST)

@@ -56,7 +56,11 @@ NTSTATUS IPSendFragment(
     TI_DbgPrint(MAX_TRACE, ("Called. NdisPacket (0x%X)  NCE (0x%X).\n", NdisPacket, NCE));
 
     TI_DbgPrint(MAX_TRACE, ("NCE->State = %d.\n", NCE->State));
-    return NBQueuePacket(NCE, NdisPacket, IPSendComplete, IFC);
+    /* FALSE is STATUS_SUCCESS, so don't return the BOOLEAN as is */
+    if (!NBQueuePacket(NCE, NdisPacket, IPSendComplete, IFC))
+        return STATUS_UNSUCCESSFUL;
+
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN PrepareNextFragment(
