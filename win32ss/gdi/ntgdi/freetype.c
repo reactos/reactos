@@ -340,7 +340,7 @@ BYTE FASTCALL IntCharSetFromCodePage(UINT uCodePage)
 static __inline VOID
 FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
                      const LOGFONTW *LogFont,
-                     const PLIST_ENTRY Head);
+                     const PLIST_ENTRY Head, PUNICODE_STRING Family);
 
 static BOOL
 MatchFontName(PSHARED_FACE SharedFace, PUNICODE_STRING Name1, FT_UShort NameID, FT_UShort LangID);
@@ -365,15 +365,16 @@ FontLink_PrepareFontInfo(
 
     MatchPenalty = MAXULONG;
     pFontObj = NULL;
+    RtlInitUnicodeString(&FaceName, pFontLink->LogFont.lfFaceName);
 
     // Search private fonts
     Win32Process = PsGetCurrentProcessWin32Process();
     FindBestFontFromList(&pFontObj, &MatchPenalty, &pFontLink->LogFont,
-                         &Win32Process->PrivateFontListHead);
+                         &Win32Process->PrivateFontListHead, &FaceName);
 
     // Search system fonts
     FindBestFontFromList(&pFontObj, &MatchPenalty, &pFontLink->LogFont,
-                         &g_FontListHead);
+                         &g_FontListHead, &FaceName);
 
     if (!pFontObj) // Not found?
     {
@@ -383,15 +384,6 @@ FontLink_PrepareFontInfo(
 
     pFontGDI = ObjToGDI(pFontObj, FONT);
     pFontLink->SharedFace = pFontGDI->SharedFace;
-
-    // FontLink uses family name
-    RtlInitUnicodeString(&FaceName, pFontLink->LogFont.lfFaceName);
-    if (!MatchFontName(pFontLink->SharedFace, &FaceName, TT_NAME_ID_FONT_FAMILY, LANG_ENGLISH) &&
-        !MatchFontName(pFontLink->SharedFace, &FaceName, TT_NAME_ID_FONT_FAMILY, gusLanguageID))
-    {
-        pFontLink->bIgnore = TRUE;
-        return FALSE;
-    }
 
     return TRUE;
 }
@@ -5760,7 +5752,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
 static __inline VOID
 FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
                      const LOGFONTW *LogFont,
-                     const PLIST_ENTRY Head)
+                     const PLIST_ENTRY Head, PUNICODE_STRING Family)
 {
     ULONG Penalty;
     PLIST_ENTRY Entry;
@@ -5787,6 +5779,13 @@ FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
         FontGDI = CurrentEntry->Font;
         ASSERT(FontGDI);
         Face = FontGDI->SharedFace->Face;
+
+        if (Family &&
+            !MatchFontName(FontGDI->SharedFace, Family, TT_NAME_ID_FONT_FAMILY, LANG_ENGLISH) &&
+            !MatchFontName(FontGDI->SharedFace, Family, TT_NAME_ID_FONT_FAMILY, gusLanguageID))
+        {
+            continue;
+        }
 
         /* get text metrics */
         ASSERT_FREETYPE_LOCK_HELD();
@@ -6035,12 +6034,12 @@ TextIntRealizeFont(HFONT FontHandle, PTEXTOBJ pTextObj)
     IntLockFreeType();
     IntLockProcessPrivateFonts(Win32Process);
     FindBestFontFromList(&TextObj->Font, &MatchPenalty, &SubstitutedLogFont,
-                         &Win32Process->PrivateFontListHead);
+                         &Win32Process->PrivateFontListHead, NULL);
     IntUnLockProcessPrivateFonts(Win32Process);
 
     /* Search system fonts */
     FindBestFontFromList(&TextObj->Font, &MatchPenalty, &SubstitutedLogFont,
-                         &g_FontListHead);
+                         &g_FontListHead, NULL);
     IntUnLockFreeType();
 
     if (NULL == TextObj->Font)
