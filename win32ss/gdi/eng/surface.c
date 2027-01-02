@@ -75,8 +75,14 @@ SURFACE_vCleanup(PVOID ObjectBody)
         /* Only bitmaps can have bits */
         ASSERT(psurf->SurfObj.iType == STYPE_BITMAP);
 
-        /* Check if it is a DIB section */
-        if (psurf->hDIBSection)
+        /* Check if it is a DIB section or a secure handle */
+        if (psurf->hSecure && !psurf->hDIBSection)
+        {
+            /* Unsecure the handle */
+            MmUnsecureVirtualMemory(psurf->hSecure);
+            psurf->hSecure = NULL;
+        }
+        else if (psurf->hDIBSection)
         {
             /* Unmap the section view */
             EngUnmapSectionView(pvBits, psurf->dwOffset, psurf->hSecure);
@@ -128,9 +134,14 @@ SURFACE_AllocSurface(
     SURFOBJ *pso;
     PVOID pvSection;
 
-    NT_ASSERT(!pvBits || (iType == STYPE_BITMAP));
-    NT_ASSERT((iFormat <= BMF_32BPP) || (cjBufSize != 0));
-    NT_ASSERT((LONG)cy > 0);
+    /* Verify parameters */
+    if ((pvBits && iType != STYPE_BITMAP) ||
+        (iFormat > BMF_32BPP && !cjBufSize))
+    {
+        DPRINT1("Invalid parameters: pvBits %p, iType %u, iFormat %lu, cjBufSize %lu\n",
+                pvBits, iType, iFormat, cjBufSize);
+        return NULL;
+    }
 
     /* Verify format */
     if ((iFormat < BMF_1BPP) || (iFormat > BMF_PNG))
@@ -139,16 +150,18 @@ SURFACE_AllocSurface(
         return NULL;
     }
 
+    /* Verify size */
+    if (cx <= 0 || cx >= 0x8000000 || cy <= 0 || cy >= 0x8000000)
+    {
+        DPRINT1("Invalid bitmap size: cx %d, cy %d\n", cx, cy);
+        return NULL;
+    }
+
     /* Get bits per pixel from the format */
     cBitsPixel = gajBitsPerFormat[iFormat];
 
-    /* Are bits and a width in bytes given? */
-    if (pvBits && cjWidth)
-    {
-        /* Align the width (Windows compatibility, drivers expect that) */
-        cjWidth = WIDTH_BYTES_ALIGN32((cjWidth << 3) / cBitsPixel, cBitsPixel);
-    }
-    else
+    /* Aren't bits or a width in bytes given? */
+    if (!pvBits || !cjWidth)
     {
         /* Calculate width from the bitmap width in pixels */
         cjWidth = WIDTH_BYTES_ALIGN32(cx, cBitsPixel);
@@ -205,7 +218,7 @@ SURFACE_AllocSurface(
     }
 
     /* Check for arithmetic overflow */
-    if (cjObject < sizeof(SURFACE))
+    if (cjObject < sizeof(SURFACE) || cjBits > LONG_MAX - sizeof(SURFACE))
     {
         /* Fail! */
         DPRINT1("Overflow calculating cjObject: cjBits %lu\n", cjBits);
@@ -342,12 +355,74 @@ EngCreateBitmap(
     /* Mark as API bitmap */
     psurf->flags = API_BITMAP;
 
-    /* Set public ownership */
-    GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_PUBLIC);
+    /* Set powned ownership */
+    GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_POWNED);
 
     /* Unlock the surface and return */
     SURFACE_UnlockSurface(psurf);
     return hbmp;
+}
+
+__kernel_entry
+HBITMAP
+APIENTRY
+NtGdiEngCreateBitmap(
+    _In_ SIZEL sizl,
+    _In_ LONG lWidth,
+    _In_ ULONG iFormat,
+    _In_ FLONG fl,
+    _In_opt_ PVOID pvBits)
+{
+    ULONG SafeSize = max(max(abs(lWidth), sizl.cx * gajBitsPerFormat[iFormat] / 8) * sizl.cy, 1);
+    PVOID SafeBits = NULL;
+    HANDLE hSecure = NULL;
+    PSURFACE psurf = NULL;
+    HBITMAP hBmp = NULL;
+
+    /* Validate pointer alignment */
+    if (!lWidth && pvBits && pvBits != ALIGN_DOWN_POINTER_BY(pvBits, 4))
+    {
+        DPRINT1("Invalid pointer alignment: pvBits %p\n", pvBits);
+        return NULL;
+    }
+
+    if (pvBits)
+    {
+        hSecure = MmSecureVirtualMemory(pvBits, SafeSize, PAGE_READONLY);
+        if (!hSecure) return NULL;
+        SafeBits = ExAllocatePoolWithTag(PagedPool, SafeSize, TAG_UMPD);
+        if (!SafeBits)
+        {
+            if (hSecure) MmUnsecureVirtualMemory(hSecure);
+            return NULL;
+        }
+
+        _SEH2_TRY
+        {
+            ProbeForRead(pvBits, SafeSize, sizeof(BYTE));
+            RtlCopyMemory(SafeBits, pvBits, SafeSize);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+			if (hSecure) MmUnsecureVirtualMemory(hSecure);
+			if (SafeBits) ExFreePoolWithTag(SafeBits, TAG_UMPD);
+            _SEH2_YIELD(return NULL);
+        }
+        _SEH2_END;
+    }
+
+    hBmp = EngCreateBitmap(sizl, lWidth, iFormat, fl, SafeBits);
+    if (hSecure)
+    {
+        psurf = SURFACE_ShareLockSurface(hBmp);
+        if (psurf)
+        {
+            psurf->hSecure = hSecure;
+            SURFACE_ShareUnlockSurface(psurf);
+        }
+    }
+    if (SafeBits) ExFreePoolWithTag(SafeBits, TAG_UMPD);
+    return hBmp;
 }
 
 /*
@@ -382,8 +457,8 @@ EngCreateDeviceBitmap(
     /* Set the device handle */
     psurf->SurfObj.dhsurf = dhsurf;
 
-    /* Set public ownership */
-    GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_PUBLIC);
+    /* Set powned ownership */
+    GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_POWNED);
 
     /* Get the handle for the bitmap */
     hbmp = (HBITMAP)psurf->SurfObj.hsurf;
@@ -422,8 +497,8 @@ EngCreateDeviceSurface(
     /* Set the device handle */
     psurf->SurfObj.dhsurf = dhsurf;
 
-    /* Set public ownership */
-    GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_PUBLIC);
+    /* Set powned ownership */
+    GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_POWNED);
 
     /* Get the handle for the surface */
     hsurf = psurf->SurfObj.hsurf;
@@ -585,6 +660,22 @@ EngDeleteSurface(
 
     GDIOBJ_vDeleteObject(&psurf->BaseObject);
     return TRUE;
+}
+
+__kernel_entry
+BOOL
+APIENTRY
+NtGdiEngDeleteSurface(
+    _In_ HSURF hsurf)
+{
+    if (GDI_HANDLE_IS_STOCKOBJ(hsurf)) return TRUE;
+
+    if (GreGetObjectOwner(hsurf) != GDI_OBJ_HMGR_POWNED)
+    {
+        return FALSE;
+    }
+
+    return EngDeleteSurface(hsurf);
 }
 
 BOOL
