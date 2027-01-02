@@ -1065,16 +1065,35 @@ IntScrollGetObjectId(INT SBType)
 }
 
 static void
+IntSetDisabledScrollBarState(PWND pWnd, PSCROLLBARINFO psbi)
+{
+   if (!(pWnd->style & WS_DISABLED))
+      return;
+
+   /* Grey out the arrows and hide the thumb */
+   psbi->rgstate[SCROLL_TOP_ARROW] |= STATE_SYSTEM_UNAVAILABLE;
+   psbi->rgstate[SCROLL_BOTTOM_ARROW] |= STATE_SYSTEM_UNAVAILABLE;
+   psbi->xyThumbTop = 0;
+   psbi->xyThumbBottom = 0;
+}
+
+static void
 IntRefeshScrollInterior(PWND pWnd, INT nBar, PSCROLLBARINFO psbi)
 {
    HDC hdc;
+   SCROLLBARINFO Info;
    BOOL Vertical = ((nBar == SB_CTL) ? ((pWnd->style & SBS_VERT) != 0) : (nBar == SB_VERT));
 
    hdc = UserGetDCEx(pWnd, NULL, DCX_CACHE | ((nBar == SB_CTL) ? 0 : DCX_WINDOW));
    if (hdc)
    {
       co_IntGetScrollBarInfo(pWnd, IntScrollGetObjectId(nBar), psbi);
-      IntDrawScrollInterior(pWnd, hdc, nBar, Vertical, psbi);
+
+      /* psbi can be the stored info, so only change a copy */
+      Info = *psbi;
+      IntSetDisabledScrollBarState(pWnd, &Info);
+
+      IntDrawScrollInterior(pWnd, hdc, nBar, Vertical, &Info);
       UserReleaseDC(pWnd, hdc, FALSE);
    }
 }
@@ -1112,6 +1131,8 @@ IntDrawScrollBar(PWND Wnd, HDC DC, INT Bar)
 
    if (RECTL_bIsEmptyRect(&Info.rcScrollBar))
       return;
+
+   IntSetDisabledScrollBarState(Wnd, &Info);
 
    // Draw arrows
    if (Info.dxyLineButton)

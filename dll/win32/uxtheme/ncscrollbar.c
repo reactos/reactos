@@ -291,6 +291,14 @@ ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POIN
     si.fMask = SIF_ALL ;
     GetScrollInfo(pcontext->hWnd, nBar, &si);
     vertical = SCROLL_IsVertical(pcontext->hWnd, nBar);
+
+    /* A disabled window gets a greyed scrollbar */
+    if (!IsWindowEnabled(pcontext->hWnd))
+    {
+        psbi->rgstate[SCROLL_TOP_ARROW] |= STATE_SYSTEM_UNAVAILABLE;
+        psbi->rgstate[SCROLL_BOTTOM_ARROW] |= STATE_SYSTEM_UNAVAILABLE;
+    }
+
     if(psbi->rgstate[SCROLL_TOP_ARROW] & STATE_SYSTEM_UNAVAILABLE  && 
        psbi->rgstate[SCROLL_BOTTOM_ARROW] & STATE_SYSTEM_UNAVAILABLE  )
     {
