@@ -1468,6 +1468,25 @@ WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
+static BOOL RegisterKbswitchStartup(VOID)
+{
+    HKEY hKey;
+    LSTATUS error;
+    static const WCHAR szValue[] = L"%SystemRoot%\\system32\\kbswitch.exe";
+    DWORD cbValue;
+
+    error = RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+                          0, KEY_WRITE, &hKey);
+    if (error != ERROR_SUCCESS)
+        return FALSE;
+
+    cbValue = sizeof(szValue);
+    error = RegSetValueExW(hKey, L"kbswitch.exe", 0, REG_EXPAND_SZ, (PBYTE)szValue, cbValue);
+    RegCloseKey(hKey);
+
+    return error == ERROR_SUCCESS;
+}
+
 INT WINAPI
 _tWinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPTSTR lpCmdLine, INT nCmdShow)
 {
@@ -1475,6 +1494,12 @@ _tWinMain(HINSTANCE hInstance, HINSTANCE hPrevInst, LPTSTR lpCmdLine, INT nCmdSh
     MSG msg;
     HANDLE hMutex;
     HWND hwnd;
+
+    if (lstrcmpiW(lpCmdLine, L"/config") == 0)
+    {
+        RegisterKbswitchStartup();
+        ShellExecuteW(NULL, NULL, L"control.exe", L"input.dll", NULL, SW_SHOWNORMAL);
+    }
 
     switch (GetUserDefaultUILanguage())
     {
