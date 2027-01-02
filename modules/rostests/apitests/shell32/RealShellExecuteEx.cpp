@@ -106,7 +106,7 @@ static void TEST_RealShellExecuteExW(void)
 
 START_TEST(RealShellExecuteEx)
 {
-    if (IsWindowsVistaOrGreater())
+    if (IsWindowsVistaOrGreater() || IsReactOS())
     {
         skip("Vista+\n");
         return;

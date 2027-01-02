@@ -248,6 +248,16 @@ typedef struct _VM_COUNTERS_EX
 #endif
 
 //
+// Virtual Memory Counters with the private working set and shared commit
+//
+typedef struct _VM_COUNTERS_EX2
+{
+    VM_COUNTERS_EX CountersEx;
+    SIZE_T PrivateWorkingSetSize;
+    SIZE_T SharedCommitUsage;
+} VM_COUNTERS_EX2, *PVM_COUNTERS_EX2;
+
+//
 // Sub-Information Types for PFN Identity
 //
 typedef struct _MEMORY_FRAME_INFORMATION

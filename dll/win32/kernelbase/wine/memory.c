@@ -940,12 +940,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH HeapWalk( HANDLE heap, PROCESS_HEAP_ENTRY *entry )
 /* some undocumented flags (names are made up) */
 #define HEAP_ADD_USER_INFO    0x00000100
 
+#ifndef __REACTOS__
 /* not compatible with windows */
 struct kernelbase_global_data
 {
     struct mem_entry *mem_entries;
     struct mem_entry *mem_entries_end;
 };
+#endif
 
 #define MEM_FLAG_USED        1
 #define MEM_FLAG_MOVEABLE    2
@@ -1005,11 +1007,18 @@ void init_global_data(void)
 /***********************************************************************
  *           KernelBaseGetGlobalData   (kernelbase.@)
  */
+#ifdef __REACTOS__
+PKERNELBASE_GLOBAL_DATA WINAPI KernelBaseGetGlobalData(VOID)
+{
+    return &global_data;
+}
+#else
 void *WINAPI KernelBaseGetGlobalData(void)
 {
     WARN_(globalmem)( "semi-stub!\n" );
     return &global_data;
 }
+#endif
 
 
 /***********************************************************************

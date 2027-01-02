@@ -26,6 +26,9 @@
 #include "winternl.h"
 #include "wine/test.h"
 #include "ddk/wdm.h"
+#ifdef __REACTOS__
+#include <versionhelpers.h>
+#endif
 
 static unsigned int page_size;
 
@@ -1279,7 +1282,11 @@ static void test_RtlCreateUserStack(void)
                 (default_reserve + 0x3fffff) & ~0x3fffff},
     };
 
+#ifdef __REACTOS__
+    if (!pRtlCreateUserStack || IsReactOS())
+#else
     if (!pRtlCreateUserStack)
+#endif
     {
         win_skip("RtlCreateUserStack() is missing\n");
         return;

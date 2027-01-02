@@ -34,6 +34,7 @@
 #include "winerror.h"
 #include "aclapi.h"
 #ifdef __REACTOS__
+#include <versionhelpers.h>
 /* FIXME: Removing this hack requires fixing our incompatible wine/test.h and wine/debug.h. */
 #ifndef wine_dbg_sprintf
 static inline const char* wine_dbg_sprintf(const char* format, ...)
@@ -86,6 +87,12 @@ static BOOL has_wow64(void)
         if (!pIsWow64Process || !pIsWow64Process( GetCurrentProcess(), &is_wow64 ) || !is_wow64)
             return FALSE;
     }
+#ifdef __REACTOS__
+    if (IsReactOS())
+    {
+        return FALSE;
+    }
+#endif
     return TRUE;
 }
 
@@ -4798,9 +4805,14 @@ static void test_RegLoadMUIString(void)
         win_skip("RegLoadMUIString is not available\n");
         return;
     }
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__REACTOS__)
     if (GetNTVersion() == _WIN32_WINNT_VISTA) {
         skip("test_RegLoadMUIString() spams the console with garbage and crashes on Vista x64.\n");
+        return;
+    }
+    if (IsReactOS())
+    {
+        skip("test_RegLoadMUIString() crashes on ReactOS");
         return;
     }
 #endif

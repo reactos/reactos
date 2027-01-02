@@ -3,7 +3,8 @@ spec2def(lz32.dll lz32.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     version.rc
-    ${CMAKE_CURRENT_BINARY_DIR}/lz32.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/lz32.def
+    ${CMAKE_CURRENT_BINARY_DIR}/lz32_stubs.c)
 
 add_library(lz32 MODULE ${SOURCE})
 set_module_type(lz32 win32dll ENTRYPOINT 0 )

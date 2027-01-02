@@ -63,30 +63,30 @@
 342 stdcall -noname SendNotifyEx(long long long ptr long)
 344 stdcall -ordinal TaskDialog(long long wstr wstr wstr long wstr ptr)
 345 stdcall -ordinal TaskDialogIndirect(ptr ptr ptr ptr)
-350 stdcall -noname -private StrChrA(str long) kernelbase_ros.StrChrA
-351 stdcall -noname -private StrRChrA(str str long) kernelbase_ros.StrRChrA
-352 stdcall -noname -private StrCmpNA(str str long) kernelbase_ros.StrCmpNA
-353 stdcall -noname -private StrCmpNIA(str str long) kernelbase_ros.StrCmpNIA
-354 stdcall -noname -private StrStrA(str str) kernelbase_ros.StrStrA
-355 stdcall -noname -private StrStrIA(str str) kernelbase_ros.StrStrIA
-356 stdcall -noname -private StrCSpnA(str str) kernelbase_ros.StrCSpnA
-357 stdcall -noname -private StrToIntA(str) kernelbase_ros.StrToIntA
-358 stdcall -noname -private StrChrW(wstr long) kernelbase_ros.StrChrW
-359 stdcall -noname -private StrRChrW(wstr wstr long) kernelbase_ros.StrRChrW
-360 stdcall -noname -private StrCmpNW(wstr wstr long) kernelbase_ros.StrCmpNW
-361 stdcall -noname -private StrCmpNIW(wstr wstr long) kernelbase_ros.StrCmpNIW
-362 stdcall -noname -private StrStrW(wstr wstr) kernelbase_ros.StrStrW
-363 stdcall -noname -private StrStrIW(wstr wstr) kernelbase_ros.StrStrIW
-364 stdcall -noname -private StrCSpnW(wstr wstr) kernelbase_ros.StrCSpnW
-365 stdcall -noname -private StrToIntW(wstr) kernelbase_ros.StrToIntW
-366 stdcall -noname -private StrChrIA(str long) kernelbase_ros.StrChrIA
-367 stdcall -noname -private StrChrIW(wstr long) kernelbase_ros.StrChrIW
-368 stdcall -noname -private StrRChrIA(str str long) kernelbase_ros.StrRChrIA
-369 stdcall -noname -private StrRChrIW(wstr wstr long) kernelbase_ros.StrRChrIW
-372 stdcall -noname -private StrRStrIA(str str str) kernelbase_ros.StrRStrIA
-373 stdcall -noname -private StrRStrIW(wstr wstr wstr) kernelbase_ros.StrRStrIW
-374 stdcall -noname -private StrCSpnIA(str str) kernelbase_ros.StrCSpnIA
-375 stdcall -noname -private StrCSpnIW(wstr wstr) kernelbase_ros.StrCSpnIW
+350 stdcall -noname -private StrChrA(str long) @KERNELBASE_NAME@.StrChrA
+351 stdcall -noname -private StrRChrA(str str long) @KERNELBASE_NAME@.StrRChrA
+352 stdcall -noname -private StrCmpNA(str str long) @KERNELBASE_NAME@.StrCmpNA
+353 stdcall -noname -private StrCmpNIA(str str long) @KERNELBASE_NAME@.StrCmpNIA
+354 stdcall -noname -private StrStrA(str str) @KERNELBASE_NAME@.StrStrA
+355 stdcall -noname -private StrStrIA(str str) @KERNELBASE_NAME@.StrStrIA
+356 stdcall -noname -private StrCSpnA(str str) @KERNELBASE_NAME@.StrCSpnA
+357 stdcall -noname -private StrToIntA(str) @KERNELBASE_NAME@.StrToIntA
+358 stdcall -noname -private StrChrW(wstr long) @KERNELBASE_NAME@.StrChrW
+359 stdcall -noname -private StrRChrW(wstr wstr long) @KERNELBASE_NAME@.StrRChrW
+360 stdcall -noname -private StrCmpNW(wstr wstr long) @KERNELBASE_NAME@.StrCmpNW
+361 stdcall -noname -private StrCmpNIW(wstr wstr long) @KERNELBASE_NAME@.StrCmpNIW
+362 stdcall -noname -private StrStrW(wstr wstr) @KERNELBASE_NAME@.StrStrW
+363 stdcall -noname -private StrStrIW(wstr wstr) @KERNELBASE_NAME@.StrStrIW
+364 stdcall -noname -private StrCSpnW(wstr wstr) @KERNELBASE_NAME@.StrCSpnW
+365 stdcall -noname -private StrToIntW(wstr) @KERNELBASE_NAME@.StrToIntW
+366 stdcall -noname -private StrChrIA(str long) @KERNELBASE_NAME@.StrChrIA
+367 stdcall -noname -private StrChrIW(wstr long) @KERNELBASE_NAME@.StrChrIW
+368 stdcall -noname -private StrRChrIA(str str long) @KERNELBASE_NAME@.StrRChrIA
+369 stdcall -noname -private StrRChrIW(wstr wstr long) @KERNELBASE_NAME@.StrRChrIW
+372 stdcall -noname -private StrRStrIA(str str str) @KERNELBASE_NAME@.StrRStrIA
+373 stdcall -noname -private StrRStrIW(wstr wstr wstr) @KERNELBASE_NAME@.StrRStrIW
+374 stdcall -noname -private StrCSpnIA(str str) @KERNELBASE_NAME@.StrCSpnIA
+375 stdcall -noname -private StrCSpnIW(wstr wstr) @KERNELBASE_NAME@.StrCSpnIW
 376 stdcall -noname -private IntlStrEqWorkerA(long str str long)
 377 stdcall -noname -private IntlStrEqWorkerW(long wstr wstr long)
 380 stdcall -ordinal LoadIconMetric(ptr wstr long ptr)

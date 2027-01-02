@@ -26,6 +26,7 @@
 
 #ifdef __REACTOS__
 #include "synchacks.h"
+#include "../include/shared.h"
 #endif
 
 
@@ -43,8 +44,10 @@ extern void init_startup_info( RTL_USER_PROCESS_PARAMETERS *params );
 extern void init_locale( HMODULE module );
 extern void init_console(void);
 
+#ifndef __REACTOS__
 extern const WCHAR windows_dir[];
 extern const WCHAR system_dir[];
+#endif
 
 static const BOOL is_win64 = (sizeof(void *) > sizeof(int));
 extern BOOL is_wow64;

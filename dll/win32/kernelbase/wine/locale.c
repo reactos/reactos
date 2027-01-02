@@ -49,7 +49,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(nls);
 #define strcasecmp _stricmp
 #define wcslwr _wcslwr
 #define CP_UNIXCP CP_ACP
-extern UNICODE_STRING BaseWindowsSystemDirectory;
 
 NTSYSAPI NTSTATUS  WINAPI RtlGetLocaleFileMappingAddress(void**,LCID*,LARGE_INTEGER*);
 NTSYSAPI NTSTATUS  WINAPI RtlNormalizeString(ULONG,const WCHAR*,INT,WCHAR*,INT*);

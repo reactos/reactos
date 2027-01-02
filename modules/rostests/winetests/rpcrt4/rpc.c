@@ -40,10 +40,6 @@
 #include "rpcdce.h"
 #include "secext.h"
 
-#ifdef __REACTOS__ // I_RpcExceptionFilter is Vista+
-#define RpcExceptionFilter I_RpcExceptionFilter
-#endif
-
 typedef unsigned int unsigned32;
 typedef struct twr_t
     {

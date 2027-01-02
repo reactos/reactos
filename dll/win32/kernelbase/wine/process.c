@@ -714,6 +714,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH CreateProcessW( const WCHAR *app_name, WCHAR *cmd_
 #endif
 
 
+#ifndef __REACTOS__
 /**********************************************************************
  *           SetProcessInformation   (kernelbase.@)
  */
@@ -734,7 +735,6 @@ BOOL WINAPI SetProcessInformation( HANDLE process, PROCESS_INFORMATION_CLASS inf
 }
 
 
-#ifndef __REACTOS__
 /*********************************************************************
  *           DuplicateHandle   (kernelbase.@)
  */
