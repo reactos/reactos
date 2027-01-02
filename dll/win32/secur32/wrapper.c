@@ -397,6 +397,13 @@ SECURITY_STATUS WINAPI AcceptSecurityContext(
                 if (ret == SEC_E_OK || ret == SEC_I_CONTINUE_NEEDED)
                 {
                     SECURITY_STATUS ret2;
+
+                    /* Continuation and shutdown can reuse the caller's context. */
+                    if (phContext && (!phNewContext || phNewContext == phContext))
+                    {
+                        *(PCtxtHandle)phContext->dwLower = myCtxt;
+                        return ret;
+                    }
                     ret2 = SECUR32_makeSecHandle(phNewContext, package, &myCtxt);
                     if (ret2 != SEC_E_OK)
                         package->provider->fnTableW.DeleteSecurityContext(

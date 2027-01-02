@@ -45,6 +45,8 @@ struct schan_context
 {
     schan_imp_session session;
     ULONG req_ctx_attr;
+    SECURITY_STATUS handshake_status;
+    enum { SCHAN_OPEN, SCHAN_CLOSING, SCHAN_CLOSED } shutdown;
     const CERT_CONTEXT *cert;
 };
 
@@ -238,6 +240,7 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
     struct schan_credentials *cred;
     SECURITY_STATUS ret;
 
+    if (!phCredential) return SEC_E_INVALID_HANDLE;
     cred = schan_get_object(phCredential->dwLower, SCHAN_HANDLE_CRED);
     if(!cred)
         return SEC_E_INVALID_HANDLE;
@@ -245,29 +248,11 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
     switch (ulAttribute)
     {
     case SECPKG_ATTR_SUPPORTED_ALGS:
-        if (pBuffer)
-        {
-            /* FIXME: get from CryptoAPI */
-            FIXME("SECPKG_ATTR_SUPPORTED_ALGS: stub\n");
-            ret = SEC_E_UNSUPPORTED_FUNCTION;
-        }
-        else
-            ret = SEC_E_INTERNAL_ERROR;
-        break;
+        if (!pBuffer) return SEC_E_INTERNAL_ERROR;
+        return schan_imp_get_algorithms(cred->enabled_protocols, pBuffer, NULL);
     case SECPKG_ATTR_CIPHER_STRENGTHS:
-        if (pBuffer)
-        {
-            SecPkgCred_CipherStrengths *r = pBuffer;
-
-            /* FIXME: get from CryptoAPI */
-            FIXME("SECPKG_ATTR_CIPHER_STRENGTHS: semi-stub\n");
-            r->dwMinimumCipherStrength = 40;
-            r->dwMaximumCipherStrength = 168;
-            ret = SEC_E_OK;
-        }
-        else
-            ret = SEC_E_INTERNAL_ERROR;
-        break;
+        if (!pBuffer) return SEC_E_INTERNAL_ERROR;
+        return schan_imp_get_algorithms(cred->enabled_protocols, NULL, pBuffer);
     case SECPKG_ATTR_SUPPORTED_PROTOCOLS:
         if(pBuffer) {
             /* Regardless of MSDN documentation, tests show that this attribute takes into account
@@ -458,6 +443,10 @@ static SECURITY_STATUS schan_AcquireServerCredentials(const SCHANNEL_CRED *schan
         creds = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*creds));
         if (!creds) return SEC_E_INSUFFICIENT_MEMORY;
         creds->credential_use = SECPKG_CRED_INBOUND;
+        creds->enabled_protocols = schan_imp_enabled_protocols() &
+            (SP_PROT_SSL3_SERVER | SP_PROT_TLS1_0_SERVER | SP_PROT_TLS1_1_SERVER | SP_PROT_TLS1_2_SERVER);
+        if (schanCred->grbitEnabledProtocols)
+            creds->enabled_protocols &= schanCred->grbitEnabledProtocols;
 
         handle = schan_alloc_handle(creds, SCHAN_HANDLE_CRED);
         if (handle == SCHAN_INVALID_HANDLE)
@@ -700,11 +689,13 @@ int schan_push(struct schan_transport *t, const void *buff, size_t *buff_len)
 
     TRACE("Push %lu bytes\n", local_len);
 
-    *buff_len = 0;
-
     b = schan_get_buffer(t, &t->out, &local_len);
-    if (!b)
+    /* Leave the entire alert queued for a retry with a larger token buffer. */
+    if (!b || (t->ctx->shutdown == SCHAN_CLOSING && local_len < *buff_len))
+    {
+        *buff_len = 0;
         return EAGAIN;
+    }
 
     memcpy(b, buff, local_len);
     t->out.offset += local_len;
@@ -751,11 +742,81 @@ static int schan_init_sec_ctx_get_next_output_buffer(const struct schan_transpor
     return -1;
 }
 
+SECURITY_STATUS SEC_ENTRY schan_ApplyControlToken(PCtxtHandle phContext, PSecBufferDesc input)
+{
+    struct schan_context *ctx;
+    const SecBuffer *buffer;
+    DWORD token;
+
+    if (!phContext || !(ctx = schan_get_object(phContext->dwLower, SCHAN_HANDLE_CTX)))
+        return SEC_E_INVALID_HANDLE;
+    if (!input) return SEC_E_INTERNAL_ERROR;
+    if (input->ulVersion != SECBUFFER_VERSION || input->cBuffers != 1 || !input->pBuffers)
+        return SEC_E_INVALID_TOKEN;
+
+    buffer = input->pBuffers;
+    if (buffer->BufferType != SECBUFFER_TOKEN) return SEC_E_UNSUPPORTED_FUNCTION;
+    if (buffer->cbBuffer < sizeof(token)) return SEC_E_UNSUPPORTED_FUNCTION;
+    if (!buffer->pvBuffer) return SEC_E_INVALID_TOKEN;
+    memcpy(&token, buffer->pvBuffer, sizeof(token));
+    if (token != SCHANNEL_SHUTDOWN) return SEC_E_UNSUPPORTED_FUNCTION;
+    if (FAILED(ctx->handshake_status)) return SEC_E_OUT_OF_SEQUENCE;
+    if (ctx->shutdown == SCHAN_CLOSED) return SEC_E_CONTEXT_EXPIRED;
+
+    ctx->shutdown = SCHAN_CLOSING;
+    return SEC_E_OK;
+}
+
+static SECURITY_STATUS schan_shutdown(struct schan_context *ctx, ULONG flags,
+                                      SecBufferDesc *output, ULONG *attrs)
+{
+    struct schan_transport transport;
+    SECURITY_STATUS status;
+    int idx;
+
+    if (ctx->shutdown == SCHAN_CLOSED) return SEC_E_CONTEXT_EXPIRED;
+    if (!output || output->ulVersion != SECBUFFER_VERSION || !output->pBuffers)
+        return SEC_E_INVALID_TOKEN;
+
+    ctx->req_ctx_attr = flags;
+    transport.ctx = ctx;
+    init_schan_buffers(&transport.in, NULL, NULL);
+    init_schan_buffers(&transport.out, output, schan_init_sec_ctx_get_next_output_buffer);
+    idx = schan_init_sec_ctx_get_next_output_buffer(&transport, &transport.out);
+    if (idx == -1) return SEC_E_INVALID_TOKEN;
+    transport.out.current_buffer_idx = idx;
+    if (!output->pBuffers[idx].pvBuffer && !transport.out.allow_buffer_resize)
+        return SEC_E_BUFFER_TOO_SMALL;
+
+    schan_imp_set_session_transport(ctx->session, &transport);
+    status = schan_imp_shutdown(ctx->session);
+    output->pBuffers[idx].cbBuffer = transport.out.offset;
+    if (attrs) *attrs = transport.out.allow_buffer_resize && output->pBuffers[idx].pvBuffer ?
+                        ISC_RET_ALLOCATED_MEMORY : 0;
+    if (status == SEC_E_OK) ctx->shutdown = SCHAN_CLOSED;
+    return status;
+}
+
+SECURITY_STATUS SEC_ENTRY schan_AcceptSecurityContext(PCredHandle phCredential,
+ PCtxtHandle phContext, PSecBufferDesc input, ULONG flags, ULONG data_rep,
+ PCtxtHandle new_context, PSecBufferDesc output, ULONG *attrs, PTimeStamp expiry)
+{
+    struct schan_context *ctx;
+
+    /* Only an existing client context can be shut down through this entry. */
+    if (!phContext) return SEC_E_UNSUPPORTED_FUNCTION;
+    ctx = schan_get_object(phContext->dwLower, SCHAN_HANDLE_CTX);
+    if (!ctx) return SEC_E_INVALID_HANDLE;
+    if (ctx->shutdown == SCHAN_OPEN) return SEC_E_UNSUPPORTED_FUNCTION;
+    if (new_context) *new_context = *phContext;
+    return schan_shutdown(ctx, flags, output, attrs);
+}
+
 static void dump_buffer_desc(SecBufferDesc *desc)
 {
     unsigned int i;
 
-    if (!desc) return;
+    if (!desc || !desc->pBuffers) return;
     TRACE("Buffer desc %p:\n", desc);
     for (i = 0; i < desc->cBuffers; ++i)
     {
@@ -779,6 +840,7 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
     struct schan_transport transport;
     SIZE_T expected_size = ~0UL;
     SECURITY_STATUS ret;
+    int output_idx;
 
     TRACE("%p %p %s 0x%08x %d %d %p %d %p %p %p %p\n", phCredential, phContext,
      debugstr_w(pszTargetName), fContextReq, Reserved1, TargetDataRep, pInput,
@@ -786,6 +848,13 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
 
     dump_buffer_desc(pInput);
     dump_buffer_desc(pOutput);
+
+    if (!pOutput || !pOutput->pBuffers || pOutput->ulVersion != SECBUFFER_VERSION)
+        return SEC_E_INVALID_TOKEN;
+    output_idx = schan_find_sec_buffer_idx(pOutput, 0, SECBUFFER_TOKEN);
+    if (output_idx == -1 && (fContextReq & ISC_REQ_ALLOCATE_MEMORY))
+        output_idx = schan_find_sec_buffer_idx(pOutput, 0, SECBUFFER_EMPTY);
+    if (output_idx == -1) return SEC_E_INVALID_TOKEN;
 
     if (!phContext)
     {
@@ -806,6 +875,8 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
         if (!ctx) return SEC_E_INSUFFICIENT_MEMORY;
 
         ctx->cert = NULL;
+        ctx->shutdown = SCHAN_OPEN;
+        ctx->handshake_status = SEC_I_CONTINUE_NEEDED;
         handle = schan_alloc_handle(ctx, SCHAN_HANDLE_CTX);
         if (handle == SCHAN_INVALID_HANDLE)
         {
@@ -842,8 +913,19 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
         SecBuffer *buffer;
         int idx;
 
+        ctx = schan_get_object(phContext->dwLower, SCHAN_HANDLE_CTX);
+        if (!ctx) return SEC_E_INVALID_HANDLE;
+        if (FAILED(ctx->handshake_status)) return SEC_E_OUT_OF_SEQUENCE;
+        if (ctx->shutdown != SCHAN_OPEN)
+        {
+            if (phNewContext) *phNewContext = *phContext;
+            return schan_shutdown(ctx, fContextReq, pOutput, pfContextAttr);
+        }
+
         if (!pInput)
             return SEC_E_INCOMPLETE_MESSAGE;
+        if (!pInput->pBuffers || pInput->ulVersion != SECBUFFER_VERSION)
+            return SEC_E_INVALID_TOKEN;
 
         idx = schan_find_sec_buffer_idx(pInput, 0, SECBUFFER_TOKEN);
         if (idx == -1)
@@ -851,6 +933,13 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
 
         buffer = &pInput->pBuffers[idx];
         ptr = buffer->pvBuffer;
+        /* A complete invalid TLS header cannot be repaired by receiving more bytes. */
+        if ((buffer->cbBuffer && !ptr) ||
+            (buffer->cbBuffer >= 5 && (ptr[0] < 20 || ptr[0] > 23 || ptr[1] != 3)))
+        {
+            pOutput->pBuffers[output_idx].cbBuffer = 0;
+            return SEC_E_INVALID_TOKEN;
+        }
         expected_size = 0;
 
         while (buffer->cbBuffer > expected_size + 5)
@@ -872,10 +961,9 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
         }
 
         TRACE("Using expected_size %lu.\n", expected_size);
-
-        ctx = schan_get_object(phContext->dwLower, SCHAN_HANDLE_CTX);
     }
 
+    if (phContext) fContextReq |= ctx->req_ctx_attr & ISC_REQ_STREAM;
     ctx->req_ctx_attr = fContextReq;
 
     transport.ctx = ctx;
@@ -886,6 +974,7 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
 
     /* Perform the TLS handshake */
     ret = schan_imp_handshake(ctx->session);
+    ctx->handshake_status = ret;
 
     if(transport.in.offset && transport.in.offset != pInput->pBuffers[0].cbBuffer) {
         if(pInput->cBuffers<2 || pInput->pBuffers[1].BufferType!=SECBUFFER_EMPTY)
@@ -901,8 +990,16 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextW(
         SecBuffer *buffer = &out_buffers->desc->pBuffers[out_buffers->current_buffer_idx];
         buffer->cbBuffer = out_buffers->offset;
     }
+    else
+        pOutput->pBuffers[output_idx].cbBuffer = 0;
 
     *pfContextAttr = 0;
+    if (ret == SEC_E_OK)
+    {
+        *pfContextAttr = ISC_RET_REPLAY_DETECT | ISC_RET_SEQUENCE_DETECT | ISC_RET_CONFIDENTIALITY;
+        if (fContextReq & ISC_REQ_STREAM) *pfContextAttr |= ISC_RET_STREAM;
+        if (fContextReq & ISC_REQ_USE_SUPPLIED_CREDS) *pfContextAttr |= ISC_RET_USED_SUPPLIED_CREDS;
+    }
     if (ctx->req_ctx_attr & ISC_REQ_ALLOCATE_MEMORY)
         *pfContextAttr |= ISC_RET_ALLOCATED_MEMORY;
 
@@ -941,9 +1038,18 @@ SECURITY_STATUS SEC_ENTRY schan_InitializeSecurityContextA(
     return ret;
 }
 
-static
-SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesW(
-        PCtxtHandle context_handle, ULONG attribute, PVOID buffer)
+static void *schan_dup_alg_name(const char *name, BOOL wide)
+{
+    char *copy;
+
+    if (wide) return SECUR32_AllocWideFromMultiByte(name);
+    copy = HeapAlloc(GetProcessHeap(), 0, strlen(name) + 1);
+    if (copy) strcpy(copy, name);
+    return copy;
+}
+
+static SECURITY_STATUS schan_QueryContextAttributes(PCtxtHandle context_handle, ULONG attribute,
+                                                     PVOID buffer, BOOL wide)
 {
     struct schan_context *ctx;
 
@@ -953,8 +1059,43 @@ SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesW(
     if (!context_handle) return SEC_E_INVALID_HANDLE;
     ctx = schan_get_object(context_handle->dwLower, SCHAN_HANDLE_CTX);
 
+    if (!ctx) return SEC_E_INVALID_HANDLE;
+    if (FAILED(ctx->handshake_status)) return SEC_E_OUT_OF_SEQUENCE;
+    if (!buffer) return SEC_E_INTERNAL_ERROR;
+
     switch(attribute)
     {
+        case SECPKG_ATTR_KEY_INFO:
+        {
+            SecPkgContext_KeyInfoW info;
+            const char *signature, *cipher;
+            SECURITY_STATUS status = schan_imp_get_key_info(ctx->session, &info);
+
+            if (status != SEC_E_OK) return status;
+            signature = info.SignatureAlgorithm == CALG_ECDSA ? "ECDSA" : "RSA";
+            switch (info.EncryptAlgorithm)
+            {
+            case CALG_AES_128:
+            case CALG_AES_192:
+            case CALG_AES_256: cipher = "AES"; break;
+            case CALG_3DES: cipher = "3DES"; break;
+            case CALG_DES: cipher = "DES"; break;
+            case CALG_RC4: cipher = "RC4"; break;
+            default: return SEC_E_UNSUPPORTED_FUNCTION;
+            }
+
+            info.sSignatureAlgorithmName = schan_dup_alg_name(signature, wide);
+            if (!info.sSignatureAlgorithmName) return SEC_E_INSUFFICIENT_MEMORY;
+            info.sEncryptAlgorithmName = schan_dup_alg_name(cipher, wide);
+            if (!info.sEncryptAlgorithmName)
+            {
+                HeapFree(GetProcessHeap(), 0, info.sSignatureAlgorithmName);
+                return SEC_E_INSUFFICIENT_MEMORY;
+            }
+
+            memcpy(buffer, &info, sizeof(info));
+            return SEC_E_OK;
+        }
         case SECPKG_ATTR_STREAM_SIZES:
         {
             SecPkgContext_ConnectionInfo info;
@@ -979,6 +1120,10 @@ SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesW(
 
             return status;
         }
+        case SECPKG_ATTR_LOCAL_CERT_CONTEXT:
+            /* The mbedTLS backend does not negotiate a client certificate. */
+            return SEC_E_NO_CREDENTIALS;
+
         case SECPKG_ATTR_REMOTE_CERT_CONTEXT:
         {
             PCCERT_CONTEXT *cert = buffer;
@@ -1012,26 +1157,16 @@ SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesW(
     }
 }
 
-static
-SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesA(
+static SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesA(
         PCtxtHandle context_handle, ULONG attribute, PVOID buffer)
 {
-    TRACE("context_handle %p, attribute %#x, buffer %p\n",
-            context_handle, attribute, buffer);
+    return schan_QueryContextAttributes(context_handle, attribute, buffer, FALSE);
+}
 
-    switch(attribute)
-    {
-        case SECPKG_ATTR_STREAM_SIZES:
-            return schan_QueryContextAttributesW(context_handle, attribute, buffer);
-        case SECPKG_ATTR_REMOTE_CERT_CONTEXT:
-            return schan_QueryContextAttributesW(context_handle, attribute, buffer);
-        case SECPKG_ATTR_CONNECTION_INFO:
-            return schan_QueryContextAttributesW(context_handle, attribute, buffer);
-
-        default:
-            FIXME("Unhandled attribute %#x\n", attribute);
-            return SEC_E_UNSUPPORTED_FUNCTION;
-    }
+static SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesW(
+        PCtxtHandle context_handle, ULONG attribute, PVOID buffer)
+{
+    return schan_QueryContextAttributes(context_handle, attribute, buffer, TRUE);
 }
 
 static int schan_encrypt_message_get_next_buffer(const struct schan_transport *t, struct schan_buffers *s)
@@ -1097,6 +1232,10 @@ static SECURITY_STATUS SEC_ENTRY schan_EncryptMessage(PCtxtHandle context_handle
 
     if (!context_handle) return SEC_E_INVALID_HANDLE;
     ctx = schan_get_object(context_handle->dwLower, SCHAN_HANDLE_CTX);
+    if (!ctx) return SEC_E_INVALID_HANDLE;
+    /* The backend can resume handshakes implicitly on reads and writes. */
+    if (ctx->handshake_status != SEC_E_OK) return SEC_E_OUT_OF_SEQUENCE;
+    if (ctx->shutdown != SCHAN_OPEN) return SEC_E_CONTEXT_EXPIRED;
 
     dump_buffer_desc(message);
 
@@ -1219,6 +1358,8 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
 
     if (!context_handle) return SEC_E_INVALID_HANDLE;
     ctx = schan_get_object(context_handle->dwLower, SCHAN_HANDLE_CTX);
+    if (!ctx) return SEC_E_INVALID_HANDLE;
+    if (ctx->handshake_status != SEC_E_OK) return SEC_E_OUT_OF_SEQUENCE;
 
     dump_buffer_desc(message);
 
@@ -1228,18 +1369,21 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
     buffer = &message->pBuffers[idx];
     buf_ptr = buffer->pvBuffer;
 
-    expected_size = 5 + ((buf_ptr[3] << 8) | buf_ptr[4]);
-    if(buffer->cbBuffer < expected_size)
-    {
-        TRACE("Expected %u bytes, but buffer only contains %u bytes\n", expected_size, buffer->cbBuffer);
-        buffer->BufferType = SECBUFFER_MISSING;
-        buffer->cbBuffer = expected_size - buffer->cbBuffer;
+    expected_size = 5;
+    if (buffer->cbBuffer >= expected_size)
+        expected_size += (buf_ptr[3] << 8) | buf_ptr[4];
 
-        /* This is a bit weird, but windows does it too */
+    if (buffer->cbBuffer < expected_size)
+    {
+        unsigned int missing = expected_size - buffer->cbBuffer;
+
+        /* Windows reports the same count in the data and first empty buffers. */
+        buffer->BufferType = SECBUFFER_MISSING;
+        buffer->cbBuffer = missing;
         idx = schan_find_sec_buffer_idx(message, 0, SECBUFFER_EMPTY);
         buffer = &message->pBuffers[idx];
         buffer->BufferType = SECBUFFER_MISSING;
-        buffer->cbBuffer = expected_size - buffer->cbBuffer;
+        buffer->cbBuffer = missing;
 
         TRACE("Returning SEC_E_INCOMPLETE_MESSAGE\n");
         return SEC_E_INCOMPLETE_MESSAGE;
@@ -1265,7 +1409,7 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
         if (status != SEC_E_OK)
         {
             HeapFree(GetProcessHeap(), 0, data);
-            ERR("Returning %x\n", status);
+            if (FAILED(status)) ERR("Returning %x\n", status);
             return status;
         }
 
@@ -1323,10 +1467,10 @@ SecurityFunctionTableA schanTableA = {
     schan_FreeCredentialsHandle,
     NULL, /* Reserved2 */
     schan_InitializeSecurityContextA,
-    NULL, /* AcceptSecurityContext */
+    schan_AcceptSecurityContext,
     NULL, /* CompleteAuthToken */
     schan_DeleteSecurityContext,
-    NULL, /* ApplyControlToken */
+    schan_ApplyControlToken,
     schan_QueryContextAttributesA,
     NULL, /* ImpersonateSecurityContext */
     NULL, /* RevertSecurityContext */
@@ -1354,10 +1498,10 @@ SecurityFunctionTableW schanTableW = {
     schan_FreeCredentialsHandle,
     NULL, /* Reserved2 */
     schan_InitializeSecurityContextW,
-    NULL, /* AcceptSecurityContext */
+    schan_AcceptSecurityContext,
     NULL, /* CompleteAuthToken */
     schan_DeleteSecurityContext,
-    NULL, /* ApplyControlToken */
+    schan_ApplyControlToken,
     schan_QueryContextAttributesW,
     NULL, /* ImpersonateSecurityContext */
     NULL, /* RevertSecurityContext */
