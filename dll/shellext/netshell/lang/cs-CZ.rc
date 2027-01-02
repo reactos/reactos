@@ -172,6 +172,7 @@ BEGIN
     IDS_DURATION_DAYS "%d Dnů %s"
     IDS_ASSIGNED_DHCP "Přiřazeno DHCP"
     IDS_ASSIGNED_MANUAL "Ručně nastaveno"
+    IDS_INVALID_IP_ADDRESS "Neplatná IP adresa"
 END
 
 STRINGTABLE

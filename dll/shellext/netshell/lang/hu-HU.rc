@@ -172,6 +172,7 @@ BEGIN
     IDS_DURATION_DAYS "%d nap %s"
     IDS_ASSIGNED_DHCP "DHCP-vel kiosztott"
     IDS_ASSIGNED_MANUAL "Kézzel konfigurált"
+    IDS_INVALID_IP_ADDRESS "Érvénytelen IP-cím"
 END
 
 STRINGTABLE

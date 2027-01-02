@@ -180,6 +180,7 @@ BEGIN
     IDS_DURATION_DAYS "%d días %s"
     IDS_ASSIGNED_DHCP "Asignado por DHCP"
     IDS_ASSIGNED_MANUAL "Configurado manualmente"
+    IDS_INVALID_IP_ADDRESS "Dirección IP no válida"
 END
 
 STRINGTABLE
