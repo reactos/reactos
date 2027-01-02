@@ -1,5 +1,7 @@
 #pragma once
 
+#define FONTLINK_SUPPORT /* CORE-20920 */
+
 MUI_SUBFONT LatinFonts[] =
 {
     /*Font                       Substitute  */
@@ -154,6 +156,7 @@ MUI_SUBFONT ChineseSimplifiedFonts[] =
     { L"Fixedsys",               L"Fixedsys Excelsior 3.01-L2" },
     { L"Helv",                   L"MS Sans Serif" },
     { L"Helvetica",              L"Arial" },
+#ifndef FONTLINK_SUPPORT
     { L"MS Sans Serif",          L"Droid Sans Fallback" },
     { L"MS Shell Dlg",           L"Droid Sans Fallback" },
     { L"MS Shell Dlg 2",         L"Droid Sans Fallback" },
@@ -161,10 +164,13 @@ MUI_SUBFONT ChineseSimplifiedFonts[] =
     { L"MS UI Gothic",           L"Droid Sans Fallback" },
     { L"MS UI Gothic 2",         L"Droid Sans Fallback" },
     { L"NSimSun",                L"Droid Sans Fallback" },
+#endif
     { L"Segoe UI",               L"Source Sans Pro" },
     { L"Segoe UI Symbol",        L"Arial" },
+#ifndef FONTLINK_SUPPORT
     { L"SimHei",                 L"Droid Sans Fallback" },
     { L"SimSun",                 L"Droid Sans Fallback" },
+#endif
     { L"Terminal",               L"Lucida Console" },
     { L"Times",                  L"Times New Roman" },
     { L"Times New Roman Baltic,186",   L"Times New Roman,186" },
@@ -173,6 +179,7 @@ MUI_SUBFONT ChineseSimplifiedFonts[] =
     { L"Times New Roman Greek,161",    L"Times New Roman,161" },
     { L"Times New Roman TUR,162",      L"Times New Roman,162" },
     { L"Tms Rmn",                L"Times New Roman" },
+#ifndef FONTLINK_SUPPORT
     { L"Trebuchet MS",           L"Droid Sans Fallback" },
     /* localized names */
     { CSF_LocalName0,            L"Droid Sans Fallback" },
@@ -180,6 +187,7 @@ MUI_SUBFONT ChineseSimplifiedFonts[] =
     { CSF_LocalName2,            L"Droid Sans Fallback" },
     { CSF_LocalName3,            L"Droid Sans Fallback" },
     { CSF_LocalName4,            L"Droid Sans Fallback" },
+#endif
     { NULL, NULL }
 };
 
@@ -200,11 +208,14 @@ MUI_SUBFONT ChineseTraditionalFonts[] =
     { L"Courier New CYR,204",    L"Courier New,204" },
     { L"Courier New Greek,161",  L"Courier New,161" },
     { L"Courier New TUR,162",    L"Courier New,162" },
+#ifndef FONTLINK_SUPPORT
     { L"DLCMingBold",            L"Droid Sans Fallback" },
     { L"DLCMingMedium",          L"Droid Sans Fallback" },
+#endif
     { L"Fixedsys",               L"Fixedsys Excelsior 3.01-L2" },
     { L"Helv",                   L"MS Sans Serif" },
     { L"Helvetica",              L"Arial" },
+#ifndef FONTLINK_SUPPORT
     { L"MS Sans Serif",          L"Droid Sans Fallback" },
     { L"MS Shell Dlg",           L"Droid Sans Fallback" },
     { L"MS Shell Dlg 2",         L"Droid Sans Fallback" },
@@ -213,6 +224,7 @@ MUI_SUBFONT ChineseTraditionalFonts[] =
     { L"Ming Light",             L"Droid Sans Fallback" },
     { L"MingLiU",                L"Droid Sans Fallback" },
     { L"PMingLiU",               L"Droid Sans Fallback" },
+#endif
     { L"Segoe UI",               L"Source Sans Pro" },
     { L"Segoe UI Symbol",        L"Arial" },
     { L"Terminal",               L"Lucida Console" },
@@ -223,12 +235,14 @@ MUI_SUBFONT ChineseTraditionalFonts[] =
     { L"Times New Roman Greek,161",    L"Times New Roman,161" },
     { L"Times New Roman TUR,162",      L"Times New Roman,162" },
     { L"Tms Rmn",                L"Times New Roman" },
+#ifndef FONTLINK_SUPPORT
     { L"Trebuchet MS",           L"Droid Sans Fallback" },
     /* localized names */
     { CTF_LocalName0,            L"Droid Sans Fallback" },
     { CTF_LocalName1,            L"Droid Sans Fallback" },
     { CTF_LocalName2,            L"Droid Sans Fallback" },
     { CTF_LocalName3,            L"Droid Sans Fallback" },
+#endif
     { NULL, NULL }
 };
 
@@ -252,6 +266,7 @@ MUI_SUBFONT JapaneseFonts[] =
     { L"Fixedsys",               L"Fixedsys Excelsior 3.01-L2" },
     { L"Helv",                   L"MS Sans Serif" },
     { L"Helvetica",              L"Arial" },
+#ifndef FONTLINK_SUPPORT
     { L"MS Gothic",              L"Droid Sans Fallback" },
     { L"MS Mincho",              L"Droid Sans Fallback" },
     { L"MS PGothic",             L"Droid Sans Fallback" },
@@ -261,6 +276,7 @@ MUI_SUBFONT JapaneseFonts[] =
     { L"MS Shell Dlg 2",         L"Droid Sans Fallback" },
     { L"MS UI Gothic",           L"Droid Sans Fallback" },
     { L"MS UI Gothic 2",         L"Droid Sans Fallback" },
+#endif
     { L"Segoe UI",               L"Source Sans Pro" },
     { L"Segoe UI Symbol",        L"Arial" },
     { L"Terminal",               L"Lucida Console" },
@@ -271,12 +287,14 @@ MUI_SUBFONT JapaneseFonts[] =
     { L"Times New Roman Greek,161",    L"Times New Roman,161" },
     { L"Times New Roman TUR,162",      L"Times New Roman,162" },
     { L"Tms Rmn",                L"Times New Roman" },
+#ifndef FONTLINK_SUPPORT
     { L"Trebuchet MS",           L"Droid Sans Fallback" },
     /* localized names */
     { JF_LocalName0,             L"Droid Sans Fallback" },
     { JF_LocalName1,             L"Droid Sans Fallback" },
     { JF_LocalName2,             L"Droid Sans Fallback" },
     { JF_LocalName3,             L"Droid Sans Fallback" },
+#endif
     { NULL, NULL }
 };
 
@@ -303,20 +321,26 @@ MUI_SUBFONT KoreanFonts[] =
     { L"Courier New CYR,204",    L"Courier New,204" },
     { L"Courier New Greek,161",  L"Courier New,161" },
     { L"Courier New TUR,162",    L"Courier New,162" },
+#ifndef FONTLINK_SUPPORT
     { L"Dotum",                  L"Droid Sans Fallback" },
     { L"DotumChe",               L"Droid Sans Fallback" },
+#endif
     { L"Fixedsys",               L"Fixedsys Excelsior 3.01-L2" },
+#ifndef FONTLINK_SUPPORT
     { L"Gulim",                  L"Droid Sans Fallback" },
     { L"GulimChe",               L"Droid Sans Fallback" },
     { L"Gungsuh",                L"Droid Sans Fallback" },
     { L"GungsuhChe",             L"Droid Sans Fallback" },
+#endif
     { L"Helv",                   L"MS Sans Serif" },
     { L"Helvetica",              L"Arial" },
+#ifndef FONTLINK_SUPPORT
     { L"MS Sans Serif",          L"Droid Sans Fallback" },
     { L"MS Shell Dlg",           L"Droid Sans Fallback" },
     { L"MS Shell Dlg 2",         L"Droid Sans Fallback" },
     { L"MS UI Gothic",           L"Droid Sans Fallback" },
     { L"MS UI Gothic 2",         L"Droid Sans Fallback" },
+#endif
     { L"Segoe UI",               L"Source Sans Pro" },
     { L"Segoe UI Symbol",        L"Arial" },
     { L"Terminal",               L"Lucida Console" },
@@ -327,6 +351,7 @@ MUI_SUBFONT KoreanFonts[] =
     { L"Times New Roman Greek,161",    L"Times New Roman,161" },
     { L"Times New Roman TUR,162",      L"Times New Roman,162" },
     { L"Tms Rmn",                L"Times New Roman" },
+#ifndef FONTLINK_SUPPORT
     { L"Trebuchet MS",           L"Droid Sans Fallback" },
     /* localized names */
     { KF_LocalName0,             L"Droid Sans Fallback" },
@@ -337,6 +362,7 @@ MUI_SUBFONT KoreanFonts[] =
     { KF_LocalName5,             L"Droid Sans Fallback" },
     { KF_LocalName6,             L"Droid Sans Fallback" },
     { KF_LocalName7,             L"Droid Sans Fallback" },
+#endif
     { NULL, NULL }
 };
 
@@ -407,91 +433,113 @@ MUI_SUBFONT HindiFonts[] =
 
 MUI_SUBFONT SimplifiedChineseFontFixup[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Shell Dlg", L"SimSun" },
     { L"Tahoma", L"SimSun" },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT TraditionalChineseFontFixup[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Shell Dlg", L"PMingLiU" },
     { L"Tahoma", L"PMingLiU" },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT JapaneseFontFixup[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Shell Dlg", L"MS UI Gothic" },
     { L"Tahoma", L"MS UI Gothic" },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT KoreanFontFixup[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Shell Dlg", L"Batang" },
     { L"Tahoma", L"Batang" },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupMINGLIU[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MingLiU", NULL },
     { L"PMingLiU", NULL },
     { CTF_LocalName0, NULL },
     { CTF_LocalName1, NULL },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupSIMSUN[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"NSimSun", NULL },
     { L"SimSun", NULL },
     { CSF_LocalName0, NULL },
     { CSF_LocalName1, NULL },
     { CSF_LocalName2, NULL },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupMSSONG[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Song", NULL },
     { CSF_LocalName4, NULL },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupMSGOTHIC[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Gothic", NULL },
     { L"MS PGothic", NULL },
     { L"MS UI Gothic", NULL },
     { JF_LocalName2, NULL },
     { JF_LocalName3, NULL },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupMSMINCHO[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"MS Mincho", NULL },
     { L"MS PMincho", NULL },
     { JF_LocalName0, NULL },
     { JF_LocalName1, NULL },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupGULIM[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"Gulim", NULL },
     { L"GulimChe", NULL },
     { KF_LocalName4, NULL },
     { KF_LocalName5, NULL },
+#endif
     { NULL, NULL }
 };
 
 MUI_SUBFONT FontFixupBATANG[] =
 {
+#ifndef FONTLINK_SUPPORT
     { L"Batang", NULL},
     { L"BatangChe", NULL},
     { KF_LocalName0, NULL},
     { KF_LocalName1, NULL},
+#endif
     { NULL, NULL }
 };
