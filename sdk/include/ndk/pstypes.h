@@ -262,14 +262,66 @@ extern POBJECT_TYPE NTSYSAPI PsJobType;
 // Cross Thread Flags
 //
 #define CT_TERMINATED_BIT                       0x1
+#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+#define CT_THREAD_INSERTED_BIT                  0x2
+#else
 #define CT_DEAD_THREAD_BIT                      0x2
+#endif
 #define CT_HIDE_FROM_DEBUGGER_BIT               0x4
 #define CT_ACTIVE_IMPERSONATION_INFO_BIT        0x8
+
+#if (NTDDI_VERSION < NTDDI_WIN7SP1) // NOTE: In Win7SP1+, replaced by KTHREAD::SystemThread
 #define CT_SYSTEM_THREAD_BIT                    0x10
-#define CT_HARD_ERRORS_ARE_DISABLED_BIT         0x20
-#define CT_BREAK_ON_TERMINATION_BIT             0x40
-#define CT_SKIP_CREATION_MSG_BIT                0x80
-#define CT_SKIP_TERMINATION_MSG_BIT             0x100
+#endif
+#define CT_WIN8_SYSTHREAD_SHIFT                 (NTDDI_VERSION >= NTDDI_WIN8)
+
+/* The following bits are shifted due to the SystemThread bit removal in Win8+ */
+#define CT_HARD_ERRORS_ARE_DISABLED_BIT         (0x020UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#define CT_BREAK_ON_TERMINATION_BIT             (0x040UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#define CT_SKIP_CREATION_MSG_BIT                (0x080UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#define CT_SKIP_TERMINATION_MSG_BIT             (0x100UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#if (NTDDI_VERSION >= NTDDI_LONGHORN)
+#define CT_COPY_TOKEN_ON_OPEN_BIT               (0x00000200UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#define CT_THREAD_IO_PRIORITY_BITS              (0x00001C00UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#define CT_THREAD_PAGE_PRIORITY_BITS            (0x0000E000UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#define CT_RUNDOWN_FAIL_BIT                     (0x00010000UL >> CT_WIN8_SYSTHREAD_SHIFT)
+#endif
+
+#if (NTDDI_VERSION >= NTDDI_WIN7) && (NTDDI_VERSION < NTDDI_WIN8)
+#define CT_NEEDS_WORKING_SET_AGING_BIT          0x00020000UL
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+#define CT_UMS_FORCE_QUEUE_TERMINATION_BIT      0x00010000UL
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10)
+#define CT_INDIRECT_CPU_SETS_BIT                0x00020000UL
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS1)
+#define CT_DISABLE_DYNAMIC_CODE_OPT_OUT_BIT     0x00040000UL
+#define CT_EXPLICIT_CASE_SENSITIVITY_BIT        0x00080000UL
+#elif defined(__REACTOS__) // Support per-thread case-sensitivity on pre-NT10-RS1 ReactOS
+    #if (NTDDI_VERSION >= NTDDI_WIN10) /*&& < NTDDI_WIN10_RS1*/ || \
+       ((NTDDI_VERSION >= NTDDI_WIN7) && (NTDDI_VERSION < NTDDI_WIN8))
+    #define CT_EXPLICIT_CASE_SENSITIVITY_BIT    0x00040000UL
+    #elif (NTDDI_VERSION >= NTDDI_LONGHORN) /*|| (>= NTDDI_WIN8 && < NTDDI_WIN10)*/
+    #define CT_EXPLICIT_CASE_SENSITIVITY_BIT    0x00020000UL
+    #else
+    #define CT_EXPLICIT_CASE_SENSITIVITY_BIT    0x00000200UL
+    #endif
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS2)
+#define CT_PICO_NOTIFY_EXIT_BIT                 0x00100000UL
+#define CT_DBG_WER_USER_REPORT_ACTIVE_BIT       0x00200000UL
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS3)
+#define CT_FORCED_SELF_TRIM_ACTIVE_BIT          0x00400000UL
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS4)
+#define CT_SAMPLING_COVERAGE_BIT                0x00800000UL
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN11_GE) // 24H2
+#define CT_IMPERSONATION_SCHEDULING_GROUP_BIT   0x01000000UL
+#endif
 
 //
 // Same Thread Passive Flags
@@ -1364,24 +1416,76 @@ typedef struct _ETHREAD
     {
         struct
         {
-           ULONG Terminated:1;
+            ULONG Terminated:1;
 #if (NTDDI_VERSION >= NTDDI_LONGHORN)
-           ULONG ThreadInserted:1;
+            ULONG ThreadInserted:1;
 #else
-           ULONG DeadThread:1;
+            ULONG DeadThread:1;
 #endif
-           ULONG HideFromDebugger:1;
-           ULONG ActiveImpersonationInfo:1;
-           ULONG SystemThread:1;
-           ULONG HardErrorsAreDisabled:1;
-           ULONG BreakOnTermination:1;
-           ULONG SkipCreationMsg:1;
-           ULONG SkipTerminationMsg:1;
+            ULONG HideFromDebugger:1;
+            ULONG ActiveImpersonationInfo:1;
+#if (NTDDI_VERSION < NTDDI_WIN8) // NOTE: In Win7SP1+, replaced by KTHREAD::SystemThread
+#if (NTDDI_VERSION >= NTDDI_WIN7SP1)
+            ULONG Reserved:1;
+#else
+            ULONG SystemThread:1;
+#endif
+#endif // (NTDDI_VERSION < NTDDI_WIN8)
+            ULONG HardErrorsAreDisabled:1;
+            ULONG BreakOnTermination:1;
+            ULONG SkipCreationMsg:1;
+            ULONG SkipTerminationMsg:1;
 #if (NTDDI_VERSION >= NTDDI_LONGHORN)
-           ULONG CreateMsgSent:1;
-           ULONG ThreadIoPriority:3;
-           ULONG ThreadPagePriority:3;
-           ULONG PendingRatecontrol:1;
+            ULONG CopyTokenOnOpen:1;
+            ULONG ThreadIoPriority:3;
+            ULONG ThreadPagePriority:3;
+            ULONG RundownFail:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN7) && (NTDDI_VERSION < NTDDI_WIN8)
+            ULONG NeedsWorkingSetAging:1;
+#elif (NTDDI_VERSION >= NTDDI_WIN8)
+            ULONG UmsForceQueueTermination:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10)
+            ULONG IndirectCpuSets:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS1)
+            ULONG DisableDynamicCodeOptOut:1;
+            ULONG ExplicitCaseSensitivity:1;
+#elif defined(__REACTOS__) // Support per-thread case-sensitivity on pre-NT10-RS1 ReactOS
+            ULONG ExplicitCaseSensitivity:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS2)
+            ULONG PicoNotifyExit:1;
+            ULONG DbgWerUserReportActive:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS3)
+            ULONG ForcedSelfTrimActive:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN10_RS4)
+            ULONG SamplingCoverage:1;
+#endif
+#if (NTDDI_VERSION >= NTDDI_WIN11_GE) // 24H2
+            ULONG ImpersonationSchedulingGroup:1;
+#endif
+
+#if (NTDDI_VERSION >= NTDDI_WIN11_GE) // 24H2
+            ULONG ReservedCrossThreadFlags:7;
+#elif (NTDDI_VERSION >= NTDDI_WIN10_RS4)
+            ULONG ReservedCrossThreadFlags:8;
+#elif (NTDDI_VERSION >= NTDDI_WIN10_RS3)
+            ULONG ReservedCrossThreadFlags:9;
+#elif (NTDDI_VERSION >= NTDDI_WIN10_RS2)
+            ULONG ReservedCrossThreadFlags:10;
+#elif (NTDDI_VERSION >= NTDDI_WIN10_RS1)
+            ULONG ReservedCrossThreadFlags:12;
+#elif (NTDDI_VERSION >= NTDDI_WIN10)
+            ULONG ReservedCrossThreadFlags:13; // 14; see below
+#elif (NTDDI_VERSION >= NTDDI_WIN8)
+            ULONG ReservedCrossThreadFlags:14; // 15; see below
+#endif
+#if !defined(__REACTOS__) && (NTDDI_VERSION >= NTDDI_WIN8) && (NTDDI_VERSION < NTDDI_WIN10_RS1)
+            ULONG :1; // Reserve the bit not used by ExplicitCaseSensitivity.
 #endif
         };
         ULONG CrossThreadFlags;
@@ -1390,12 +1494,12 @@ typedef struct _ETHREAD
     {
         struct
         {
-           ULONG ActiveExWorker:1;
-           ULONG ExWorkerCanWaitUser:1;
-           ULONG MemoryMaker:1;
-           ULONG KeyedEventInUse:1;
+            ULONG ActiveExWorker:1;
+            ULONG ExWorkerCanWaitUser:1;
+            ULONG MemoryMaker:1;
+            ULONG KeyedEventInUse:1;
 #if (NTDDI_VERSION >= NTDDI_LONGHORN)
-           ULONG RateApcState:2;
+            ULONG RateApcState:2;
 #endif
         };
         ULONG SameThreadPassiveFlags;
@@ -1404,25 +1508,25 @@ typedef struct _ETHREAD
     {
         struct
         {
-           ULONG LpcReceivedMsgIdValid:1;
-           ULONG LpcExitThreadCalled:1;
+            ULONG LpcReceivedMsgIdValid:1;
+            ULONG LpcExitThreadCalled:1;
 #if (NTDDI_VERSION >= NTDDI_LONGHORN)
-           ULONG Spare:1;
+            ULONG Spare:1;
 #else
-           ULONG AddressSpaceOwner:1;
+            ULONG AddressSpaceOwner:1;
 #endif
-           ULONG OwnsProcessWorkingSetExclusive:1;
-           ULONG OwnsProcessWorkingSetShared:1;
-           ULONG OwnsSystemWorkingSetExclusive:1;
-           ULONG OwnsSystemWorkingSetShared:1;
-           ULONG OwnsSessionWorkingSetExclusive:1;
-           ULONG OwnsSessionWorkingSetShared:1;
+            ULONG OwnsProcessWorkingSetExclusive:1;
+            ULONG OwnsProcessWorkingSetShared:1;
+            ULONG OwnsSystemWorkingSetExclusive:1;
+            ULONG OwnsSystemWorkingSetShared:1;
+            ULONG OwnsSessionWorkingSetExclusive:1;
+            ULONG OwnsSessionWorkingSetShared:1;
 #if (NTDDI_VERSION >= NTDDI_LONGHORN)
-           ULONG SuppressSymbolLoad:1;
-           ULONG Spare1:3;
-           ULONG PriorityRegionActive:4;
+            ULONG SuppressSymbolLoad:1;
+            ULONG Spare1:3;
+            ULONG PriorityRegionActive:4;
 #else
-           ULONG ApcNeeded:1;
+            ULONG ApcNeeded:1;
 #endif
         };
         ULONG SameThreadApcFlags;
