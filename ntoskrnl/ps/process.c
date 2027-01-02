@@ -206,38 +206,17 @@ PspComputeQuantum(_In_ PEPROCESS Process,
 
 KPRIORITY
 NTAPI
-PspComputeQuantumAndPriority(IN PEPROCESS Process,
-                             IN PSPROCESSPRIORITYMODE Mode,
-                             OUT PUCHAR Quantum)
+PspComputeQuantumAndPriority(_In_ PEPROCESS Process,
+                             _In_ BOOLEAN Foreground,
+                             _Out_ PUCHAR Quantum)
 {
-    UCHAR MemoryPriority;
     PAGED_CODE();
-    PSTRACE(PS_PROCESS_DEBUG, "Process: %p Mode: %lx\n", Process, Mode);
-
-    /* Check if this is a foreground process */
-    if (Mode == PsProcessPriorityForeground)
-    {
-        /* Set the memory priority */
-        MemoryPriority = MEMORY_PRIORITY_FOREGROUND;
-    }
-    else
-    {
-        /* Set the background memory priority */
-        MemoryPriority = MEMORY_PRIORITY_BACKGROUND;
-    }
-
-    /* Make sure that the process mode isn't spinning */
-    if (Mode != PsProcessPrioritySpinning)
-    {
-        /* Set the priority */
-        MmSetMemoryPriorityProcess(Process, MemoryPriority);
-    }
 
     /* Synchronize with quantum table changes */
     KeEnterCriticalRegion();
     ExAcquirePushLockShared(&PspActiveProcessLock);
 
-    *Quantum = PspComputeQuantum(Process, Mode == PsProcessPriorityForeground);
+    *Quantum = PspComputeQuantum(Process, Foreground);
 
     ExReleasePushLockShared(&PspActiveProcessLock);
     KeLeaveCriticalRegion();
@@ -710,10 +689,8 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
     if (SectionObject) PspMapSystemDll(Process, NULL, FALSE);
 
     /* Set scheduling parameters before the process can be opened by PID */
-    Process->Pcb.BasePriority =
-        (SCHAR)PspComputeQuantumAndPriority(Process,
-                                            PsProcessPriorityBackground,
-                                            &Quantum);
+    MmSetMemoryPriorityProcess(Process, MEMORY_PRIORITY_BACKGROUND);
+    Process->Pcb.BasePriority = (SCHAR)PspComputeQuantumAndPriority(Process, FALSE, &Quantum);
     Process->Pcb.QuantumReset = Quantum;
 
     /* Create a handle for the Process */
@@ -1374,25 +1351,61 @@ PsSetProcessWindowStation(PEPROCESS Process,
 }
 
 /**
+ * Updates the memory priority used by the scheduler to grant foreground boosts.
+ *
+ * @return TRUE if the process lost foreground memory priority.
+ *
+ * @pre The caller must hold ProcessLock exclusively.
+ */
+_Requires_exclusive_lock_held_(Process->ProcessLock)
+BOOLEAN
+NTAPI
+PspSetProcessMemoryPriority(_Inout_ PEPROCESS Process,
+                            _In_ UCHAR MemoryPriority)
+{
+    UCHAR OldPriority;
+
+    OldPriority = (UCHAR)MmSetMemoryPriorityProcess(Process, MemoryPriority);
+
+    /* Check the priority set by MM */
+    return (OldPriority == MEMORY_PRIORITY_FOREGROUND) &&
+           (Process->Vm.Flags.MemoryPriority != MEMORY_PRIORITY_FOREGROUND);
+}
+
+/**
  * Updates the process base priority and quantum according to its
  * priority class and scheduling mode.
  *
  * @pre The caller must hold ProcessLock exclusively.
  */
+_Requires_exclusive_lock_held_(Process->ProcessLock)
 VOID
 NTAPI
 PspSetProcessPriorityAndQuantum(_In_ PEPROCESS Process,
                                 _In_ PSPROCESSPRIORITYMODE Mode)
 {
     UCHAR Quantum;
-    ULONG Priority;
+    UCHAR MemoryPriority;
+    KPRIORITY Priority;
+    BOOLEAN ForegroundQuantum;
+    BOOLEAN RemoveForegroundBoost = FALSE;
     PSTRACE(PS_PROCESS_DEBUG, "Process: %p Mode: %lx\n", Process, Mode);
 
+    /* A spinning foreground process gets the background quantum */
+    ForegroundQuantum = (Mode == PsProcessPriorityForeground);
+    if (Mode != PsProcessPrioritySpinning)
+    {
+        /* Update the memory priority before removing any foreground boosts */
+        MemoryPriority = (ForegroundQuantum || Mode == PsProcessPriorityForegroundSpinning) ?
+                         MEMORY_PRIORITY_FOREGROUND : MEMORY_PRIORITY_BACKGROUND;
+        RemoveForegroundBoost = PspSetProcessMemoryPriority(Process, MemoryPriority);
+    }
+
     /* Compute quantum and priority */
-    Priority = PspComputeQuantumAndPriority(Process, Mode, &Quantum);
+    Priority = PspComputeQuantumAndPriority(Process, ForegroundQuantum, &Quantum);
 
     /* Set them */
-    KeSetPriorityAndQuantumProcess(&Process->Pcb, Priority, Quantum);
+    KeSetPriorityAndQuantumProcess(&Process->Pcb, Priority, Quantum, RemoveForegroundBoost);
 }
 
 /**

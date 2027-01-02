@@ -146,6 +146,47 @@ NtUserConsoleControl(
             break;
         }
 
+        case SetProcessForeground:
+        {
+            CONSOLE_PROCESS_FOREGROUND Info;
+            PEPROCESS Process;
+
+            if (ConsoleCtrlInfoLength != sizeof(Info))
+            {
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+
+            _SEH2_TRY
+            {
+                ProbeForRead(ConsoleCtrlInfo, sizeof(Info), sizeof(PVOID));
+                Info = *(PCONSOLE_PROCESS_FOREGROUND)ConsoleCtrlInfo;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+
+            if (!NT_SUCCESS(Status))
+            {
+                break;
+            }
+
+            Status = ObReferenceObjectByHandle(Info.ProcessHandle,
+                                               PROCESS_SET_INFORMATION,
+                                               *PsProcessType,
+                                               UserMode,
+                                               (PVOID*)&Process,
+                                               NULL);
+            if (NT_SUCCESS(Status))
+            {
+                Status = UserFgSetConsoleProcess(Process, Info.Foreground);
+                ObDereferenceObject(Process);
+            }
+            break;
+        }
+
         default:
             ERR("Calling invalid control %d in NtUserConsoleControl\n", ConsoleCtrl);
             Status = STATUS_INVALID_INFO_CLASS;

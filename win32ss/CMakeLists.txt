@@ -123,6 +123,7 @@ list(APPEND SOURCE
     user/ntuser/draw.c
     user/ntuser/event.c
     user/ntuser/focus.c
+    user/ntuser/foreground.c
     user/ntuser/ghost.c
     user/ntuser/guicheck.c
     user/ntuser/hook.c

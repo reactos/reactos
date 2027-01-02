@@ -29,15 +29,6 @@ typedef struct tagKL
     PIMEINFOEX piiex;
 } KL, *PKL;
 
-typedef struct _ATTACHINFO
-{
-  struct _ATTACHINFO *paiNext;
-  PTHREADINFO pti1;
-  PTHREADINFO pti2;
-} ATTACHINFO, *PATTACHINFO;
-
-extern PATTACHINFO gpai;
-
 /* Input devices */
 typedef struct _MOUSE_DEVICE_INFO
 {
@@ -88,8 +79,11 @@ CODE_SEG("INIT") NTSTATUS NTAPI InitInputImpl(VOID);
 CODE_SEG("INIT") NTSTATUS NTAPI InitRawInputImpl(VOID);
 VOID NTAPI RawInputThreadMain(VOID);
 BOOL FASTCALL IntBlockInput(PTHREADINFO W32Thread, BOOL BlockIt);
-NTSTATUS FASTCALL UserAttachThreadInput(PTHREADINFO,PTHREADINFO,BOOL);
-BOOL FASTCALL IsRemoveAttachThread(PTHREADINFO);
+NTSTATUS FASTCALL UserAttachThreadInput(
+    _Inout_ PTHREADINFO From,
+    _Inout_ PTHREADINFO To,
+    _In_ BOOL Attach);
+VOID FASTCALL UserDetachAllThreadInput(_Inout_ PTHREADINFO Thread);
 VOID FASTCALL DoTheScreenSaver(VOID);
 #define ThreadHasInputAccess(W32Thread) (TRUE)
 
@@ -125,6 +119,7 @@ BOOL FASTCALL UserGetRawInputTarget(DWORD dwType,
 BOOL FASTCALL UserFreeRawInput(PUSER_MESSAGE_QUEUE MessageQueue, HRAWINPUT hRawInput);
 VOID FASTCALL UserUpdatePrevRawInput(PTHREADINFO pti, CONST MSG *pMsg);
 VOID FASTCALL UserCleanupRawInput(PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL UserReassignRawInput(_Inout_ PUSER_MESSAGE_QUEUE Source);
 
 /* IMM */
 UINT FASTCALL IntImmProcessKey(

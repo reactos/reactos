@@ -284,7 +284,7 @@ NtUserGetThreadState(
            ret = ISMEX_NOSEND;
            if (Message)
            {
-             if (Message->ptiSender)
+             if (Message->pkCompletionEvent)
                 ret = ISMEX_SEND;
              else
              {
@@ -312,7 +312,7 @@ NtUserGetThreadState(
          break;
 
       case THREADSTATE_FOREGROUNDTHREAD:
-         ret = (gpqForeground == GetW32ThreadInfo()->MessageQueue);
+         ret = (UserForegroundQueue == GetW32ThreadInfo()->MessageQueue);
          break;
       case THREADSTATE_GETCURSOR:
          ret = (DWORD_PTR) (GetW32ThreadInfo()->MessageQueue->CursorObject ?
@@ -461,7 +461,7 @@ NtUserGetGUIThreadInfo(
    else
    {  /* Get the foreground thread */
       /* FIXME: Handle NULL queue properly? */
-      MsgQueue = IntGetFocusMessageQueue();
+      MsgQueue = UserFgGetInputQueue();
       if(!MsgQueue)
       {
         EngSetLastError(ERROR_ACCESS_DENIED);

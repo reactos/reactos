@@ -141,20 +141,43 @@ PWND FASTCALL UserGetWindowObject(HWND hWnd)
 }
 
 ULONG FASTCALL
-IntSetStyle( PWND pwnd, ULONG set_bits, ULONG clear_bits )
+IntSetWindowStyle(
+    PWND Window,
+    ULONG Style)
 {
-    ULONG styleOld, styleNew;
-    styleOld = pwnd->style;
-    styleNew = (pwnd->style | set_bits) & ~clear_bits;
-    if (styleNew == styleOld) return styleNew;
-    pwnd->style = styleNew;
-    if ((styleOld ^ styleNew) & WS_VISIBLE) // State Change.
+    ULONG OldStyle = Window->style;
+
+    if (OldStyle == Style)
     {
-       if (styleOld & WS_VISIBLE) pwnd->head.pti->cVisWindows--;
-       if (styleNew & WS_VISIBLE) pwnd->head.pti->cVisWindows++;
-       DceResetActiveDCEs( pwnd );
+        return OldStyle;
     }
-    return styleOld;
+
+    Window->style = Style;
+    if ((OldStyle ^ Style) & WS_VISIBLE)
+    {
+        if (Style & WS_VISIBLE)
+        {
+            Window->head.pti->cVisWindows++;
+        }
+        else
+        {
+            Window->head.pti->cVisWindows--;
+        }
+    }
+    return OldStyle;
+}
+
+ULONG FASTCALL
+IntSetStyle(PWND Window, ULONG SetBits, ULONG ClearBits)
+{
+    ULONG Style = (Window->style | SetBits) & ~ClearBits;
+    ULONG OldStyle = IntSetWindowStyle(Window, Style);
+
+    if ((OldStyle ^ Style) & WS_VISIBLE)
+    {
+        DceResetActiveDCEs(Window);
+    }
+    return OldStyle;
 }
 
 /*
@@ -475,7 +498,7 @@ static void IntSendDestroyMsg(HWND hWnd)
        */
       // Rule #1
       if ( ti->MessageQueue->spwndActive == Window || // Fixes CORE-106 RegSvr32 exit and return focus to CMD.
-          (ti->MessageQueue->spwndActive == NULL && ti->MessageQueue == IntGetFocusMessageQueue()) )
+          (ti->MessageQueue->spwndActive == NULL && ti->MessageQueue == UserFgGetInputQueue()) )
       {
          co_WinPosActivateOtherWindow(Window);
       }
@@ -592,8 +615,7 @@ LRESULT co_UserFreeWindow(PWND Window,
       return 0;
    }
    Window->state2 |= WNDS2_INDESTROY;
-   Window->style &= ~WS_VISIBLE;
-   Window->head.pti->cVisWindows--;
+   IntSetWindowStyle(Window, Window->style & ~WS_VISIBLE);
 
    /* remove the window already at this point from the thread window list so we
       don't get into trouble when destroying the thread windows while we're still
@@ -3986,13 +4008,12 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
                }
             }
 
-            if ((Style.styleOld ^ Style.styleNew) & WS_VISIBLE)
+            /* Account for visibility after the WM_STYLECHANGING callback */
+            if ((Window->style ^ Style.styleNew) & WS_VISIBLE)
             {
-               if (Style.styleOld & WS_VISIBLE) Window->head.pti->cVisWindows--;
-               if (Style.styleNew & WS_VISIBLE) Window->head.pti->cVisWindows++;
                DceResetActiveDCEs( Window );
             }
-            Window->style = (DWORD)Style.styleNew;
+            IntSetWindowStyle(Window, Style.styleNew);
 
             if (!bAlter)
                 co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_STYLE, (LPARAM) &Style);
@@ -4283,7 +4304,7 @@ NtUserQueryWindow(HWND hWnd, DWORD Index)
          break;
 
       case QUERY_WINDOW_FOREGROUND:
-         Result = (pWnd->head.pti->MessageQueue == gpqForeground);
+         Result = (pWnd->head.pti->MessageQueue == UserForegroundQueue);
          break;
 
       case QUERY_WINDOW_DEFAULT_IME: /* default IME window */
@@ -4297,9 +4318,9 @@ NtUserQueryWindow(HWND hWnd, DWORD Index)
          break;
 
       case QUERY_WINDOW_ACTIVE_IME:
-         if (gpqForeground && gpqForeground->spwndActive)
+         if (UserForegroundQueue && UserForegroundQueue->spwndActive)
          {
-             pwndActive = gpqForeground->spwndActive;
+             pwndActive = UserForegroundQueue->spwndActive;
              pti = PsGetCurrentThreadWin32Thread();
              if (pti->rpdesk == pwndActive->head.rpdesk)
              {

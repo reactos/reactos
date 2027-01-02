@@ -24,6 +24,7 @@
 typedef struct _USER_RAWINPUT
 {
     LIST_ENTRY ListEntry;
+    PTHREADINFO Thread;
     RAWINPUT RawInput;
 } USER_RAWINPUT, *PUSER_RAWINPUT;
 
@@ -348,6 +349,7 @@ UserCreateRawInput(
         return NULL;
 
     RtlZeroMemory(RawEntry, sizeof(*RawEntry));
+    RawEntry->Thread = pti;
     RawEntry->RawInput.header.dwType = dwType;
     RawEntry->RawInput.header.dwSize = sizeof(RAWINPUTHEADER) + cbData;
     RawEntry->RawInput.header.hDevice = hDevice;
@@ -395,6 +397,29 @@ UserUpdatePrevRawInput(
 
 VOID
 FASTCALL
+UserReassignRawInput(
+    _Inout_ PUSER_MESSAGE_QUEUE Source)
+{
+    PLIST_ENTRY Entry = Source->RawInputListHead.Flink;
+
+    while (Entry != &Source->RawInputListHead)
+    {
+        PUSER_RAWINPUT RawEntry = CONTAINING_RECORD(Entry, USER_RAWINPUT, ListEntry);
+        PUSER_MESSAGE_QUEUE Target = RawEntry->Thread->MessageQueue;
+
+        Entry = Entry->Flink;
+        if (Target != Source)
+        {
+            RemoveEntryList(&RawEntry->ListEntry);
+            Source->cRawInput -= 1;
+            InsertTailList(&Target->RawInputListHead, &RawEntry->ListEntry);
+            Target->cRawInput += 1;
+        }
+    }
+}
+
+VOID
+FASTCALL
 UserCleanupRawInput(
     PUSER_MESSAGE_QUEUE MessageQueue)
 {
@@ -425,7 +450,7 @@ UserGetRawInputTarget(
     if (!Registration)
         return FALSE;
 
-    pFocusQueue = IntGetFocusMessageQueue();
+    pFocusQueue = UserFgGetInputQueue();
     if (!pFocusQueue)
         return FALSE;
 

@@ -11,10 +11,12 @@
 #include <win32k.h>
 DBG_DEFAULT_CHANNEL(UserMsgQ);
 
+#define GUI_QUEUE_WAKE_INCREMENT 2
+
 /* GLOBALS *******************************************************************/
 
 static PPAGED_LOOKASIDE_LIST pgMessageLookasideList;
-static PPAGED_LOOKASIDE_LIST pgSendMsgLookasideList;
+static PNPAGED_LOOKASIDE_LIST pgSendMsgLookasideList;
 INT PostMsgCount = 0;
 INT SendMsgCount = 0;
 PUSER_MESSAGE_QUEUE gpqCursor;
@@ -40,17 +42,18 @@ MsqInitializeImpl(VOID)
                                   sizeof(USER_MESSAGE),
                                   TAG_USRMSG,
                                   256);
-   // Setup Send Messages
-   pgSendMsgLookasideList = ExAllocatePoolWithTag(NonPagedPool, sizeof(PAGED_LOOKASIDE_LIST), TAG_USRMSG);
+
+   /* The dispatcher accesses USER_SENT_MESSAGE.CompletionEvent at SYNCH_LEVEL */
+   pgSendMsgLookasideList = ExAllocatePoolWithTag(NonPagedPool, sizeof(NPAGED_LOOKASIDE_LIST), TAG_USRMSG);
    if (!pgSendMsgLookasideList)
       return STATUS_NO_MEMORY;
-   ExInitializePagedLookasideList(pgSendMsgLookasideList,
-                                  NULL,
-                                  NULL,
-                                  0,
-                                  sizeof(USER_SENT_MESSAGE),
-                                  TAG_USRMSG,
-                                  16);
+   ExInitializeNPagedLookasideList(pgSendMsgLookasideList,
+                                   NULL,
+                                   NULL,
+                                   0,
+                                   sizeof(USER_SENT_MESSAGE),
+                                   TAG_USRMSG,
+                                   16);
 
    InitializeListHead(&usmList);
 
@@ -372,18 +375,25 @@ IntMsqSetWakeMask(DWORD WakeMask)
 // Win32Thread->pEventQueueServer; IntMsqSetWakeMask returns Win32Thread->hEventQueueClient
    MessageEventHandle = Win32Thread->hEventQueueClient;
 
-   if (Win32Thread->pcti)
+   if (Win32Thread->pcti &&
+       ((Win32Thread->pcti->fsChangeBits & LOWORD(WakeMask)) ||
+        ((dwFlags & MWMO_INPUTAVAILABLE) && (Win32Thread->pcti->fsWakeBits & LOWORD(WakeMask)))))
    {
-      if ( (Win32Thread->pcti->fsChangeBits & LOWORD(WakeMask)) ||
-           ( (dwFlags & MWMO_INPUTAVAILABLE) && (Win32Thread->pcti->fsWakeBits & LOWORD(WakeMask)) ) )
-      {
-         ERR("Chg 0x%x Wake 0x%x Mask 0x%x\n",Win32Thread->pcti->fsChangeBits, Win32Thread->pcti->fsWakeBits, WakeMask);
-         KeSetEvent(Win32Thread->pEventQueueServer, IO_NO_INCREMENT, FALSE); // Wake it up!
-         return MessageEventHandle;
-      }
+      ERR("Chg 0x%x Wake 0x%x Mask 0x%x\n",Win32Thread->pcti->fsChangeBits, Win32Thread->pcti->fsWakeBits, WakeMask);
+      KeSetEvent(Win32Thread->pEventQueueServer, IO_NO_INCREMENT, FALSE); // Wake it up!
+   }
+   else
+   {
+      IdlePing();
    }
 
-   IdlePing();
+   /* A WH_FOREGROUNDIDLE hook calling MsgWaitForMultipleObjectsEx clears
+      the wake mask on return... So set up our wait after the hook returns */
+   Win32Thread->QueueWakeMask = LOWORD(WakeMask);
+   if (Win32Thread->SpinningOnEmptyQueue)
+   {
+      Win32Thread->EmptyPeekWaitStartTime = KeQueryInterruptTime();
+   }
 
    return MessageEventHandle;
 }
@@ -396,9 +406,11 @@ IntMsqClearWakeMask(VOID)
    Win32Thread = PsGetCurrentThreadWin32Thread();
    if (Win32Thread == NULL || Win32Thread->MessageQueue == NULL)
       return FALSE;
+   Win32Thread->QueueWakeMask = 0;
    // Very hacky, but that is what they do.
    Win32Thread->pcti->fsWakeBits = 0;
 
+   UserMsgCheckPollingAfterWait(Win32Thread);
    IdlePong();
 
    return TRUE;
@@ -438,7 +450,20 @@ MsqWakeQueue(PTHREADINFO pti, DWORD MessageBits, BOOL KeyEvent)
    if (MessageBits & QS_EVENT)       pti->nCntsQBits[QSRosEvent]++;
 
    if (KeyEvent)
-      KeSetEvent(pti->pEventQueueServer, IO_NO_INCREMENT, FALSE);
+   {
+      DWORD WakeBits = MessageBits;
+
+      /* GetMessage dispatches QS_EVENT with QS_SENDMESSAGE in its wait mask */
+      if (MessageBits & QS_EVENT)
+      {
+         WakeBits |= QS_SENDMESSAGE;
+      }
+
+      /* Boost a thread waiting for the new message bits */
+      KeSetEvent(pti->pEventQueueServer,
+                 (pti->QueueWakeMask & WakeBits) ? GUI_QUEUE_WAKE_INCREMENT : IO_NO_INCREMENT,
+                 FALSE);
+   }
 }
 
 VOID FASTCALL
@@ -727,8 +752,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
    }
 }
 
-PUSER_MESSAGE FASTCALL
-MsqCreateMessage(LPMSG Msg)
+static PUSER_MESSAGE FASTCALL
+MsqCreateMessage(const MSG *Msg)
 {
    PUSER_MESSAGE Message;
 
@@ -764,7 +789,7 @@ AllocateUserMessage(BOOL KEvent)
 {
    PUSER_SENT_MESSAGE Message;
 
-   if(!(Message = ExAllocateFromPagedLookasideList(pgSendMsgLookasideList)))
+   if(!(Message = ExAllocateFromNPagedLookasideList(pgSendMsgLookasideList)))
    {
        ERR("AllocateUserMessage(): Not enough memory to allocate a message\n");
        return NULL;
@@ -787,11 +812,75 @@ FreeUserMessage(PUSER_SENT_MESSAGE Message)
 {
    Message->pkCompletionEvent = NULL;
 
-   /* Remove it from the list */
-   RemoveEntryList(&Message->ListEntry);
+   /* A completed synchronous receive has already unlinked the message */
+   if (!IsListEmpty(&Message->ListEntry))
+   {
+      RemoveEntryList(&Message->ListEntry);
+   }
 
-   ExFreeToPagedLookasideList(pgSendMsgLookasideList, Message);
+   if (Message->ReceiverThread)
+   {
+      ObDereferenceObject(Message->ReceiverThread);
+   }
+   ExFreeToNPagedLookasideList(pgSendMsgLookasideList, Message);
    SendMsgCount--;
+}
+
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+MsqFinishSynchronousReceive(
+    _Inout_ PUSER_SENT_MESSAGE Message,
+    _In_ KPRIORITY Increment)
+{
+    RemoveEntryList(&Message->ListEntry);
+    InitializeListHead(&Message->ListEntry);
+    Message->ptiReceiver = NULL;
+
+    if (Message->ptiSender)
+    {
+        KeSetEvent(Message->pkCompletionEvent, Increment, FALSE);
+    }
+    else
+    {
+        FreeUserMessage(Message);
+    }
+}
+
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+MsqFinishSynchronousSend(_Inout_ PUSER_SENT_MESSAGE Message)
+{
+    PTHREADINFO Sender = Message->ptiSender;
+    PTHREADINFO Receiver = Message->ptiReceiver;
+
+    ASSERT(Sender->pusmSent == Message);
+    Sender->pusmSent = Message->PreviousSend;
+    Message->ptiSender = NULL;
+
+    if (!Receiver)
+    {
+        FreeUserMessage(Message);
+    }
+    else if (!(Message->flags & SMF_RECEIVEDMESSAGE))
+    {
+        /* Cancel a send that the receiver has yet to dispatch */
+        ClearMsgBitsMask(Receiver, Message->QS_Flags);
+        FreeUserMessage(Message);
+    }
+}
+
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+MsqCancelSynchronousReceive(_Inout_ PUSER_SENT_MESSAGE Message)
+{
+    if (!KeReadStateEvent(Message->pkCompletionEvent))
+    {
+        Message->lResult = 0;
+    }
+    MsqFinishSynchronousReceive(Message, IO_NO_INCREMENT);
 }
 
 VOID APIENTRY
@@ -988,14 +1077,11 @@ co_MsqDispatchOneSentMessage(
    // Clear busy signal.
    Message->flags &= ~SMF_RECEIVERBUSY;
 
-   /* Notify the sender. */
    if (Message->pkCompletionEvent != NULL)
    {
-      KeSetEvent(Message->pkCompletionEvent, IO_NO_INCREMENT, FALSE);
+      MsqFinishSynchronousReceive(Message, GUI_QUEUE_WAKE_INCREMENT);
    }
-
-   /* free the message */
-   if (Message->flags & SMF_RECEIVERFREE)
+   else if (Message->flags & SMF_RECEIVERFREE)
    {
       TRACE("Receiver Freeing Message %p\n",Message);
       FreeUserMessage(Message);
@@ -1061,13 +1147,13 @@ co_MsqSendMessage(PTHREADINFO ptirec,
                   UINT uTimeout,
                   BOOL Block,
                   INT HookMessage,
+                  BOOLEAN AllowEarlyReply,
                   ULONG_PTR *uResult)
 {
    PTHREADINFO pti;
-   PUSER_SENT_MESSAGE SaveMsg, Message;
+   PUSER_SENT_MESSAGE Message;
    NTSTATUS WaitStatus;
    LARGE_INTEGER Timeout;
-   PLIST_ENTRY Entry;
    PWND pWnd;
    BOOLEAN SwapStateEnabled;
    LRESULT Result = 0;   //// Result could be trashed. ////
@@ -1154,10 +1240,16 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    Message->Msg.lParam = lParam;
    Message->ptiReceiver = ptirec;
    Message->ptiSender = pti;
+   Message->ReceiverThread = ptirec->pEThread;
+   ObReferenceObject(Message->ReceiverThread);
    Message->HookMessage = HookMessage;
    Message->QS_Flags = QS_SENDMESSAGE;
+   if (AllowEarlyReply)
+   {
+      Message->flags |= SMF_ALLOWEARLYREPLY;
+   }
 
-   SaveMsg = pti->pusmSent;
+   Message->PreviousSend = pti->pusmSent;
    pti->pusmSent = Message;
 
    /* Queue it in the destination's message queue */
@@ -1177,7 +1269,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
       PVOID WaitObjects[2];
 
       WaitObjects[0] = Message->pkCompletionEvent; // Wait 0
-      WaitObjects[1] = ptirec->pEThread;           // Wait 1
+      WaitObjects[1] = Message->ReceiverThread;    // Wait 1
 
       UserLeaveCo();
 
@@ -1191,36 +1283,6 @@ co_MsqSendMessage(PTHREADINFO ptirec,
                                              NULL );
 
       UserEnterCo();
-
-      if (WaitStatus == STATUS_TIMEOUT)
-      {
-         /* Look up if the message has not yet dispatched, if so
-            make sure it can't pass a result and it must not set the completion event anymore */
-         Entry = ptirec->SentMessagesListHead.Flink;
-         while (Entry != &ptirec->SentMessagesListHead)
-         {
-            if (CONTAINING_RECORD(Entry, USER_SENT_MESSAGE, ListEntry) == Message)
-            {
-               Message->pkCompletionEvent = NULL;
-               RemoveEntryList(&Message->ListEntry);
-               ClearMsgBitsMask(ptirec, Message->QS_Flags);
-               InsertTailList(&usmList, &Message->ListEntry);
-               break;
-            }
-            Entry = Entry->Flink;
-         }
-
-         ERR("MsqSendMessage (blocked) timed out 1 Status %lx\n", WaitStatus);
-      }
-      // Receiving thread passed on and left us hanging with issues still pending.
-      else if (WaitStatus == STATUS_WAIT_1)
-      {
-         ERR("Bk Receiving Thread woken up dead!\n");
-         Message->flags |= SMF_RECEIVERDIED;
-      }
-
-      while (co_MsqDispatchOneSentMessage(pti))
-         ;
    }
    else
    {
@@ -1228,7 +1290,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
       WaitObjects[0] = Message->pkCompletionEvent; // Wait 0
       WaitObjects[1] = pti->pEventQueueServer;     // Wait 1
-      WaitObjects[2] = ptirec->pEThread;           // Wait 2
+      WaitObjects[2] = Message->ReceiverThread;   // Wait 2
 
       do
       {
@@ -1245,40 +1307,21 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
          UserEnterCo();
 
-         if (WaitStatus == STATUS_TIMEOUT)
+         if (WaitStatus == STATUS_WAIT_1)
          {
-            /* Look up if the message has not yet been dispatched, if so
-               make sure it can't pass a result and it must not set the completion event anymore */
-            Entry = ptirec->SentMessagesListHead.Flink;
-            while (Entry != &ptirec->SentMessagesListHead)
-            {
-               if (CONTAINING_RECORD(Entry, USER_SENT_MESSAGE, ListEntry) == Message)
-               {
-                  Message->pkCompletionEvent = NULL;
-                  RemoveEntryList(&Message->ListEntry);
-                  ClearMsgBitsMask(ptirec, Message->QS_Flags);
-                  InsertTailList(&usmList, &Message->ListEntry);
-                  break;
-               }
-               Entry = Entry->Flink;
-            }
-
-            WARN("MsqSendMessage timed out 2 Status %lx\n", WaitStatus);
-            break;
+            while (co_MsqDispatchOneSentMessage(pti))
+               ;
          }
-         // Receiving thread passed on and left us hanging with issues still pending.
-         else if (WaitStatus == STATUS_WAIT_2)
-         {
-            ERR("NB Receiving Thread woken up dead!\n");
-            Message->flags |= SMF_RECEIVERDIED;
-            break;
-         }
-
-         if (WaitStatus == STATUS_USER_APC) break;
-
-         while (co_MsqDispatchOneSentMessage(pti))
-            ;
       } while (WaitStatus == STATUS_WAIT_1);
+   }
+
+   Result = Message->lResult;
+   MsqFinishSynchronousSend(Message);
+
+   if (WaitStatus == STATUS_WAIT_0 || (Block && WaitStatus != STATUS_USER_APC))
+   {
+      while (co_MsqDispatchOneSentMessage(pti))
+         ;
    }
 
    // Count is nil, restore swapping of the stack.
@@ -1293,32 +1336,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
      // The current thread is dying!
      TRACE("User APC\n");
 
-     // The Message will be on the Trouble list until Thread cleanup.
-     Message->flags |= SMF_SENDERDIED;
-
      co_IntDeliverUserAPC();
      ERR("User APC Returned\n"); // Should not see this message.
    }
 
    // Force this thread to wake up for the next go around.
    KeSetEvent(pti->pEventQueueServer, IO_NO_INCREMENT, FALSE);
-
-   Result = Message->lResult;
-
-   // Determine whether this message is being processed or not.
-   if ((Message->flags & (SMF_RECEIVERBUSY|SMF_RECEIVEDMESSAGE)) != SMF_RECEIVEDMESSAGE)
-   {
-      Message->flags |= SMF_RECEIVERFREE;
-   }
-
-   if (!(Message->flags & SMF_RECEIVERFREE))
-   {
-      TRACE("Sender Freeing Message %p ptirec %p bit %d list empty %d\n",Message,ptirec,!!(ptirec->pcti->fsChangeBits & QS_SENDMESSAGE),IsListEmpty(&ptirec->SentMessagesListHead));
-      // Make it to this point, the message was received.
-      FreeUserMessage(Message);
-   }
-
-   pti->pusmSent = SaveMsg;
 
    TRACE("MSM Allocation Count %d Status %lx Result %d\n",SendMsgCount,WaitStatus,Result);
 
@@ -1333,6 +1356,65 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    return WaitStatus;
 }
 
+PUSER_MESSAGE FASTCALL
+MsqPrepareMessage(
+    _In_ PTHREADINFO Thread,
+    _In_ const MSG *Msg,
+    _In_ DWORD MessageBits,
+    _In_ DWORD QueueEvent,
+    _In_ LONG_PTR ExtraInfo)
+{
+    PUSER_MESSAGE Message;
+    PUSER_MESSAGE_QUEUE MessageQueue = Thread->MessageQueue;
+
+    if ((Thread->TIF_flags & TIF_INCLEANUP) ||
+        !MessageQueue ||
+        (MessageQueue->QF_flags & QF_INDESTROY))
+    {
+        ERR("Post Msg; Thread or Q is Dead!\n");
+        return NULL;
+    }
+
+    Message = MsqCreateMessage(Msg);
+    if (!Message)
+    {
+        return NULL;
+    }
+
+    if (Msg->message == WM_HOTKEY)
+    {
+        MessageBits |= QS_HOTKEY;
+    }
+
+    /* Allow MsqDestroyMessage to release the message before its queued */
+    InitializeListHead(&Message->ListEntry);
+    Message->dwQEvent = QueueEvent;
+    Message->ExtraInfo = ExtraInfo;
+    Message->QS_Flags = MessageBits;
+    Message->pti = Thread;
+    return Message;
+}
+
+VOID FASTCALL
+MsqEnqueueMessage(
+    _Inout_ PUSER_MESSAGE Message,
+    _In_ BOOLEAN HardwareMessage)
+{
+    PTHREADINFO Thread = Message->pti;
+
+    if (!HardwareMessage)
+    {
+        InsertTailList(&Thread->PostedMessagesListHead, &Message->ListEntry);
+    }
+    else
+    {
+        InsertTailList(&Thread->MessageQueue->HardwareMessagesListHead, &Message->ListEntry);
+    }
+
+    MsqWakeQueue(Thread, Message->QS_Flags, TRUE);
+    TRACE("Post Message %d\n", PostMsgCount);
+}
+
 BOOL FASTCALL
 MsqPostMessage(PTHREADINFO pti,
                MSG* Msg,
@@ -1341,40 +1423,18 @@ MsqPostMessage(PTHREADINFO pti,
                DWORD dwQEvent,
                LONG_PTR ExtraInfo)
 {
-   PUSER_MESSAGE Message;
-   PUSER_MESSAGE_QUEUE MessageQueue;
+   PUSER_MESSAGE Message = MsqPrepareMessage(pti,
+                                             Msg,
+                                             MessageBits,
+                                             dwQEvent,
+                                             ExtraInfo);
 
-   MessageQueue = pti->MessageQueue;
-
-   if ((pti->TIF_flags & TIF_INCLEANUP) || (MessageQueue->QF_flags & QF_INDESTROY))
-   {
-      ERR("Post Msg; Thread or Q is Dead!\n");
-      return FALSE;
-   }
-
-   Message = MsqCreateMessage(Msg);
    if (!Message)
+   {
       return FALSE;
-
-   if (Msg->message == WM_HOTKEY)
-      MessageBits |= QS_HOTKEY;
-
-   Message->dwQEvent = dwQEvent;
-   Message->ExtraInfo = ExtraInfo;
-   Message->QS_Flags = MessageBits;
-   Message->pti = pti;
-
-   if (!HardwareMessage)
-   {
-       InsertTailList(&pti->PostedMessagesListHead, &Message->ListEntry);
-   }
-   else
-   {
-       InsertTailList(&MessageQueue->HardwareMessagesListHead, &Message->ListEntry);
    }
 
-   MsqWakeQueue(pti, MessageBits, TRUE);
-   TRACE("Post Message %d\n", PostMsgCount);
+   MsqEnqueueMessage(Message, HardwareMessage);
    return TRUE;
 }
 
@@ -1955,6 +2015,7 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
    MSG clk_msg;
    BOOL Ret = FALSE;
    PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+   ULONG InputQueueGeneration;
 
    if (!filter_contains_hw_range( MsgFilterLow, MsgFilterHigh )) return FALSE;
 
@@ -1974,6 +2035,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       return FALSE;
    }
 
+   IntReferenceMessageQueue(MessageQueue);
+   InputQueueGeneration = MessageQueue->InputQueueGeneration;
    while (ListHead != &MessageQueue->HardwareMessagesListHead)
    {
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
@@ -1982,6 +2045,12 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       if (MessageQueue->idSysPeek == (ULONG_PTR)CurrentMessage)
       {
          TRACE("Skip this message due to it is in play!\n");
+         continue;
+      }
+
+      /* Leave key messages for the thread that received the QS_KEY wakeup */
+      if ((CurrentMessage->QS_Flags & QS_KEY) && CurrentMessage->pti != pti)
+      {
          continue;
       }
 /*
@@ -2008,6 +2077,13 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 
          UpdateKeyStateFromMsg(MessageQueue, &msg);
          AcceptMessage = co_IntProcessHardwareMessage(&msg, &Remove, &NotForUs, ExtraInfo, MsgFilterLow, MsgFilterHigh);
+
+         /* A hook may have moved the hw messages to another queue */
+         if (InputQueueGeneration != MessageQueue->InputQueueGeneration)
+         {
+             MessageQueue->idSysPeek = idSave;
+             break;
+         }
 
          if (!NotForUs && (MsgFilterLow != 0 || MsgFilterHigh != 0))
          {
@@ -2054,8 +2130,12 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       }
    }
 
-   MessageQueue->ptiSysLock = NULL;
+   if (MessageQueue->ptiSysLock == pti)
+   {
+      MessageQueue->ptiSysLock = NULL;
+   }
    pti->pcti->CTI_flags &= ~CTI_THREADSYSLOCK;
+   IntDereferenceMessageQueue(MessageQueue);
    return Ret;
 }
 
@@ -2117,10 +2197,12 @@ MsqPeekMessage(IN PTHREADINFO pti,
 }
 
 NTSTATUS FASTCALL
-co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
-                         UINT MsgFilterMin, UINT MsgFilterMax)
+co_MsqWaitForNewMessages(PTHREADINFO pti, UINT WakeMask)
 {
    NTSTATUS ret = STATUS_SUCCESS;
+   UINT PreviousWakeMask;
+
+   UserMsgResetPolling(pti);
 
    // Post mouse moves before waiting for messages.
    if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)
@@ -2128,6 +2210,8 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
       IntCoalesceMouseMove(pti);
    }
 
+   PreviousWakeMask = pti->QueueWakeMask;
+   pti->QueueWakeMask = WakeMask;
    UserLeaveCo();
 
    ZwYieldExecution(); // Let someone else run!
@@ -2138,6 +2222,7 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                                 FALSE,
                                 NULL );
    UserEnterCo();
+   pti->QueueWakeMask = PreviousWakeMask;
    if ( ret == STATUS_USER_APC )
    {
       TRACE("MWFNW User APC\n");
@@ -2198,9 +2283,18 @@ HungAppSysTimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
    // Process list of windows that are hung and waiting.
 }
 
-BOOLEAN FASTCALL
-MsqInitializeMessageQueue(PTHREADINFO pti, PUSER_MESSAGE_QUEUE MessageQueue)
+/**
+ * @brief Initialize an allocated queue before adding its first thread.
+ *
+ * @pre USER is held exclusively.
+ */
+VOID FASTCALL
+MsqInitializeMessageQueue(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue)
 {
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(!MessageQueue->cThreads);
+
+   InitializeListHead(&MessageQueue->Threads);
    InitializeListHead(&MessageQueue->HardwareMessagesListHead); // Keep here!
    InitializeListHead(&MessageQueue->RawInputListHead);
    MessageQueue->cRawInput = 0;
@@ -2213,11 +2307,6 @@ MsqInitializeMessageQueue(PTHREADINFO pti, PUSER_MESSAGE_QUEUE MessageQueue)
       UserReferenceObject(MessageQueue->CursorObject);
    }
    RtlCopyMemory(MessageQueue->afKeyState, gafAsyncKeyState, sizeof(gafAsyncKeyState));
-   MessageQueue->ptiMouse = pti;
-   MessageQueue->ptiKeyboard = pti;
-   MessageQueue->cThreads++;
-
-   return TRUE;
 }
 
 VOID FASTCALL
@@ -2228,6 +2317,11 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
    PUSER_SENT_MESSAGE CurrentSentMessage;
 
    TRACE("MsqCleanupThreadMsgs %p\n",pti);
+
+   while (pti->pusmSent)
+   {
+      MsqFinishSynchronousSend(pti->pusmSent);
+   }
 
    // Clear it all out.
    if (pti->pcti)
@@ -2268,10 +2362,10 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
 
       ERR("Thread Cleanup Sent Messages %p\n",CurrentSentMessage);
 
-      /* wake the sender's thread */
       if (CurrentSentMessage->pkCompletionEvent != NULL)
       {
-         KeSetEvent(CurrentSentMessage->pkCompletionEvent, IO_NO_INCREMENT, FALSE);
+         MsqCancelSynchronousReceive(CurrentSentMessage);
+         continue;
       }
 
       if (CurrentSentMessage->HasPackedLParam)
@@ -2297,6 +2391,12 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
 
          if ( pti == CurrentSentMessage->ptiReceiver )
          {
+            if (CurrentSentMessage->pkCompletionEvent != NULL)
+            {
+               MsqCancelSynchronousReceive(CurrentSentMessage);
+               continue;
+            }
+
             if (CurrentSentMessage->HasPackedLParam)
             {
                if (CurrentSentMessage->Msg.lParam)
@@ -2332,126 +2432,348 @@ MsqCleanupThreadMsgs(PTHREADINFO pti)
    }
 }
 
-VOID FASTCALL
-MsqCleanupMessageQueue(PTHREADINFO pti)
+static
+BOOLEAN
+MsqIsInputRecipient(
+    _In_opt_ PTHREADINFO Thread,
+    _In_ PUSER_MESSAGE_QUEUE Queue)
 {
-   PUSER_MESSAGE_QUEUE MessageQueue;
-   PLIST_ENTRY CurrentEntry;
-   PUSER_MESSAGE CurrentMessage;
+    return Thread &&
+        Thread->MessageQueue == Queue &&
+        !(Thread->TIF_flags & TIF_INCLEANUP);
+}
 
-   MessageQueue = pti->MessageQueue;
-   MessageQueue->cThreads--;
+/**
+ * Route keyboard input to the focus thread and mouse input to the capture
+ * thread. In the absence of focus or capture, replace a recipient if it
+ * changed queues or is exiting.
+ */
+static
+VOID
+MsqUpdateInputRecipients(_Inout_ PUSER_MESSAGE_QUEUE Queue)
+{
+    PLIST_ENTRY Entry;
+    PTHREADINFO DefaultThread = NULL;
+    PTHREADINFO FocusThread = Queue->spwndFocus ? Queue->spwndFocus->head.pti : NULL;
+    PTHREADINFO CaptureThread = Queue->spwndCapture ? Queue->spwndCapture->head.pti : NULL;
 
-   if (pti->hPrevRawInput)
-   {
-      UserFreeRawInput(MessageQueue, pti->hPrevRawInput);
-      pti->hPrevRawInput = NULL;
-   }
+    for (Entry = Queue->Threads.Flink;
+         Entry != &Queue->Threads;
+         Entry = Entry->Flink)
+    {
+        PTHREADINFO Thread = CONTAINING_RECORD(Entry,
+                                               THREADINFO,
+                                               MessageQueueLink);
 
-   if (MessageQueue->cThreads)
-   {
-      if (MessageQueue->ptiSysLock == pti) MessageQueue->ptiSysLock = NULL;
-   }
+        if (!(Thread->TIF_flags & TIF_INCLEANUP))
+        {
+            DefaultThread = Thread;
+            break;
+        }
+    }
 
-   if (MessageQueue->cThreads == 0) //// Fix a crash related to CORE-10471 testing.
-   {
-      /* cleanup posted messages */
-      while (!IsListEmpty(&MessageQueue->HardwareMessagesListHead))
-      {
-         CurrentEntry = MessageQueue->HardwareMessagesListHead.Flink;
-         CurrentMessage = CONTAINING_RECORD(CurrentEntry, USER_MESSAGE, ListEntry);
-         ERR("MQ Cleanup Post Messages %p\n",CurrentMessage);
-         MsqDestroyMessage(CurrentMessage);
-      }
+    if (MsqIsInputRecipient(FocusThread, Queue))
+    {
+        Queue->ptiKeyboard = FocusThread;
+    }
+    else if (!MsqIsInputRecipient(Queue->ptiKeyboard, Queue))
+    {
+        Queue->ptiKeyboard = DefaultThread;
+    }
 
-      UserCleanupRawInput(MessageQueue);
-   } ////
+    if (MsqIsInputRecipient(CaptureThread, Queue))
+    {
+        Queue->ptiMouse = CaptureThread;
+    }
+    else if (!MsqIsInputRecipient(Queue->ptiMouse, Queue))
+    {
+        Queue->ptiMouse = DefaultThread;
+    }
 
-   if (MessageQueue->CursorObject)
-   {
-       PCURICON_OBJECT pCursor = MessageQueue->CursorObject;
+    if (Queue->ptiSysLock && !MsqIsInputRecipient(Queue->ptiSysLock, Queue))
+    {
+        Queue->ptiSysLock->pcti->CTI_flags &= ~CTI_THREADSYSLOCK;
+        Queue->ptiSysLock = NULL;
+    }
+}
 
-       /* Change to another cursor if we going to dereference current one
-          Note: we can't use UserSetCursor because it uses current thread
-                message queue instead of queue given for cleanup */
-       if (IntGetSysCursorInfo()->CurrentCursorObject == pCursor)
-       {
-           HDC hdcScreen;
+/**
+ * @brief Transfer one thread's queue membership and reference to Target.
+ *
+ * @pre USER is held exclusively.
+ * @pre The caller keeps both queues referenced until MsqTransferInputState
+ *      has redistributed the queue wide state.
+ */
+VOID FASTCALL
+MsqMoveThreadToQueue(
+    _Inout_ PTHREADINFO Thread,
+    _Inout_ PUSER_MESSAGE_QUEUE Target)
+{
+    PUSER_MESSAGE_QUEUE Source = Thread->MessageQueue;
 
-           /* Get the screen DC */
-           hdcScreen = IntGetScreenDC();
-           if (hdcScreen)
-               GreMovePointer(hdcScreen, -1, -1);
-           IntGetSysCursorInfo()->CurrentCursorObject = NULL;
-       }
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Source && Source != Target);
+    ASSERT(Source->cThreads > 0);
 
-       TRACE("DereferenceObject pCursor\n");
-       UserDereferenceObject(pCursor);
-   }
+    RemoveEntryList(&Thread->MessageQueueLink);
+    InsertTailList(&Target->Threads, &Thread->MessageQueueLink);
 
-   if (gpqForeground == MessageQueue)
-   {
-      IntSetFocusMessageQueue(NULL);
-   }
-   if (gpqForegroundPrev == MessageQueue)
-   {
-      gpqForegroundPrev = NULL;
-   }
-   if (gpqCursor == MessageQueue)
-   {
-      gpqCursor = NULL;
-   }
+    Source->cThreads -= 1;
+    Target->cThreads += 1;
+    Source->iCursorLevel -= Thread->iCursorLevel;
+    Target->iCursorLevel += Thread->iCursorLevel;
+
+    IntReferenceMessageQueue(Target);
+    Thread->MessageQueue = Target;
+    IntDereferenceMessageQueue(Source);
+}
+
+static
+BOOLEAN
+MsqTransferInputWindow(
+    _Inout_ PWND *Source,
+    _Inout_ PWND *Target,
+    _In_ PUSER_MESSAGE_QUEUE TargetQueue,
+    _In_ BOOLEAN PreferSource)
+{
+    if (!*Source || (*Source)->head.pti->MessageQueue != TargetQueue)
+    {
+        return FALSE;
+    }
+
+    if (PreferSource || !*Target)
+    {
+        *Target = *Source;
+    }
+
+    *Source = NULL;
+
+    return TRUE;
+}
+
+/**
+ * @brief Redistribute window state and pending input after merge or split.
+ *
+ * @param Source Queue the threads moved from.
+ * @param Target Queue the threads moved to.
+ * @param PreferSource TRUE when a merge moves the foreground queue into Target.
+ *
+ * @pre USER is held exclusively.
+ * @pre All thread assignments are complete and both queues are referenced.
+ */
+VOID FASTCALL
+MsqTransferInputState(
+    _Inout_ PUSER_MESSAGE_QUEUE Source,
+    _Inout_ PUSER_MESSAGE_QUEUE Target,
+    _In_ BOOLEAN PreferSource)
+{
+    PLIST_ENTRY Entry;
+    PUSER_MESSAGE Message;
+    PWND Window;
+    BOOLEAN Merge = Source->cThreads == 0;
+    BOOLEAN MoveMouse = Merge ||
+                        (Source->ptiMouse && Source->ptiMouse->MessageQueue == Target);
+    BOOLEAN TransferCapture;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!PreferSource || Merge);
+
+    Source->InputQueueGeneration += 1;
+    Target->InputQueueGeneration += 1;
+
+    if (PreferSource)
+    {
+        /* Don't inherit focus or capture from the background queue */
+        Target->spwndActive = NULL;
+        Target->spwndFocus = NULL;
+        Target->spwndActivePrev = NULL;
+        Target->spwndCapture = NULL;
+        Target->QF_flags &= ~QF_CAPTURELOCKED;
+        RtlZeroMemory(&Target->CaretInfo, sizeof(Target->CaretInfo));
+    }
+
+    MsqTransferInputWindow(&Source->spwndActive, &Target->spwndActive, Target, PreferSource);
+    MsqTransferInputWindow(&Source->spwndActivePrev, &Target->spwndActivePrev, Target, PreferSource);
+    MsqTransferInputWindow(&Source->spwndFocus, &Target->spwndFocus, Target, PreferSource);
+
+    /* Copy the capture lock if the target takes the source capture window */
+    TransferCapture = Target->spwndCapture == NULL || PreferSource;
+    if (MsqTransferInputWindow(&Source->spwndCapture, &Target->spwndCapture, Target, PreferSource))
+    {
+        if (TransferCapture)
+        {
+            Target->QF_flags &= ~QF_CAPTURELOCKED;
+            Target->QF_flags |= Source->QF_flags & QF_CAPTURELOCKED;
+        }
+        Source->QF_flags &= ~QF_CAPTURELOCKED;
+    }
+
+    /* Transfer caret, menu and move/size state for windows now on Target */
+    Window = ValidateHwndNoErr(Source->CaretInfo.hWnd);
+    if (Window && Window->head.pti->MessageQueue == Target)
+    {
+        if (PreferSource || !Target->CaretInfo.hWnd)
+        {
+            Target->CaretInfo = Source->CaretInfo;
+        }
+        RtlZeroMemory(&Source->CaretInfo, sizeof(Source->CaretInfo));
+    }
+
+    Window = ValidateHwndNoErr(Source->MenuOwner);
+    if (Window && Window->head.pti->MessageQueue == Target)
+    {
+        if (PreferSource || !Target->MenuOwner)
+        {
+            Target->MenuOwner = Source->MenuOwner;
+            Target->MenuState = Source->MenuState;
+        }
+        Source->MenuOwner = NULL;
+        Source->MenuState = 0;
+    }
+
+    Window = ValidateHwndNoErr(Source->MoveSize);
+    if (Window && Window->head.pti->MessageQueue == Target)
+    {
+        if (PreferSource || !Target->MoveSize)
+        {
+            Target->MoveSize = Source->MoveSize;
+        }
+        Source->MoveSize = NULL;
+    }
+
+    /* Pass the cursor reference if the receiving queue has no cursor */
+    if (Merge && !Target->CursorObject && Source->CursorObject &&
+        !UserObjectInDestroy(UserHMGetHandle(Source->CursorObject)))
+    {
+        Target->CursorObject = Source->CursorObject;
+        Source->CursorObject = NULL;
+    }
+
+    /* Move pending hardware messages for the threads now attached to Target */
+    Entry = Source->HardwareMessagesListHead.Flink;
+    while (Entry != &Source->HardwareMessagesListHead)
+    {
+        Message = CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry);
+        Entry = Entry->Flink;
+        if (Message->pti->MessageQueue == Target)
+        {
+            RemoveEntryList(&Message->ListEntry);
+            InsertTailList(&Target->HardwareMessagesListHead, &Message->ListEntry);
+        }
+    }
+    UserReassignRawInput(Source);
+
+    /* Pending mouse movement is recorded in QF_MOUSEMOVED */
+    if (MoveMouse && (Source->QF_flags & QF_MOUSEMOVED))
+    {
+        Source->QF_flags &= ~QF_MOUSEMOVED;
+        Target->QF_flags |= QF_MOUSEMOVED;
+    }
+    MsqUpdateInputRecipients(Source);
+    MsqUpdateInputRecipients(Target);
+
+    if ((Target->QF_flags & QF_MOUSEMOVED) && Target->ptiMouse)
+    {
+        KeSetEvent(Target->ptiMouse->pEventQueueServer, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+/**
+ * @brief Mark an empty queue for destruction and release its input state.
+ * The caller releases its own queue reference after this call.
+ *
+ * @pre USER is held exclusively.
+ */
+VOID FASTCALL
+MsqDestroyEmptyQueue(_Inout_ PUSER_MESSAGE_QUEUE Queue)
+{
+    PUSER_MESSAGE Message;
+    PCURICON_OBJECT Cursor;
+
+    ASSERT(IsListEmpty(&Queue->Threads));
+    ASSERT(!Queue->SpareQueueList);
+    Queue->QF_flags |= QF_INDESTROY;
+    UserFgClearQueue(Queue);
+
+    while (!IsListEmpty(&Queue->HardwareMessagesListHead))
+    {
+        Message = CONTAINING_RECORD(Queue->HardwareMessagesListHead.Flink,
+                                    USER_MESSAGE,
+                                    ListEntry);
+        MsqDestroyMessage(Message);
+    }
+    UserCleanupRawInput(Queue);
+
+    Cursor = Queue->CursorObject;
+    if (Cursor)
+    {
+        if (IntGetSysCursorInfo()->CurrentCursorObject == Cursor)
+        {
+            HDC Screen = IntGetScreenDC();
+
+            if (Screen)
+            {
+                GreMovePointer(Screen, -1, -1);
+            }
+            IntGetSysCursorInfo()->CurrentCursorObject = NULL;
+        }
+        Queue->CursorObject = NULL;
+        UserDereferenceObject(Cursor);
+    }
+    if (gpqCursor == Queue)
+    {
+        gpqCursor = NULL;
+    }
+}
+
+/**
+ * @return Uninitialized queue storage with one reference, or NULL.
+ *
+ * @remark The caller must initialize the queue before adding a thread.
+ */
+PUSER_MESSAGE_QUEUE FASTCALL
+MsqAllocateMessageQueue(VOID)
+{
+    PUSER_MESSAGE_QUEUE Queue;
+
+    Queue = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Queue), USERTAG_Q);
+    if (Queue)
+    {
+        RtlZeroMemory(Queue, sizeof(*Queue));
+        IntReferenceMessageQueue(Queue);
+    }
+    return Queue;
 }
 
 PUSER_MESSAGE_QUEUE FASTCALL
-MsqCreateMessageQueue(PTHREADINFO pti)
+MsqCreateMessageQueue(_Inout_ PTHREADINFO Thread)
 {
-   PUSER_MESSAGE_QUEUE MessageQueue;
+    PUSER_MESSAGE_QUEUE Queue = MsqAllocateMessageQueue();
 
-   MessageQueue = ExAllocatePoolWithTag(NonPagedPool,
-                                        sizeof(*MessageQueue),
-                                        USERTAG_Q);
-
-   if (!MessageQueue)
-   {
-      return NULL;
-   }
-
-   RtlZeroMemory(MessageQueue, sizeof(*MessageQueue));
-   /* hold at least one reference until it'll be destroyed */
-   IntReferenceMessageQueue(MessageQueue);
-   /* initialize the queue */
-   if (!MsqInitializeMessageQueue(pti, MessageQueue))
-   {
-      IntDereferenceMessageQueue(MessageQueue);
-      return NULL;
-   }
-
-   return MessageQueue;
+    if (Queue)
+    {
+        MsqInitializeMessageQueue(Queue);
+        InsertTailList(&Queue->Threads, &Thread->MessageQueueLink);
+        Queue->cThreads = 1;
+        Queue->ptiMouse = Thread;
+        Queue->ptiKeyboard = Thread;
+    }
+    return Queue;
 }
 
 VOID FASTCALL
-MsqDestroyMessageQueue(_In_ PTHREADINFO pti)
+MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread)
 {
-   PDESKTOP desk;
-   PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+    PUSER_MESSAGE_QUEUE Queue = Thread->MessageQueue;
 
-   NT_ASSERT(MessageQueue != NULL);
-   MessageQueue->QF_flags |= QF_INDESTROY;
-
-   /* remove the message queue from any desktops */
-   if ((desk = InterlockedExchangePointer((PVOID*)&MessageQueue->Desktop, 0)))
-   {
-      (void)InterlockedExchangePointer((PVOID*)&desk->ActiveMessageQueue, 0);
-      IntDereferenceMessageQueue(MessageQueue);
-   }
-
-   /* clean it up */
-   MsqCleanupMessageQueue(pti);
-
-   /* decrease the reference counter, if it hits zero, the queue will be freed */
-   _PRAGMA_WARNING_SUPPRESS(__WARNING_USING_UNINIT_VAR);
-   IntDereferenceMessageQueue(MessageQueue);
+    ASSERT(IsListEmpty(&Thread->InputAttachments));
+    ASSERT(Queue->cThreads == 1);
+    RemoveEntryList(&Thread->MessageQueueLink);
+    Queue->cThreads -= 1;
+    Thread->hPrevRawInput = NULL;
+    MsqDestroyEmptyQueue(Queue);
+    Thread->MessageQueue = NULL;
+    IntDereferenceMessageQueue(Queue);
 }
 
 LPARAM FASTCALL
@@ -2505,11 +2827,14 @@ co_MsqReplyMessage( LRESULT lResult )
    if (Message->QS_Flags & QS_SMRESULT) return FALSE;
 
    //     SendMessageXxx  || Callback msg and not a notify msg
-   if (Message->ptiSender || Message->CompletionCallback)
+   if (Message->pkCompletionEvent || Message->CompletionCallback)
    {
       Message->lResult = lResult;
       Message->QS_Flags |= QS_SMRESULT;
-   // See co_MsqDispatchOneSentMessage, change bits already accounted for and cleared and this msg is going away..
+      if ((Message->flags & SMF_ALLOWEARLYREPLY) && Message->ptiSender)
+      {
+         KeSetEvent(Message->pkCompletionEvent, GUI_QUEUE_WAKE_INCREMENT, FALSE);
+      }
    }
    return TRUE;
 }

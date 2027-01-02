@@ -404,7 +404,7 @@ co_WinPosActivateOtherWindow(PWND Wnd)
    if (IntIsDesktopWindow(Wnd))
    {
       //ERR("WinPosActivateOtherWindow Set Focus Msg Q No window!\n");
-      IntSetFocusMessageQueue(NULL);
+      UserFgSetForegroundThread(NULL);
       return;
    }
 
@@ -457,7 +457,7 @@ co_WinPosActivateOtherWindow(PWND Wnd)
 done:
    if (WndTo) UserRefObjectCo(WndTo, &Ref);
 
-   if (gpqForeground && (!gpqForeground->spwndActive || Wnd == gpqForeground->spwndActive))
+   if (UserForegroundQueue && (!UserForegroundQueue->spwndActive || Wnd == UserForegroundQueue->spwndActive))
    {
       /* ReactOS can pass WndTo = NULL to co_IntSetForegroundWindow and returns FALSE. */
       //ERR("WinPosActivateOtherWindow Set FG 0x%p hWnd %p\n", WndTo, WndTo ? UserHMGetHandle(WndTo) : NULL);
@@ -1982,8 +1982,7 @@ co_WinPosSetWindowPos(
       if (UserIsDesktopWindow(Window->spwndParent))
          co_IntShellHookNotify(HSHELL_WINDOWDESTROYED, (WPARAM)UserHMGetHandle(Window), 0);
 
-      Window->style &= ~WS_VISIBLE; //IntSetStyle( Window, 0, WS_VISIBLE );
-      Window->head.pti->cVisWindows--;
+      IntSetWindowStyle(Window, Window->style & ~WS_VISIBLE);
       IntNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
    }
    else if (WinPos.flags & SWP_SHOWWINDOW)
@@ -2009,8 +2008,7 @@ co_WinPosSetWindowPos(
          }
       }
 
-      Window->style |= WS_VISIBLE; //IntSetStyle( Window, WS_VISIBLE, 0 );
-      Window->head.pti->cVisWindows++;
+      IntSetWindowStyle(Window, Window->style | WS_VISIBLE);
       IntNotifyWinEvent(EVENT_OBJECT_SHOW, Window, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
    }
    else
@@ -2287,7 +2285,7 @@ co_WinPosSetWindowPos(
       {
          //ERR("SetWindowPos Set FG Window!\n");
          if ( pti->MessageQueue->spwndActive != Window ||
-              pti->MessageQueue != gpqForeground )
+              pti->MessageQueue != UserForegroundQueue )
          {
             //ERR("WPSWP : set active window\n");
             if (!(Window->state & WNDS_BEINGACTIVATED)) // Inside SAW?
@@ -2891,7 +2889,7 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
 
    if ((Cmd == SW_HIDE) || (Cmd == SW_MINIMIZE))
    {
-      if ( Wnd == pti->MessageQueue->spwndActive && pti->MessageQueue == IntGetFocusMessageQueue()  )
+      if ( Wnd == pti->MessageQueue->spwndActive && pti->MessageQueue == UserFgGetInputQueue()  )
       {
           if (UserIsDesktopWindow(Wnd->spwndParent))
           {

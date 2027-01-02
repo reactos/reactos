@@ -7,6 +7,11 @@
 
 #include "precomp.h"
 
+#define WM_SYNC_QUEUE          (WM_APP + 1)
+#define WM_SYNC_REPLY          (WM_APP + 2)
+#define WM_UNUSED_TEST_MESSAGE (WM_APP + 3)
+#define WM_TEST_CAPTURE        (WM_APP + 4)
+
 typedef struct {
     DWORD tid;
     HANDLE hThread;
@@ -50,34 +55,77 @@ LRESULT CALLBACK TestProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     int iwnd = get_iwnd(hWnd);
 
-    if(iwnd >= 0 && message > 0 && message < WM_APP && message != WM_TIMER)
+    if (message == WM_TEST_CAPTURE)
+    {
+        if (wParam)
+        {
+            SetCapture(hWnd);
+            return GetCapture() == hWnd;
+        }
+        return ReleaseCapture();
+    }
+
+    /* The themes service can broadcast during LiveCD startup */
+    if (iwnd >= 0 && message > 0 && message < WM_APP &&
+        message != WM_TIMER && message != WM_THEMECHANGED)
+    {
         record_message(&data[iwnd].cache, iwnd, message, SENT, wParam,0);
+    }
 
     return DefWindowProc(hWnd, message, wParam, lParam);
 }
 
 static void FlushMessages()
 {
+    static ULONG NextRequest;
+    ULONG Request;
+    DWORD Index;
+    DWORD Pending = 0;
+    DWORD Start = GetTickCount();
+    DWORD Elapsed;
     MSG msg;
-    LRESULT res;
+    BOOL ret;
+    BOOL RequestsPosted = FALSE;
 
-    while (PeekMessage( &msg, 0, 0, 0, PM_REMOVE ))
+    NextRequest += 1;
+    Request = NextRequest;
+
+    do
     {
-        int iwnd = get_iwnd(msg.hwnd);
-        if( iwnd >= 0 && msg.message > 0 && msg.message < WM_APP && msg.message != WM_TIMER)
-            record_message(&data[0].cache, iwnd, msg.message, POST, msg.wParam,0);
-        DispatchMessageA( &msg );
-    }
+        while (PeekMessage(&msg, 0, 0, 0, PM_REMOVE))
+        {
+            int iwnd = get_iwnd(msg.hwnd);
+            if (!msg.hwnd && msg.message == WM_SYNC_REPLY)
+            {
+                if ((ULONG)msg.lParam == Request)
+                    Pending &= ~(1u << msg.wParam);
+                continue;
+            }
+            if (iwnd >= 0 && msg.message > 0 && msg.message < WM_APP && msg.message != WM_TIMER)
+                record_message(&data[0].cache, iwnd, msg.message, POST, msg.wParam, 0);
+            DispatchMessageA(&msg);
+        }
 
-    /* Use SendMessage to sync with the other queues */
-    res = SendMessageTimeout(data[1].hWnd, WM_APP, 0,0, SMTO_NORMAL, 1000, NULL);
-    ok (res != ERROR_TIMEOUT, "SendMessageTimeout timed out\n");
-    res = SendMessageTimeout(data[2].hWnd, WM_APP, 0,0, SMTO_NORMAL, 1000, NULL);
-    ok (res != ERROR_TIMEOUT, "SendMessageTimeout timed out\n");
-    res = SendMessageTimeout(data[3].hWnd, WM_APP, 0,0, SMTO_NORMAL, 1000, NULL);
-    ok (res != ERROR_TIMEOUT, "SendMessageTimeout timed out\n");
-    res = SendMessageTimeout(data[4].hWnd, WM_APP, 0,0, SMTO_NORMAL, 1000, NULL);
-    ok (res != ERROR_TIMEOUT, "SendMessageTimeout timed out\n");
+        /* Sent messages can overtake queued activation events */
+        if (!RequestsPosted)
+        {
+            RequestsPosted = TRUE;
+            for (Index = 1; Index <= 4; Index += 1)
+            {
+                ret = PostThreadMessage(data[Index].tid, WM_SYNC_QUEUE, 0, Request);
+                ok(ret, "Could not post queue synchronization to thread %lu\n", Index);
+                if (ret)
+                    Pending |= 1u << Index;
+            }
+        }
+
+        Elapsed = GetTickCount() - Start;
+        if (!Pending || Elapsed >= 1000)
+            break;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 1000 - Elapsed, QS_ALLINPUT);
+    } while (Pending);
+
+    ok(!Pending, "Queue synchronization timed out, pending mask %lx\n", Pending);
 }
 
 static DWORD WINAPI thread_proc(void *param)
@@ -103,6 +151,20 @@ static DWORD WINAPI thread_proc(void *param)
     /* Use MsgWaitForMultipleObjects to let the thread process apcs */
     while( GetMessage(&msg, 0,0,0) )
     {
+        if (msg.message == WM_SYNC_QUEUE)
+        {
+            MSG EventMessage;
+
+            /* GetMessage checks posted messages before queued activation events */
+            PeekMessageW(&EventMessage,
+                         NULL,
+                         WM_UNUSED_TEST_MESSAGE,
+                         WM_UNUSED_TEST_MESSAGE,
+                         PM_NOREMOVE);
+
+            PostThreadMessage(data[0].tid, WM_SYNC_REPLY, iwnd, msg.lParam);
+            continue;
+        }
         if(msg.message > 0 && msg.message < WM_APP && msg.message != WM_TIMER )
             record_message(&data[iwnd].cache, iwnd, msg.message, POST, msg.wParam,0);
         DispatchMessage(&msg);
@@ -217,6 +279,39 @@ static void cleanup_attachments()
     }
 }
 
+static BOOL SetTestCapture(INT Thread, BOOL Capture)
+{
+    DWORD_PTR Result = FALSE;
+    LRESULT Sent;
+
+    Sent = SendMessageTimeoutW(data[Thread].hWnd,
+                               WM_TEST_CAPTURE,
+                               Capture,
+                               0,
+                               SMTO_ABORTIFHUNG,
+                               1000,
+                               &Result);
+    ok(Sent && Result, "Thread %d could not %s capture\n",
+       Thread, Capture ? "set" : "release");
+
+    return Sent && Result;
+}
+
+static void CheckQueueCapture(INT Thread, INT Owner)
+{
+    GUITHREADINFO Info = {sizeof(Info)};
+    HWND Expected = Owner >= 0 ? data[Owner].hWnd : NULL;
+    BOOL Ret;
+
+    Ret = GetGUIThreadInfo(data[Thread].tid, &Info);
+    ok(Ret, "GetGUIThreadInfo failed for thread %d: %lu\n", Thread, GetLastError());
+    if (Ret)
+    {
+        ok(Info.hwndCapture == Expected, "Thread %d capture was %p, expected %p\n",
+           Thread, Info.hwndCapture, Expected);
+    }
+}
+
 
 
 
@@ -285,11 +380,24 @@ void Test_SimpleParameters()
         ret = AttachThreadInput( data[1].tid,data[2].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
 
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(1, 2);
+            CheckQueueCapture(2, 2);
+            SetTestCapture(2, FALSE);
+        }
+
         ret = AttachThreadInput( data[2].tid,data[1].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
 
-        ret = AttachThreadInput( data[1].tid,data[2].tid, FALSE);
+        ret = AttachThreadInput( data[2].tid,data[1].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
+
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(1, -1);
+            SetTestCapture(2, FALSE);
+        }
     }
 
     /* test triple attach */
@@ -298,6 +406,13 @@ void Test_SimpleParameters()
         ok(ret==1, "expected AttachThreadInput to succeed\n");
         ret = AttachThreadInput( data[1].tid, data[2].tid, TRUE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
+
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(0, 2);
+            CheckQueueCapture(1, 2);
+            SetTestCapture(2, FALSE);
+        }
 
         /* try to detach 2 and 0 */
         ret = AttachThreadInput( data[0].tid, data[2].tid, FALSE);
@@ -312,10 +427,24 @@ void Test_SimpleParameters()
         ret = AttachThreadInput( data[0].tid, data[2].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
 
-        /* detach in inverse order */
-        ret = AttachThreadInput( data[0].tid, data[1].tid, FALSE);
-        ok(ret==1, "expected AttachThreadInput to succeed\n");
+        /* Removing the third link leaves the original chain attached */
+        if (SetTestCapture(2, TRUE))
+        {
+            CheckQueueCapture(0, 2);
+            CheckQueueCapture(1, 2);
+            SetTestCapture(2, FALSE);
+        }
+
         ret = AttachThreadInput( data[1].tid, data[2].tid, FALSE);
+        ok(ret==1, "expected AttachThreadInput to succeed\n");
+        if (SetTestCapture(1, TRUE))
+        {
+            CheckQueueCapture(0, 1);
+            CheckQueueCapture(2, -1);
+            SetTestCapture(1, FALSE);
+        }
+
+        ret = AttachThreadInput( data[0].tid, data[1].tid, FALSE);
         ok(ret==1, "expected AttachThreadInput to succeed\n");
     }
 

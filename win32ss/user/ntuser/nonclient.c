@@ -1127,14 +1127,14 @@ NC_DoNCPaint(PWND pWnd, HDC hDC, INT Flags)
    {
       if (ExStyle & WS_EX_MDICHILD)
       {
-         Active = IntIsChildWindow(gpqForeground->spwndActive, pWnd);
+         Active = IntIsChildWindow(UserForegroundQueue->spwndActive, pWnd);
 
          if (Active)
             Active = (UserHMGetHandle(pWnd) == (HWND)co_IntSendMessage(UserHMGetHandle(Parent), WM_MDIGETACTIVE, 0, 0));
       }
       else
       {
-         Active = (gpqForeground == pWnd->head.pti->MessageQueue);
+         Active = (UserForegroundQueue == pWnd->head.pti->MessageQueue);
       }
       Flags = DC_NC; // Redraw everything!
    }

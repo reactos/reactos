@@ -299,6 +299,8 @@ InitProcessCallback(PEPROCESS Process)
         goto error;
     }
 
+    UserFgInitConsoleProcess(ppiCurrent);
+
     return STATUS_SUCCESS;
 
 error:
@@ -509,6 +511,9 @@ InitThreadCallback(PETHREAD Thread)
     InitializeListHead(&ptiCurrent->PostedMessagesListHead);
     InitializeListHead(&ptiCurrent->SentMessagesListHead);
     InitializeListHead(&ptiCurrent->PtiLink);
+    InitializeListHead(&ptiCurrent->InputAttachments);
+    InitializeListHead(&ptiCurrent->InputGroupLink);
+    InitializeListHead(&ptiCurrent->MessageQueueLink);
     for (i = 0; i < NB_HOOKS; i++)
     {
         InitializeListHead(&ptiCurrent->aphkStart[i]);
@@ -695,7 +700,7 @@ InitThreadCallback(PETHREAD Thread)
     ptiCurrent->TIF_flags |= TIF_GUITHREADINITIALIZED;
 
     if (!(ptiCurrent->ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_APPSTARTING)) &&
-         (gptiForeground && gptiForeground->ppi == ptiCurrent->ppi ))
+         (UserForegroundThread && UserForegroundThread->ppi == ptiCurrent->ppi ))
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
@@ -763,7 +768,8 @@ ExitThreadCallback(PETHREAD Thread)
     ppiCurrent = ptiCurrent->ppi;
     ASSERT(ppiCurrent);
 
-    IsRemoveAttachThread(ptiCurrent);
+    UserFgSetThreadSpinning(ptiCurrent, FALSE);
+    UserDetachAllThreadInput(ptiCurrent);
 
     if (gpwlList)
     {
@@ -876,29 +882,13 @@ ExitThreadCallback(PETHREAD Thread)
     if (!UserAssignmentUnlock((PVOID*)&(ptiCurrent->KeyboardLayout)))
         ptiCurrent->pClientInfo->hKL = NULL;
 
-    if (gptiForeground == ptiCurrent)
-    {
-//       IntNotifyWinEvent(EVENT_OBJECT_FOCUS, NULL, OBJID_CLIENT, CHILDID_SELF, 0);
-//       IntNotifyWinEvent(EVENT_SYSTEM_FOREGROUND, NULL, OBJID_WINDOW, CHILDID_SELF, 0);
-
-       gptiForeground = NULL;
-    }
+    /* Clear the desktop's thread pointer before IntSetThreadDesktop detaches it */
+    UserFgClearThread(ptiCurrent);
 
     /* Restore display mode when we are the last thread, and we changed the display mode */
     if (ppiCurrent->cThreads == 0)
         UserDisplayNotifyShutdown(ppiCurrent);
 
-
-    // Fixes CORE-6384 & CORE-7030.
-/*    if (ptiLastInput == ptiCurrent)
-    {
-       if (!ppiCurrent->ptiList)
-          ptiLastInput = gptiForeground;
-       else
-          ptiLastInput = ppiCurrent->ptiList;
-       ERR_CH(UserThread, "DTI: ptiLastInput is Cleared!!\n");
-    }
-*/
     TRACE_CH(UserThread, "Freeing pti 0x%p\n", ptiCurrent);
 
     IntSetThreadDesktop(NULL, TRUE);

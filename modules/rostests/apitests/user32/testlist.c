@@ -16,6 +16,7 @@ extern void func_DrawIconEx(void);
 extern void func_DrawText(void);
 extern void func_desktop(void);
 extern void func_EmptyClipboard(void);
+extern void func_ForegroundWindow(void);
 extern void func_EnumDisplaySettings(void);
 extern void func_GetClassInfo(void);
 extern void func_GetDCEx(void);
@@ -44,6 +45,7 @@ extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
 extern void func_RegisterHotKey(void);
 extern void func_RegisterClassEx(void);
+extern void func_ReplyMessage(void);
 extern void func_ScrollBarRedraw(void);
 extern void func_ScrollBarWndExtra(void);
 extern void func_ScrollDC(void);
@@ -84,6 +86,7 @@ const struct test winetest_testlist[] =
     { "DrawText", func_DrawText },
     { "desktop", func_desktop },
     { "EmptyClipboard", func_EmptyClipboard },
+    { "ForegroundWindow", func_ForegroundWindow },
     { "EnumDisplaySettings", func_EnumDisplaySettings },
     { "GetClassInfo", func_GetClassInfo },
     { "GetDCEx", func_GetDCEx },
@@ -112,6 +115,7 @@ const struct test winetest_testlist[] =
     { "RedrawWindow", func_RedrawWindow },
     { "RegisterHotKey", func_RegisterHotKey },
     { "RegisterClassEx", func_RegisterClassEx },
+    { "ReplyMessage", func_ReplyMessage },
     { "ScrollBarRedraw", func_ScrollBarRedraw },
     { "ScrollBarWndExtra", func_ScrollBarWndExtra },
     { "ScrollDC", func_ScrollDC },

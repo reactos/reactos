@@ -16,6 +16,7 @@ list(APPEND SOURCE
     DrawText.c
     desktop.c
     EmptyClipboard.c
+    ForegroundWindow.c
     EnumDisplaySettings.c
     GetClassInfo.c
     GetDCEx.c
@@ -44,6 +45,7 @@ list(APPEND SOURCE
     RedrawWindow.c
     RegisterClassEx.c
     RegisterHotKey.c
+    ReplyMessage.c
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
     ScrollDC.c

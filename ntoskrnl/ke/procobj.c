@@ -348,7 +348,8 @@ KPRIORITY
 NTAPI
 KeSetPriorityAndQuantumProcess(IN PKPROCESS Process,
                                IN KPRIORITY Priority,
-                               IN UCHAR Quantum OPTIONAL)
+                               IN UCHAR Quantum OPTIONAL,
+                               IN BOOLEAN RemoveForegroundBoost)
 {
     KLOCK_QUEUE_HANDLE ProcessLock;
     KPRIORITY Delta;
@@ -365,7 +366,7 @@ KeSetPriorityAndQuantumProcess(IN PKPROCESS Process,
     KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
     /* A foreground change can update the quantum without changing priority */
-    if (Process->BasePriority == Priority)
+    if ((Process->BasePriority == Priority) && !RemoveForegroundBoost)
     {
         if (Quantum)
         {
@@ -400,8 +401,23 @@ KeSetPriorityAndQuantumProcess(IN PKPROCESS Process,
     ListHead = &Process->ThreadListHead;
     NextEntry = ListHead->Flink;
 
+    if (Priority == OldPriority)
+    {
+        /* Update the quantum reset and clear foreground boosts in the same pass */
+        while (NextEntry != ListHead)
+        {
+            Thread = CONTAINING_RECORD(NextEntry, KTHREAD, ThreadListEntry);
+            if (Quantum) Thread->QuantumReset = Quantum;
+
+            KiAcquireThreadLock(Thread);
+            KiRemoveForegroundBoostThread(Thread);
+            KiReleaseThreadLock(Thread);
+
+            NextEntry = NextEntry->Flink;
+        }
+    }
     /* Check if this is a real-time priority */
-    if (Priority >= LOW_REALTIME_PRIORITY)
+    else if (Priority >= LOW_REALTIME_PRIORITY)
     {
         /* Loop the thread list */
         while (NextEntry != ListHead)
@@ -515,6 +531,11 @@ KeSetPriorityAndQuantumProcess(IN PKPROCESS Process,
                 /* Disable decrements and update priority */
                 Thread->PriorityDecrement = 0;
                 KiSetPriorityThread(Thread, NewPriority);
+            }
+            else if (RemoveForegroundBoost)
+            {
+                /* Saturation skips the base priority update and its boost reset */
+                KiRemoveForegroundBoostThread(Thread);
             }
 
             /* Release the thread lock */

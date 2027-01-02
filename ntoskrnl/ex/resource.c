@@ -18,6 +18,8 @@
 #define IsOwnedExclusive(r)     (r->Flag & ResourceOwnedExclusive)
 #define IsBoostAllowed(r)       (!(r->Flag & ResourceHasDisabledPriorityBoost))
 
+#define EXP_RESOURCE_BOOST_PRIORITY (LOW_REALTIME_PRIORITY - 2)
+
 #if !defined(CONFIG_SMP) && !DBG
 
 FORCEINLINE
@@ -579,25 +581,25 @@ ExpBoostOwnerThread(IN PKTHREAD Thread,
     /* Make sure the owner thread is a pointer, not an ID */
     if (!((ULONG_PTR)OwnerThread & 0x3))
     {
+        /* Acquire the owner thread lock */
+        KiAcquireThreadLock(OwnerThread);
+
         /* Check if we can actually boost it */
         if ((OwnerThread->Priority < Thread->Priority) &&
-            (OwnerThread->Priority < 14))
+            (OwnerThread->Priority < EXP_RESOURCE_BOOST_PRIORITY))
         {
-            /* Acquire the owner thread lock */
-            KiAcquireThreadLock(OwnerThread);
-
             /* Set the new priority */
-            OwnerThread->PriorityDecrement += 14 - OwnerThread->Priority;
+            KiAddUnusualBoost(OwnerThread, EXP_RESOURCE_BOOST_PRIORITY - OwnerThread->Priority);
 
             /* Update quantum */
             OwnerThread->Quantum = OwnerThread->QuantumReset;
 
             /* Update the kernel state */
-            KiSetPriorityThread(OwnerThread, 14);
-
-            /* Release the owner thread lock */
-            KiReleaseThreadLock(OwnerThread);
+            KiSetPriorityThread(OwnerThread, EXP_RESOURCE_BOOST_PRIORITY);
         }
+
+        /* Release the owner thread lock */
+        KiReleaseThreadLock(OwnerThread);
     }
 }
 

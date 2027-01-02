@@ -27,6 +27,8 @@ typedef struct _USER_SENT_MESSAGE
   DWORD flags;
   PTHREADINFO ptiSender;
   PTHREADINFO ptiReceiver;
+  struct _USER_SENT_MESSAGE *PreviousSend;
+  PETHREAD ReceiverThread;
   SENDASYNCPROC CompletionCallback;
   PTHREADINFO ptiCallBackSender;
   ULONG_PTR CompletionCallbackContext;
@@ -35,16 +37,21 @@ typedef struct _USER_SENT_MESSAGE
   KEVENT CompletionEvent;
 } USER_SENT_MESSAGE, *PUSER_SENT_MESSAGE;
 
-#define SMF_RECEIVERDIED    0x00000002
-#define SMF_SENDERDIED      0x00000004
 #define SMF_RECEIVERFREE    0x00000008
 #define SMF_RECEIVEDMESSAGE 0x00000010
+#define SMF_ALLOWEARLYREPLY 0x00000020
 #define SMF_RECEIVERBUSY    0x00004000
 
 typedef struct _USER_MESSAGE_QUEUE
 {
   /* Reference counter, only access this variable with interlocked functions! */
   LONG References;
+  LIST_ENTRY Threads; /* Members linked through THREADINFO.MessageQueueLink */
+
+  /* Head of the spare list on an active queue, next link on a spare queue */
+  struct _USER_MESSAGE_QUEUE *SpareQueueList;
+  /* Incremented after a merge or split to invalidate hardware input scans */
+  ULONG InputQueueGeneration;
 
   /* Desktop that the message queue is attached to */
   struct _DESKTOP *Desktop;
@@ -128,14 +135,26 @@ enum internal_event_message
 #define POSTEVENT_NWE 14
 #define POSTEVENT_NONE 0xFFFF
 
+#define SAW_REQUIRE_FOREGROUND 0x0002
+
 extern LIST_ENTRY usmList;
 
 BOOL FASTCALL MsqIsHung(PTHREADINFO pti, DWORD TimeOut);
 VOID CALLBACK HungAppSysTimerProc(HWND,UINT,UINT_PTR,DWORD);
 NTSTATUS FASTCALL co_MsqSendMessage(PTHREADINFO ptirec,
            HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam,
-           UINT uTimeout, BOOL Block, INT HookMessage, ULONG_PTR *uResult);
-PUSER_MESSAGE FASTCALL MsqCreateMessage(LPMSG Msg);
+           UINT uTimeout, BOOL Block, INT HookMessage, BOOLEAN AllowEarlyReply, ULONG_PTR *uResult);
+PUSER_MESSAGE FASTCALL
+MsqPrepareMessage(
+    _In_ PTHREADINFO Thread,
+    _In_ const MSG *Msg,
+    _In_ DWORD MessageBits,
+    _In_ DWORD QueueEvent,
+    _In_ LONG_PTR ExtraInfo);
+VOID FASTCALL
+MsqEnqueueMessage(
+    _Inout_ PUSER_MESSAGE Message,
+    _In_ BOOLEAN HardwareMessage);
 VOID FASTCALL MsqDestroyMessage(PUSER_MESSAGE Message);
 BOOL FASTCALL MsqPostMessage(PTHREADINFO, MSG*, BOOLEAN, DWORD, DWORD, LONG_PTR);
 VOID FASTCALL MsqPostQuitMessage(PTHREADINFO pti, ULONG ExitCode);
@@ -157,27 +176,36 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 	                      IN UINT MsgFilterHigh,
 	                      IN UINT QSflags,
 	                      OUT MSG* pMsg);
-BOOLEAN FASTCALL MsqInitializeMessageQueue(PTHREADINFO, PUSER_MESSAGE_QUEUE);
-PUSER_MESSAGE_QUEUE FASTCALL MsqCreateMessageQueue(PTHREADINFO);
+PUSER_MESSAGE_QUEUE FASTCALL MsqAllocateMessageQueue(VOID);
+VOID FASTCALL MsqInitializeMessageQueue(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL MsqMoveThreadToQueue(
+    _Inout_ PTHREADINFO Thread,
+    _Inout_ PUSER_MESSAGE_QUEUE Target);
+VOID FASTCALL MsqTransferInputState(
+    _Inout_ PUSER_MESSAGE_QUEUE Source,
+    _Inout_ PUSER_MESSAGE_QUEUE Target,
+    _In_ BOOLEAN PreferSource);
+VOID FASTCALL MsqDestroyEmptyQueue(_Inout_ PUSER_MESSAGE_QUEUE Queue);
+PUSER_MESSAGE_QUEUE FASTCALL MsqCreateMessageQueue(_Inout_ PTHREADINFO Thread);
 VOID FASTCALL MsqCleanupThreadMsgs(PTHREADINFO);
-VOID FASTCALL MsqDestroyMessageQueue(_In_ PTHREADINFO pti);
+VOID FASTCALL MsqDestroyMessageQueue(_Inout_ PTHREADINFO Thread);
 CODE_SEG("INIT") NTSTATUS NTAPI MsqInitializeImpl(VOID);
 BOOLEAN FASTCALL co_MsqDispatchOneSentMessage(_In_ PTHREADINFO pti);
 NTSTATUS FASTCALL
-co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
-                      UINT MsgFilterMin, UINT MsgFilterMax);
+co_MsqWaitForNewMessages(PTHREADINFO pti, UINT WakeMask);
 VOID FASTCALL MsqIncPaintCountQueue(PTHREADINFO);
 VOID FASTCALL MsqDecPaintCountQueue(PTHREADINFO);
 LRESULT FASTCALL co_IntSendMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
 LRESULT FASTCALL co_IntPostOrSendMessage(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
 LRESULT FASTCALL
-co_IntSendMessageTimeout(HWND hWnd,
-                      UINT Msg,
-                      WPARAM wParam,
-                      LPARAM lParam,
-                      UINT uFlags,
-                      UINT uTimeout,
-                      ULONG_PTR *uResult);
+co_IntSendMessageTimeout(
+    _In_ HWND hWnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT uFlags,
+    _In_ UINT uTimeout,
+    _Out_opt_ ULONG_PTR *uResult);
 
 BOOL FASTCALL UserSendNotifyMessage( HWND hWnd,UINT Msg,WPARAM wParam,LPARAM lParam );
 LRESULT FASTCALL co_IntSendMessageNoWait(HWND hWnd,
@@ -251,6 +279,16 @@ VOID APIENTRY MsqRemoveWindowMessagesFromQueue(PWND pWindow);
 
 HANDLE FASTCALL IntMsqSetWakeMask(DWORD WakeMask);
 BOOL FASTCALL IntMsqClearWakeMask(VOID);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgCheckPollingAfterWait(_Inout_ PTHREADINFO Thread);
+
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgResetPolling(_Inout_ PTHREADINFO Thread);
 
 VOID FASTCALL IdlePing(VOID);
 VOID FASTCALL IdlePong(VOID);

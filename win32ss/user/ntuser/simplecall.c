@@ -548,9 +548,9 @@ NtUserCallTwoParam(
             if (!Window)
                 break;
 
-            if (gpqForeground && !fAltTab)
+            if (UserForegroundQueue && !fAltTab)
             {
-                PWND pwndActive = gpqForeground->spwndActive;
+                PWND pwndActive = UserForegroundQueue->spwndActive;
                 if (pwndActive && !(pwndActive->ExStyle & WS_EX_TOPMOST))
                 {
                     co_WinPosSetWindowPos(pwndActive, HWND_BOTTOM, 0, 0, 0, 0,

@@ -17,7 +17,6 @@
 #define W32PF_CLASSESREGISTERED       0x00002000
 #define W32PF_THREADCONNECTED         0x00004000
 #define W32PF_PROCESSCONNECTED        0x00008000
-#define W32PF_SETFOREGROUNDALLOWED    0x00008000
 #define W32PF_WAKEWOWEXEC             0x00010000
 #define W32PF_WAITFORINPUTIDLE        0x00020000
 #define W32PF_IOWINSTA                0x00040000
@@ -124,7 +123,19 @@ typedef struct _THREADINFO
     HANDLE              hEventQueueClient;
     /* Handle for the above event (in the context of the process owning the queue). */
     PKEVENT             pEventQueueServer;
+    UINT                QueueWakeMask;
+    ULONG               EmptyPeekCount;
+    ULONG               EmptyPeekCpuTicks;
+    ULONGLONG           EmptyPeekStartTime;
+    ULONGLONG           EmptyPeekWaitStartTime;
+    BOOLEAN             SpinningOnEmptyQueue;
     LIST_ENTRY          PtiLink;
+    /* Links to this thread's attachment pairs */
+    LIST_ENTRY          InputAttachments;
+    /* Empty outside group traversal (clear it before allowing callbacks) */
+    LIST_ENTRY          InputGroupLink;
+    /* Membership in MessageQueue->Threads */
+    LIST_ENTRY          MessageQueueLink;
     INT                 iCursorLevel;
     /* Last message cursor position */
     POINT               ptLast;
@@ -264,6 +275,7 @@ typedef struct _PROCESSINFO
     struct _CLS *pclsPublicList;
     PPROCESSINFO ppiNext;
     INT cThreads;
+    ULONG SpinningThreadCount;
     HDESK hdeskStartup;
     DWORD dwhmodLibLoadedMask;
     HANDLE ahmodLibLoaded[CLIBS];

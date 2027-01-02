@@ -240,7 +240,6 @@ co_IntFindChildWindowToOwner(PWND Root, PWND Owner)
 LRESULT
 DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
 {
-   PWND pwndPopUP = NULL;
    WORD Msg = HIWORD(lParam);
 
    /* Not for child windows. */
@@ -255,29 +254,38 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
       {
          //// This is the real fix for CORE-6129! This was a "Code hole".
          USER_REFERENCE_ENTRY Ref;
+         HWND hwndPopup = NULL;
+         PWND pwndPopup;
 
          if (Msg == WM_LBUTTONDOWN)
          {
             // Find a pop up window to bring active.
-            pwndPopUP = co_IntFindChildWindowToOwner(UserGetDesktopWindow(), pWnd);
-            if (pwndPopUP)
+            pwndPopup = co_IntFindChildWindowToOwner(UserGetDesktopWindow(), pWnd);
+            if (pwndPopup)
             {
+               hwndPopup = UserHMGetHandle(pwndPopup);
+
                // Not a child pop up from desktop.
-               if ( pwndPopUP != UserGetDesktopWindow()->spwndChild )
+               if (pwndPopup != UserGetDesktopWindow()->spwndChild)
                {
-                  // Get original active window.
-                  PWND pwndOrigActive = gpqForeground->spwndActive;
+                  HWND hwndOrigActive = UserGetForegroundWindow();
 
                   co_WinPosSetWindowPos(pWnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
-                  UserRefObjectCo(pwndPopUP, &Ref);
-                  //UserSetActiveWindow(pwndPopUP);
-                  co_IntSetForegroundWindow(pwndPopUP); // HACK
-                  UserDerefObjectCo(pwndPopUP);
+                  /* Recheck the popup after the window position messages */
+                  pwndPopup = ValidateHwndNoErr(hwndPopup);
+                  if (pwndPopup && pwndPopup->spwndOwner == pWnd)
+                  {
+                     UserRefObjectCo(pwndPopup, &Ref);
+                     co_IntSetForegroundWindow(pwndPopup); // HACK
+                     UserDerefObjectCo(pwndPopup);
+                  }
 
                   // If the change was made, break out.
-                  if (pwndOrigActive != gpqForeground->spwndActive)
+                  if (hwndOrigActive != UserGetForegroundWindow())
+                  {
                      break;
+                  }
                }
             }
          }
@@ -285,17 +293,20 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
          if (Msg == WM_LBUTTONDOWN || Msg == WM_MBUTTONDOWN ||
              Msg == WM_RBUTTONDOWN || Msg == WM_XBUTTONDOWN)
          {
-             if (pwndPopUP)
+             pwndPopup = ValidateHwndNoErr(hwndPopup);
+             if (pwndPopup && pwndPopup->spwndOwner == pWnd)
              {
                  FLASHWINFO fwi =
                     {sizeof(FLASHWINFO),
-                     UserHMGetHandle(pwndPopUP),
+                     hwndPopup,
                      FLASHW_ALL,
                      gspv.dwForegroundFlashCount,
                      (gpsi->dtCaretBlink >> 3)};
 
                  // Now shake that window!
-                 IntFlashWindowEx(pwndPopUP, &fwi);
+                 UserRefObjectCo(pwndPopup, &Ref);
+                 IntFlashWindowEx(pwndPopup, &fwi);
+                 UserDerefObjectCo(pwndPopup);
              }
              UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0);
          }
@@ -398,7 +409,7 @@ UserPaintCaption(PWND pWnd, INT Flags)
 
   if ( (pWnd->style & WS_VISIBLE) && ((pWnd->style & WS_CAPTION) == WS_CAPTION) )
   {
-      if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == gpqForeground)
+      if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == UserForegroundQueue)
          Flags |= DC_ACTIVE;
     /*
      * When themes are not enabled we can go on and paint the non client area.
@@ -590,7 +601,7 @@ co_UserTrackSystemMenu(_In_ PWND pWnd, _In_ LONG nClickPos, _In_opt_ PUINT puCmd
     // Check style and make window foreground
     if ((pWnd->style & WS_DISABLED) ||
         (pWnd->state2 & WNDS2_INDESTROY) ||
-        (pWnd->head.pti->MessageQueue != gpqForeground && !co_IntSetForegroundWindow(pWnd)))
+        (pWnd->head.pti->MessageQueue != UserForegroundQueue && !co_IntSetForegroundWindow(pWnd)))
     {
         UserDerefObjectCo(pWnd);
         return FALSE;

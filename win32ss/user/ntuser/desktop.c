@@ -1192,8 +1192,8 @@ IntResolveDesktop(
         if (bInherit)
             ObjectAttributes->Attributes |= OBJ_INHERIT;
 
-        /* 
-         * A sandboxed process can be denied a piece of DESKTOP_ALL_ACCESS 
+        /*
+         * A sandboxed process can be denied a piece of DESKTOP_ALL_ACCESS
          * on its startup desktop and must still be able to connect to it.
          */
         Status = ObOpenObjectByName(ObjectAttributes,
@@ -1329,58 +1329,6 @@ IntGetDesktopObjectHandle(PDESKTOP DesktopObject)
     }
 
     return hDesk;
-}
-
-PUSER_MESSAGE_QUEUE FASTCALL
-IntGetFocusMessageQueue(VOID)
-{
-    PDESKTOP pdo = IntGetActiveDesktop();
-    if (!pdo)
-    {
-        TRACE("No active desktop\n");
-        return(NULL);
-    }
-    return (PUSER_MESSAGE_QUEUE)pdo->ActiveMessageQueue;
-}
-
-VOID FASTCALL
-IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
-{
-    PUSER_MESSAGE_QUEUE Old;
-    PDESKTOP pdo = IntGetActiveDesktop();
-    if (!pdo)
-    {
-        TRACE("No active desktop\n");
-        return;
-    }
-    if (NewQueue != NULL)
-    {
-        if (NewQueue->Desktop != NULL)
-        {
-            TRACE("Message Queue already attached to another desktop!\n");
-            return;
-        }
-        IntReferenceMessageQueue(NewQueue);
-        (void)InterlockedExchangePointer((PVOID*)&NewQueue->Desktop, pdo);
-    }
-    Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
-    if (Old != NULL)
-    {
-        (void)InterlockedExchangePointer((PVOID*)&Old->Desktop, 0);
-        gpqForegroundPrev = Old;
-        IntDereferenceMessageQueue(Old);
-    }
-    // Only one Q can have active foreground even when there are more than one desktop.
-    if (NewQueue)
-    {
-        gpqForeground = pdo->ActiveMessageQueue;
-    }
-    else
-    {
-        gpqForeground = NULL;
-        ERR("ptiLastInput is CLEARED!!\n");
-        ptiLastInput = NULL; // ReactOS hacks... should check for process death.
-    }
 }
 
 PWND FASTCALL
@@ -1661,7 +1609,7 @@ IntHideDesktop(PDESKTOP Desktop)
     {
         return ERROR_INVALID_WINDOW_HANDLE;
     }
-    DesktopWnd->style &= ~WS_VISIBLE;
+    IntSetWindowStyle(DesktopWnd, DesktopWnd->style & ~WS_VISIBLE);
 
     return STATUS_SUCCESS;
 }
@@ -3138,6 +3086,8 @@ NtUserSwitchDesktop(HDESK hdesk)
     /* Set the global state */
     gpdeskInputDesktop = pdesk;
 
+    UserFgSwitchDesktop(pdesk);
+
     /* Show the new desktop window */
     co_IntShowDesktop(pdesk, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN), bRedrawDesktop);
 
@@ -3442,13 +3392,6 @@ IntSetThreadDesktop(IN HDESK hDesktop,
         return FALSE;
     }
 
-    /* Desktop is being re-set so clear out foreground. */
-    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground)
-    {
-        // Like above, there shouldn't be any windows, hooks or anything active on this threads desktop!
-        IntSetFocusMessageQueue(NULL);
-    }
-
     /* Before doing the switch, map the new desktop heap and allocate the new pcti */
     if (pdesk != NULL)
     {
@@ -3519,6 +3462,19 @@ IntSetThreadDesktop(IN HDESK hDesktop,
             }
             return FALSE;
         }
+    }
+
+    /* Clear the old desktop's foreground thread before changing pti->rpdesk */
+    if (pti->rpdesk != pdesk)
+    {
+        UserDetachAllThreadInput(pti);
+        if (pti->rpdesk &&
+            pti->rpdesk->ActiveMessageQueue &&
+            pti->rpdesk->ActiveMessageQueue == pti->MessageQueue)
+        {
+            UserFgClearQueue(pti->MessageQueue);
+        }
+        UserFgClearThread(pti);
     }
 
     pdeskOld = pti->rpdesk;

@@ -89,9 +89,9 @@ IntGetActiveKeyboardLayout(VOID)
 {
     PTHREADINFO pti;
 
-    if (gpqForeground && gpqForeground->spwndActive)
+    if (UserForegroundQueue && UserForegroundQueue->spwndActive)
     {
-        pti = gpqForeground->spwndActive->head.pti;
+        pti = UserForegroundQueue->spwndActive->head.pti;
         if (pti && pti->KeyboardLayout)
             return pti->KeyboardLayout->hkl;
     }
@@ -500,10 +500,10 @@ NtUserCheckImeHotKey(
 
     UserEnterExclusive();
 
-    if (!gpqForeground || !IS_IMM_MODE())
+    if (!UserForegroundQueue || !IS_IMM_MODE())
         goto Quit;
 
-    pNode = IntCheckImeHotKey(gpqForeground, uVirtualKey, lParam);
+    pNode = IntCheckImeHotKey(UserForegroundQueue, uVirtualKey, lParam);
     if (pNode)
         ret = pNode->dwHotKeyId;
 
@@ -872,9 +872,9 @@ NtUserNotifyIMEStatus(
     }
 
     pti = pwnd->head.pti;
-    if (!pti || !gptiForeground)
+    if (!pti || !UserForegroundThread)
         goto Quit;
-    if (pti != gptiForeground && pti->MessageQueue != gptiForeground->MessageQueue)
+    if (pti != UserForegroundThread && pti->MessageQueue != UserForegroundThread->MessageQueue)
         goto Quit;
     if (ghIMC == pwnd->hImc && gfImeOpen == !!fOpen && gdwImeConversion == dwConversion)
         goto Quit;
@@ -1435,7 +1435,7 @@ IntImeCheckTopmost(_In_ PWND pImeWnd)
     if (!pwndOwner)
         return;
 
-    if (pImeWnd->head.pti != gptiForeground)
+    if (pImeWnd->head.pti != UserForegroundThread)
         pwndInsertBefore = pwndOwner;
 
     bTopMost = !!(pwndOwner->ExStyle & WS_EX_TOPMOST);

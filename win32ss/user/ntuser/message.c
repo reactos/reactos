@@ -13,6 +13,10 @@ DBG_DEFAULT_CHANNEL(UserMsg);
 
 #define PM_BADMSGFLAGS ~(PM_QS_SENDMESSAGE|PM_QS_PAINT|PM_QS_POSTMESSAGE|PM_QS_INPUT|PM_NOYIELD|PM_REMOVE)
 
+/* Sample CPU time across several frame intervals (250 ms in 100 ns units) */
+#define EMPTY_PEEK_SAMPLE_TIME      (250 * 10000ULL)
+#define EMPTY_PEEK_RATE             1024
+
 /* Strings that are OK to pass between user and kernel mode.
  * There may be other strings needed that can easily be added here. */
 WCHAR StrUserKernel[3][20] = {{L"intl"}, {L"Environment"}, {L"Policy"}};
@@ -584,7 +588,7 @@ IdlePing(VOID)
    {
       pti->pClientInfo->cSpins = 0; // Reset spins.
 
-      if ( pti->pDeskInfo && pti == gptiForeground )
+      if ( pti->pDeskInfo && pti == UserForegroundThread )
       {
          if ( pti->fsHooks & HOOKID_TO_FLAG(WH_FOREGROUNDIDLE) ||
               pti->pDeskInfo->fsHooks & HOOKID_TO_FLAG(WH_FOREGROUNDIDLE) )
@@ -872,14 +876,39 @@ static LRESULT handle_internal_events( PTHREADINFO pti, PWND pWnd, DWORD dwQEven
        break;
        case POSTEVENT_SAW:
        {
-          //ERR("HIE : SAW : pti 0x%p hWnd 0x%p\n",pti,pMsg->hwnd);
-          IntActivateWindow((PWND)pMsg->wParam, pti, (HANDLE)pMsg->lParam, (DWORD)ExtraInfo);
+          PWND Target;
+
+          Target = ValidateHwndNoErr(pMsg->hwnd);
+
+          /* The sequence distinguishes successive selections of the same queue */
+          if ((ExtraInfo & SAW_REQUIRE_FOREGROUND) &&
+              (pMsg->time != UserForegroundActivationSequence ||
+               pti->MessageQueue != UserFgGetInputQueue() ||
+               (Target && Target->head.pti->MessageQueue != pti->MessageQueue)))
+          {
+              break;
+          }
+
+          if (Target || !pMsg->hwnd)
+          {
+              IntActivateWindow(Target,
+                                pti,
+                                (HANDLE)pMsg->lParam,
+                                (DWORD)ExtraInfo);
+          }
        }
        break;
        case POSTEVENT_DAW:
        {
-          //ERR("HIE : DAW : pti 0x%p tid 0x%p hWndPrev 0x%p\n",pti,ExtraInfo,pMsg->hwnd);
-          IntDeactivateWindow(pti, (HANDLE)ExtraInfo);
+          PUSER_MESSAGE_QUEUE Queue = pti->MessageQueue;
+
+          /* Skip deactivation if the queue is active on any desktop */
+          if (!Queue->Desktop &&
+              Queue->spwndActive &&
+              UserHMGetHandle(Queue->spwndActive) == pMsg->hwnd)
+          {
+              IntDeactivateWindow(pti, (HANDLE)ExtraInfo);
+          }
        }
        break;
     }
@@ -1174,7 +1203,10 @@ GotMessage:
     /* Update the last message-queue access time */
     pti->pcti->timeLastRead = EngGetTickCount32();
     if (RemoveMessages)
+    {
+        UserMsgResetPolling(pti);
         UserUpdatePrevRawInput(pti, Msg);
+    }
     return TRUE;
 }
 
@@ -1204,10 +1236,7 @@ co_IntWaitMessage( PWND Window,
         }
 
         /* Nothing found. Wait for new messages. */
-        Status = co_MsqWaitForNewMessages( pti,
-                                           Window,
-                                           MsgFilterMin,
-                                           MsgFilterMax);
+        Status = co_MsqWaitForNewMessages(pti, GetWakeMask(MsgFilterMin, MsgFilterMax));
         if (!NT_SUCCESS(Status))
         {
             SetLastNtError(Status);
@@ -1317,10 +1346,7 @@ co_IntGetPeekMessage( PMSG pMsg,
 
         if ( bGMSG )
         {
-            Status = co_MsqWaitForNewMessages( pti,
-                                               Window,
-                                               MsgFilterMin,
-                                               MsgFilterMax);
+            Status = co_MsqWaitForNewMessages(pti, HIWORD(RemoveMsg));
            if ( !NT_SUCCESS(Status) ||
                 Status == STATUS_USER_APC ||
                 Status == STATUS_TIMEOUT )
@@ -1334,11 +1360,14 @@ co_IntGetPeekMessage( PMSG pMsg,
            if (!(RemoveMsg & PM_NOYIELD))
            {
               IdlePing();
-              // Yield this thread!
+
+              /*
+               * On final release, ERESOURCE reserves the USER lock for a
+               * queued waiter before PeekMessage can reacquire it
+               */
               UserLeave();
-              ZwYieldExecution();
               UserEnterExclusive();
-              // Fall through to exit.
+
               IdlePong();
            }
            break;
@@ -1515,7 +1544,8 @@ co_IntSendMessageTimeoutSingle( HWND hWnd,
                                 LPARAM lParam,
                                 UINT uFlags,
                                 UINT uTimeout,
-                                ULONG_PTR *uResult )
+                                ULONG_PTR *uResult,
+                                BOOLEAN AllowEarlyReply )
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PWND Window;
@@ -1668,6 +1698,7 @@ co_IntSendMessageTimeoutSingle( HWND hWnd,
                                     uTimeout,
                                     (uFlags & SMTO_BLOCK),
                                     MSQ_NORMAL,
+                                    AllowEarlyReply,
                                     uResult );
     }
     while ((Status == STATUS_TIMEOUT) &&
@@ -1705,14 +1736,17 @@ Cleanup:
     return Ret;
 }
 
-LRESULT FASTCALL
-co_IntSendMessageTimeout( HWND hWnd,
-                          UINT Msg,
-                          WPARAM wParam,
-                          LPARAM lParam,
-                          UINT uFlags,
-                          UINT uTimeout,
-                          ULONG_PTR *uResult )
+static
+LRESULT
+co_IntSendMessageTimeoutInternal(
+    _In_ HWND hWnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT uFlags,
+    _In_ UINT uTimeout,
+    _Out_opt_ ULONG_PTR *uResult,
+    _In_ BOOLEAN AllowEarlyReply)
 {
     PWND DesktopWindow;
     HWND *Children;
@@ -1720,7 +1754,7 @@ co_IntSendMessageTimeout( HWND hWnd,
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
-        return co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult);
+        return co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult, AllowEarlyReply);
     }
 
     if (!is_message_broadcastable(Msg)) return TRUE;
@@ -1735,7 +1769,7 @@ co_IntSendMessageTimeout( HWND hWnd,
     if (hWnd != HWND_TOPMOST)
     {
        /* Send message to the desktop window too! */
-       co_IntSendMessageTimeoutSingle(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam, uFlags, uTimeout, uResult);
+       co_IntSendMessageTimeoutSingle(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam, uFlags, uTimeout, uResult, FALSE);
     }
 
     Children = IntWinListChildren(DesktopWindow);
@@ -1753,12 +1787,25 @@ co_IntSendMessageTimeout( HWND hWnd,
              pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
            continue;
 
-        co_IntSendMessageTimeoutSingle(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult);
+        co_IntSendMessageTimeoutSingle(*Child, Msg, wParam, lParam, uFlags, uTimeout, uResult, FALSE);
     }
 
     ExFreePoolWithTag(Children, USERTAG_WINDOWLIST);
 
     return (LRESULT) TRUE;
+}
+
+LRESULT FASTCALL
+co_IntSendMessageTimeout(
+    _In_ HWND hWnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT uFlags,
+    _In_ UINT uTimeout,
+    _Out_opt_ ULONG_PTR *uResult)
+{
+    return co_IntSendMessageTimeoutInternal(hWnd, Msg, wParam, lParam, uFlags, uTimeout, uResult, FALSE);
 }
 
 LRESULT FASTCALL
@@ -1992,7 +2039,7 @@ co_IntPostOrSendMessage( HWND hWnd,
     }
     else
     {
-        if ( !co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, SMTO_NORMAL, 0, &Result) )
+        if ( !co_IntSendMessageTimeoutSingle(hWnd, Msg, wParam, lParam, SMTO_NORMAL, 0, &Result, FALSE) )
         {
             Result = 0;
         }
@@ -2015,6 +2062,7 @@ co_IntDoSendMessage( HWND hWnd,
     MSG UserModeMsg, KernelModeMsg;
     PMSGMEMORY MsgMemoryEntry;
     PTHREADINFO ptiSendTo;
+    BOOLEAN AllowEarlyReply = FALSE;
 
     if (hWnd != HWND_BROADCAST && hWnd != HWND_TOPMOST)
     {
@@ -2048,6 +2096,9 @@ co_IntDoSendMessage( HWND hWnd,
           EngSetLastError(ERROR_INVALID_PARAMETER);
           return (dsm ? 0 : -1);
        }
+
+       /* Until Win32k finishes copying message parameters */
+       AllowEarlyReply = Window && Msg >= WM_USER && Msg <= WM_MAXIMUM && !MsgMemoryEntry;
     }
     else
     {
@@ -2059,20 +2110,29 @@ co_IntDoSendMessage( HWND hWnd,
 
     if (!dsm)
     {
-       Result = co_IntSendMessage( KernelModeMsg.hwnd,
-                                   KernelModeMsg.message,
-                                   KernelModeMsg.wParam,
-                                   KernelModeMsg.lParam );
+       ULONG_PTR MessageResult = 0;
+       LRESULT Sent;
+
+       Sent = co_IntSendMessageTimeoutInternal(KernelModeMsg.hwnd,
+                                               KernelModeMsg.message,
+                                               KernelModeMsg.wParam,
+                                               KernelModeMsg.lParam,
+                                               SMTO_NORMAL,
+                                               0,
+                                               &MessageResult,
+                                               AllowEarlyReply);
+       Result = Sent ? (LRESULT)MessageResult : 0;
     }
     else
     {
-       Result = co_IntSendMessageTimeout( KernelModeMsg.hwnd,
-                                          KernelModeMsg.message,
-                                          KernelModeMsg.wParam,
-                                          KernelModeMsg.lParam,
-                                          dsm->uFlags,
-                                          dsm->uTimeout,
-                                         &dsm->Result );
+       Result = co_IntSendMessageTimeoutInternal(KernelModeMsg.hwnd,
+                                                 KernelModeMsg.message,
+                                                 KernelModeMsg.wParam,
+                                                 KernelModeMsg.lParam,
+                                                 dsm->uFlags,
+                                                 dsm->uTimeout,
+                                                 &dsm->Result,
+                                                 AllowEarlyReply);
     }
 
     if (!Window || ptiSendTo )
@@ -2385,6 +2445,117 @@ NtUserGetMessage(PMSG pMsg,
     return Ret;
 }
 
+static
+ULONG
+UserMsgpQueryCurrentThreadCpuTicks(VOID)
+{
+    ULONG UserTicks;
+    ULONG KernelTicks;
+
+    KernelTicks = KeQueryRuntimeThread(KeGetCurrentThread(), &UserTicks);
+    return KernelTicks + UserTicks;
+}
+
+/**
+ * @brief Sample empty peeks over an elapsed interval.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+static
+VOID
+UserMsgpObservePolling(
+    _Inout_ PTHREADINFO Thread,
+    _In_ BOOLEAN EmptyPeek)
+{
+    ULONGLONG Now = KeQueryInterruptTime();
+    ULONGLONG Elapsed;
+    ULONGLONG ScaledCount;
+    ULONG SampleTicks;
+    ULONG CpuTicks;
+    BOOLEAN Spinning;
+
+    if (!Thread->EmptyPeekStartTime)
+    {
+        Thread->EmptyPeekStartTime = Now;
+        Thread->EmptyPeekCpuTicks = UserMsgpQueryCurrentThreadCpuTicks();
+    }
+
+    if (EmptyPeek && Thread->EmptyPeekCount != MAXULONG)
+    {
+        Thread->EmptyPeekCount += 1;
+    }
+
+    Elapsed = Now - Thread->EmptyPeekStartTime;
+    if (Elapsed < EMPTY_PEEK_SAMPLE_TIME)
+    {
+        return;
+    }
+
+    ScaledCount = Thread->EmptyPeekCount * 10000000ULL;
+    SampleTicks = UserMsgpQueryCurrentThreadCpuTicks();
+    CpuTicks = SampleTicks - Thread->EmptyPeekCpuTicks;
+    Spinning = (CpuTicks != 0) && (Elapsed <= ScaledCount / EMPTY_PEEK_RATE);
+
+    /* Check CPU utilization before reducing the quantum */
+    if (Spinning && !Thread->SpinningOnEmptyQueue)
+    {
+        Spinning = (ULONGLONG)CpuTicks * KeQueryTimeIncrement() >= Elapsed / 2;
+    }
+
+    Thread->EmptyPeekStartTime = Spinning ? Now : 0;
+    Thread->EmptyPeekCpuTicks = SampleTicks;
+    Thread->EmptyPeekCount = 0;
+    UserFgSetThreadSpinning(Thread, Spinning);
+}
+
+/**
+ * @brief Check for polling recovery when MsgWaitForMultipleObjectsEx returns.
+ *
+ * @param Thread The thread that registered a queue wake mask.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgCheckPollingAfterWait(_Inout_ PTHREADINFO Thread)
+{
+    ULONGLONG WaitStart = Thread->EmptyPeekWaitStartTime;
+
+    Thread->EmptyPeekWaitStartTime = 0;
+    if (!Thread->SpinningOnEmptyQueue)
+    {
+        return;
+    }
+
+    /* Discard peeks from before a wait that lasted a full sample interval */
+    if (WaitStart && KeQueryInterruptTime() - WaitStart >= EMPTY_PEEK_SAMPLE_TIME)
+    {
+        UserMsgResetPolling(Thread);
+        return;
+    }
+
+    UserMsgpObservePolling(Thread, FALSE);
+}
+
+/**
+ * @brief Clear the polling sample and spinning state after removing a message
+ *        or before waiting on an empty queue.
+ *
+ * @pre USER is held exclusively.
+ */
+_Requires_exclusive_lock_held_(UserLock)
+VOID
+FASTCALL
+UserMsgResetPolling(_Inout_ PTHREADINFO Thread)
+{
+    Thread->EmptyPeekStartTime = 0;
+    Thread->EmptyPeekWaitStartTime = 0;
+    Thread->EmptyPeekCount = 0;
+    UserFgSetThreadSpinning(Thread, FALSE);
+}
+
 BOOL APIENTRY
 NtUserPeekMessage( PMSG pMsg,
                   HWND hWnd,
@@ -2406,6 +2577,12 @@ NtUserPeekMessage( PMSG pMsg,
     RtlZeroMemory(&Msg, sizeof(MSG));
 
     Ret = co_IntGetPeekMessage(&Msg, hWnd, MsgFilterMin, MsgFilterMax, RemoveMsg, FALSE);
+
+    /* Use unfiltered peeks to detect an empty queue */
+    if (!Ret && !hWnd && !MsgFilterMin && !MsgFilterMax && !HIWORD(RemoveMsg))
+    {
+        UserMsgpObservePolling(PsGetCurrentThreadWin32Thread(), TRUE);
+    }
 
     UserLeave();
 

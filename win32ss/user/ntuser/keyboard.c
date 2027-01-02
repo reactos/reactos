@@ -1178,7 +1178,7 @@ IntHandleAltNumpad(
     /* Check for the end of an Alt+Numpad sequence, triggered by the ALT key release */
     if ((gAltNumPadState != ALTNUM_INACTIVE) && !bIsDown && (wVk == VK_MENU))
     {
-        PUSER_MESSAGE_QUEUE pFocusQueue = IntGetFocusMessageQueue();
+        PUSER_MESSAGE_QUEUE pFocusQueue = UserFgGetInputQueue();
 
         TRACE("End of Alt+Numpad\n");
         if (gAltNumPadValue != 0 && pFocusQueue && pFocusQueue->ptiKeyboard)
@@ -1354,7 +1354,7 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
         bExt = FALSE;
 
     /* If we have a focus queue, post a keyboard message */
-    pFocusQueue = IntGetFocusMessageQueue();
+    pFocusQueue = UserFgGetInputQueue();
     TRACE("ProcessKeyEvent Q 0x%p Active pWnd 0x%p Focus pWnd 0x%p\n",
           pFocusQueue,
           (pFocusQueue ? pFocusQueue->spwndActive : NULL),
@@ -1526,7 +1526,7 @@ UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected)
     gppiInputProvider = ((PTHREADINFO)PsGetCurrentThreadWin32Thread())->ppi;
 
     /* Find the target thread whose locale is in effect */
-    pFocusQueue = IntGetFocusMessageQueue();
+    pFocusQueue = UserFgGetInputQueue();
 
     if (pFocusQueue && pFocusQueue->ptiKeyboard)
     {
@@ -1679,7 +1679,7 @@ UserProcessKeyboardInput(
     wNlsKey = (pKbdInputData->MakeCode & 0x7F) | ((pKbdInputData->Flags & KEY_E0) ? 0x80 : 0);
 
     /* Find the target thread whose locale is in effect */
-    pFocusQueue = IntGetFocusMessageQueue();
+    pFocusQueue = UserFgGetInputQueue();
 
     if (pFocusQueue && pFocusQueue->ptiKeyboard)
     {

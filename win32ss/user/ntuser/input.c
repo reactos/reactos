@@ -24,12 +24,38 @@ RITReadApc(
     _In_ PIO_STATUS_BLOCK IoStatusBlock,
     _In_ ULONG Reserved);
 
+/*
+ * All threads attached to each other, directly or indirectly, share
+ * a common input queue and must belong to the same desktop.
+ *
+ * We keep a reference count for each pair of attached threads since
+ * AttachThreadInput can be called several times for the same pair.
+ * On the last detach we have to check whether the two threads are
+ * also attached indirectly through other threads.
+ *
+ * Since we also detach threads on thread termination, we'd rather
+ * avoid allocating a new queue at that point. Instead, we reserve
+ * an extra queue whenever we merge two groups of threads, giving
+ * us N-1 spare queues for a group of N threads.
+ */
+typedef struct _ATTACHLINK
+{
+    LIST_ENTRY Entry;
+    PTHREADINFO OtherThread;
+    struct _ATTACHINFO *Pair;
+} ATTACHLINK, *PATTACHLINK;
+
+typedef struct _ATTACHINFO
+{
+    /* Each endpoint has one link in its thread's attachment list */
+    ATTACHLINK Links[2];
+    ULONG Count;
+} ATTACHINFO, *PATTACHINFO;
+
 /* GLOBALS *******************************************************************/
 
 PTHREADINFO ptiRawInput;
 PKTIMER MasterTimer = NULL;
-PATTACHINFO gpai = NULL;
-INT paiCount = 0;
 LONG gKeyboardFlags;
 PKEVENT gKeyboardUpdatesEvent;
 PINPUT_DEVICE_INFO gpInputDeviceInfo = NULL;
@@ -95,7 +121,7 @@ DoTheScreenSaver(VOID)
             }
             else
             {
-                PUSER_MESSAGE_QUEUE ForegroundQueue = IntGetFocusMessageQueue();
+                PUSER_MESSAGE_QUEUE ForegroundQueue = UserFgGetInputQueue();
                 if (ForegroundQueue && ForegroundQueue->spwndActive)
                     UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_START_SCREENSAVE, 1); // lParam 1 == Secure
                 else
@@ -694,229 +720,391 @@ NtUserBlockInput(
     return ret;
 }
 
-BOOL
-FASTCALL
-IsRemoveAttachThread(PTHREADINFO pti)
+/**
+ * @brief Collect the threads reachable from First with Removed omitted.
+ */
+static
+VOID
+UserInputpCollectGroup(
+    _Inout_ PTHREADINFO First,
+    _In_ PATTACHINFO Removed,
+    _Out_ PLIST_ENTRY Group)
 {
-    NTSTATUS Status;
-    PATTACHINFO pai;
-    BOOL Ret = TRUE;
-    PTHREADINFO ptiFrom = NULL, ptiTo = NULL;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Link;
+    PTHREADINFO Thread;
+    PATTACHLINK Attachment;
 
-    do
+    ASSERT(IsListEmpty(&First->InputGroupLink));
+    InitializeListHead(Group);
+
+    /* The USER lock synchs use of the temp group links */
+    InsertTailList(Group, &First->InputGroupLink);
+    for (Entry = Group->Flink; Entry != Group; Entry = Entry->Flink)
     {
-       if (!gpai) return TRUE;
-
-       pai = gpai; // Bottom of the list.
-
-       do
-       {
-          if (pai->pti2 == pti)
-          {
-             ptiFrom = pai->pti1;
-             ptiTo = pti;
-             break;
-          }
-          if (pai->pti1 == pti)
-          {
-             ptiFrom = pti;
-             ptiTo = pai->pti2;
-             break;
-          }
-          pai = pai->paiNext;
-
-       } while (pai);
-
-       if (!pai && !ptiFrom && !ptiTo) break;
-
-       Status = UserAttachThreadInput(ptiFrom, ptiTo, FALSE);
-       if (!NT_SUCCESS(Status)) Ret = FALSE;
-
-    } while (Ret);
-
-    return Ret;
+        Thread = CONTAINING_RECORD(Entry, THREADINFO, InputGroupLink);
+        for (Link = Thread->InputAttachments.Flink;
+             Link != &Thread->InputAttachments;
+             Link = Link->Flink)
+        {
+            Attachment = CONTAINING_RECORD(Link, ATTACHLINK, Entry);
+            if (Attachment->Pair != Removed &&
+                IsListEmpty(&Attachment->OtherThread->InputGroupLink))
+            {
+                InsertTailList(Group, &Attachment->OtherThread->InputGroupLink);
+            }
+        }
+    }
 }
 
-NTSTATUS FASTCALL
-UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+#if DBG
+/**
+ * @brief Validate the queue after its membership and foreground selection are settled.
+ */
+static
+VOID
+UserInputpValidateQueue(
+    _In_ PDESKTOP Desktop,
+    _In_ PUSER_MESSAGE_QUEUE Queue)
 {
-    MSG msg;
-    PATTACHINFO pai;
-    PCURICON_OBJECT CurIcon;
+    ULONG ThreadCount = 0;
+    ULONG SpareCount = 0;
+    PUSER_MESSAGE_QUEUE Spare;
+    PLIST_ENTRY MemberEntry;
+    PLIST_ENTRY LinkEntry;
+    PTHREADINFO Thread;
+    PATTACHLINK Link;
+    PATTACHLINK OtherLink;
+    PATTACHINFO Pair;
 
-    /* Can not be the same thread. */
-    if (ptiFrom == ptiTo) return STATUS_INVALID_PARAMETER;
+    ASSERT(Queue->Desktop == (Desktop->ActiveMessageQueue == Queue ? Desktop : NULL));
 
-    /* Do not attach to system threads or between different desktops. */
-    if (ptiFrom->TIF_flags & TIF_DONTATTACHQUEUE ||
-        ptiTo->TIF_flags & TIF_DONTATTACHQUEUE ||
-        ptiFrom->rpdesk != ptiTo->rpdesk)
+    if (Queue->Desktop && Desktop->ForegroundThread)
+    {
+        ASSERT(Desktop->ForegroundThread->MessageQueue == Queue);
+        ASSERT(Desktop->ForegroundThread->rpdesk == Desktop);
+    }
+
+    for (MemberEntry = Queue->Threads.Flink;
+         MemberEntry != &Queue->Threads;
+         MemberEntry = MemberEntry->Flink)
+    {
+        ThreadCount += 1;
+        Thread = CONTAINING_RECORD(MemberEntry,
+                                   THREADINFO,
+                                   MessageQueueLink);
+
+        ASSERT(Thread->MessageQueue == Queue);
+        ASSERT(Thread->rpdesk == Desktop);
+        ASSERT(IsListEmpty(&Thread->InputGroupLink));
+
+        for (LinkEntry = Thread->InputAttachments.Flink;
+             LinkEntry != &Thread->InputAttachments;
+             LinkEntry = LinkEntry->Flink)
+        {
+            Link = CONTAINING_RECORD(LinkEntry, ATTACHLINK, Entry);
+            Pair = Link->Pair;
+
+            ASSERT(Pair->Count > 0);
+            ASSERT(Link == &Pair->Links[0] || Link == &Pair->Links[1]);
+            ASSERT(Link->OtherThread->MessageQueue == Queue);
+
+            OtherLink = (Link == &Pair->Links[0]) ?
+                &Pair->Links[1] :
+                &Pair->Links[0];
+
+            ASSERT(OtherLink->Pair == Pair && OtherLink->OtherThread == Thread);
+            ASSERT(OtherLink->Entry.Flink->Blink == &OtherLink->Entry);
+            ASSERT(OtherLink->Entry.Blink->Flink == &OtherLink->Entry);
+        }
+    }
+    ASSERT(ThreadCount > 0 && ThreadCount == Queue->cThreads);
+
+    for (Spare = Queue->SpareQueueList;
+         Spare;
+         Spare = Spare->SpareQueueList)
+    {
+        SpareCount += 1;
+        ASSERT(SpareCount < ThreadCount);
+    }
+    ASSERT(SpareCount == ThreadCount - 1);
+}
+#else
+#define UserInputpValidateQueue(Desktop, Queue) ((void)0)
+#endif
+
+static
+VOID
+UserInputpTransferQueueSpares(
+    _Inout_ PUSER_MESSAGE_QUEUE Source,
+    _Inout_ PUSER_MESSAGE_QUEUE Target,
+    _In_ ULONG Count)
+{
+    PUSER_MESSAGE_QUEUE Spare;
+
+    while (Count)
+    {
+        Spare = Source->SpareQueueList;
+        ASSERT(Spare != NULL);
+        Source->SpareQueueList = Spare->SpareQueueList;
+        Spare->SpareQueueList = Target->SpareQueueList;
+        Target->SpareQueueList = Spare;
+        Count -= 1;
+    }
+}
+
+static
+VOID
+UserInputpMergeQueues(
+    _In_ PDESKTOP Desktop,
+    _Inout_ PUSER_MESSAGE_QUEUE Source,
+    _Inout_ PUSER_MESSAGE_QUEUE Target,
+    _Inout_ PUSER_MESSAGE_QUEUE Spare)
+{
+    PTHREADINFO Thread;
+    ULONG Count = Source->cThreads;
+    BOOLEAN Foreground = Desktop->ActiveMessageQueue == Source;
+
+    /* Each group has one spare queue per member after the first */
+    Spare->SpareQueueList = Target->SpareQueueList;
+    Target->SpareQueueList = Spare;
+    UserInputpTransferQueueSpares(Source, Target, Count - 1);
+
+    IntReferenceMessageQueue(Source);
+    while (!IsListEmpty(&Source->Threads))
+    {
+        Thread = CONTAINING_RECORD(Source->Threads.Flink,
+                                   THREADINFO,
+                                   MessageQueueLink);
+        MsqMoveThreadToQueue(Thread, Target);
+    }
+
+    MsqTransferInputState(Source, Target, Foreground);
+    if (Foreground || Desktop->ActiveMessageQueue == Target)
+    {
+        UserFgSelectInputQueue(Desktop, Target);
+    }
+    MsqDestroyEmptyQueue(Source);
+    UserInputpValidateQueue(Desktop, Target);
+    IntDereferenceMessageQueue(Source);
+}
+
+static
+VOID
+UserInputpRemoveAttachment(
+    _Inout_ PTHREADINFO From,
+    _Inout_ PTHREADINFO To,
+    _In_ PATTACHINFO Attachment)
+{
+    PUSER_MESSAGE_QUEUE Source = From->MessageQueue;
+    PUSER_MESSAGE_QUEUE Target = NULL;
+    PUSER_MESSAGE_QUEUE ForegroundQueue;
+    PTHREADINFO Thread;
+    PTHREADINFO ForegroundThread = NULL;
+    PDESKTOP Desktop = From->rpdesk;
+    LIST_ENTRY Group;
+    PLIST_ENTRY Entry;
+    BOOLEAN Foreground;
+
+    ASSERT(Source == To->MessageQueue);
+    ASSERT(Desktop && Desktop == To->rpdesk);
+    Foreground = Desktop->ActiveMessageQueue == Source;
+    if (Foreground)
+    {
+        /* Use the active window's thread to select the foreground queue after the split */
+        if (Source->spwndActive)
+        {
+            ForegroundThread = Source->spwndActive->head.pti;
+        }
+        if (!ForegroundThread || (ForegroundThread->TIF_flags & TIF_INCLEANUP))
+        {
+            ForegroundThread = Desktop->ForegroundThread;
+        }
+    }
+
+    UserInputpCollectGroup(From, Attachment, &Group);
+    if (IsListEmpty(&To->InputGroupLink))
+    {
+        /* Detaching uses a spare so thread exit needs no allocating */
+        Target = Source->SpareQueueList;
+        ASSERT(Target != NULL);
+        Source->SpareQueueList = Target->SpareQueueList;
+        Target->SpareQueueList = NULL;
+        MsqInitializeMessageQueue(Target);
+    }
+
+    RemoveEntryList(&Attachment->Links[0].Entry);
+    RemoveEntryList(&Attachment->Links[1].Entry);
+    ExFreePoolWithTag(Attachment, USERTAG_ATTACHINFO);
+
+    while (!IsListEmpty(&Group))
+    {
+        Entry = RemoveHeadList(&Group);
+        Thread = CONTAINING_RECORD(Entry, THREADINFO, InputGroupLink);
+        InitializeListHead(Entry);
+        if (Target)
+        {
+            MsqMoveThreadToQueue(Thread, Target);
+        }
+    }
+
+    if (!Target)
+    {
+        UserInputpValidateQueue(Desktop, Source);
+        return;
+    }
+
+    /* Divide the remaining spares according to the new group sizes */
+    UserInputpTransferQueueSpares(Source, Target, Target->cThreads - 1);
+    MsqTransferInputState(Source, Target, FALSE);
+
+    if (Foreground)
+    {
+        ForegroundQueue = Source;
+        if (ForegroundThread && !(ForegroundThread->TIF_flags & TIF_INCLEANUP))
+        {
+            ForegroundQueue = ForegroundThread->MessageQueue;
+        }
+        UserFgSelectInputQueue(Desktop, ForegroundQueue);
+    }
+
+    UserInputpValidateQueue(Desktop, Source);
+    UserInputpValidateQueue(Desktop, Target);
+
+    /* MsqMoveThreadToQueue gave each member its own reference */
+    IntDereferenceMessageQueue(Target);
+}
+
+/**
+ * @brief Remove every attachment involving the thread, regardless of its count.
+ */
+VOID
+FASTCALL
+UserDetachAllThreadInput(_Inout_ PTHREADINFO Thread)
+{
+    PATTACHLINK Link;
+
+    ASSERT(UserIsEnteredExclusive());
+    while (!IsListEmpty(&Thread->InputAttachments))
+    {
+        Link = CONTAINING_RECORD(Thread->InputAttachments.Flink, ATTACHLINK, Entry);
+        UserInputpRemoveAttachment(Thread, Link->OtherThread, Link->Pair);
+    }
+}
+
+NTSTATUS
+FASTCALL
+UserAttachThreadInput(
+    _Inout_ PTHREADINFO From,
+    _Inout_ PTHREADINFO To,
+    _In_ BOOL Attach)
+{
+    PATTACHINFO Pair = NULL;
+    PATTACHLINK Link;
+    PLIST_ENTRY Entry;
+    PUSER_MESSAGE_QUEUE Spare = NULL;
+    MSG Message;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    if (From == To)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (!From->rpdesk ||
+        From->rpdesk != To->rpdesk ||
+        (From->TIF_flags | To->TIF_flags) & (TIF_DONTATTACHQUEUE | TIF_INCLEANUP) ||
+        !From->MessageQueue ||
+        !To->MessageQueue)
+    {
         return STATUS_ACCESS_DENIED;
+    }
 
-    /* MSDN Note:
-       Keyboard and mouse events received by both threads are processed by the thread specified by the idAttachTo.
-     */
-
-    /* If Attach set, allocate and link. */
-    if (fAttach)
+    for (Entry = From->InputAttachments.Flink;
+         Entry != &From->InputAttachments;
+         Entry = Entry->Flink)
     {
-        pai = ExAllocatePoolWithTag(PagedPool, sizeof(ATTACHINFO), USERTAG_ATTACHINFO);
-        if (!pai) return STATUS_NO_MEMORY;
-
-        pai->paiNext = gpai;
-        pai->pti1 = ptiFrom;
-        pai->pti2 = ptiTo;
-        gpai = pai;
-        paiCount++;
-        ERR("Attach Allocated! ptiFrom 0x%p  ptiTo 0x%p paiCount %d\n",ptiFrom,ptiTo,paiCount);
-
-        if (ptiTo->MessageQueue != ptiFrom->MessageQueue)
+        Link = CONTAINING_RECORD(Entry, ATTACHLINK, Entry);
+        if (Link->OtherThread == To)
         {
+            Pair = Link->Pair;
+            break;
+        }
+    }
 
-           ptiTo->MessageQueue->iCursorLevel -= ptiFrom->iCursorLevel;
-
-           if (ptiFrom->MessageQueue == gpqForeground)
-           {
-              ERR("ptiFrom is Foreground\n");
-              ptiTo->MessageQueue->spwndActive  = ptiFrom->MessageQueue->spwndActive;
-              ptiTo->MessageQueue->spwndFocus   = ptiFrom->MessageQueue->spwndFocus;
-              ptiTo->MessageQueue->spwndCapture = ptiFrom->MessageQueue->spwndCapture;
-              ptiTo->MessageQueue->QF_flags    ^= ((ptiTo->MessageQueue->QF_flags ^ ptiFrom->MessageQueue->QF_flags) & QF_CAPTURELOCKED);
-              RtlCopyMemory(&ptiTo->MessageQueue->CaretInfo,
-                            &ptiFrom->MessageQueue->CaretInfo,
-                            sizeof(ptiTo->MessageQueue->CaretInfo));
-              IntSetFocusMessageQueue(NULL);
-              IntSetFocusMessageQueue(ptiTo->MessageQueue);
-              gptiForeground = ptiTo;
-           }
-           else
-           {
-              ERR("ptiFrom NOT Foreground\n");
-              if ( ptiTo->MessageQueue->spwndActive == 0 )
-                  ptiTo->MessageQueue->spwndActive = ptiFrom->MessageQueue->spwndActive;
-              if ( ptiTo->MessageQueue->spwndFocus == 0 )
-                  ptiTo->MessageQueue->spwndFocus  = ptiFrom->MessageQueue->spwndFocus;
-           }
-
-           CurIcon = ptiFrom->MessageQueue->CursorObject;
-
-           MsqDestroyMessageQueue(ptiFrom);
-
-           if (CurIcon)
-           {
-              // Could be global. Keep it above the water line!
-              UserReferenceObject(CurIcon);
-           }
-
-           if (CurIcon && UserObjectInDestroy(UserHMGetHandle(CurIcon)))
-           {
-              UserDereferenceObject(CurIcon);
-              CurIcon = NULL;
-           }
-
-           ptiFrom->MessageQueue = ptiTo->MessageQueue;
-
-           // Pass cursor From if To is null. Pass test_SetCursor parent_id == current pti ID.
-           if (CurIcon && ptiTo->MessageQueue->CursorObject == NULL)
-           {
-              ERR("ptiTo receiving ptiFrom Cursor\n");
-              ptiTo->MessageQueue->CursorObject = CurIcon;
-           }
-
-           ptiFrom->MessageQueue->cThreads++;
-           ERR("ptiTo S Share count %u\n", ptiFrom->MessageQueue->cThreads);
-
-           IntReferenceMessageQueue(ptiTo->MessageQueue);
+    if (Attach)
+    {
+        if (Pair)
+        {
+            if (Pair->Count == MAXULONG)
+            {
+                return STATUS_INTEGER_OVERFLOW;
+            }
+            Pair->Count += 1;
         }
         else
         {
-           ERR("Attach Threads are already associated!\n");
+            Pair = ExAllocatePoolWithTag(PagedPool, sizeof(*Pair), USERTAG_ATTACHINFO);
+            if (!Pair)
+            {
+                return STATUS_NO_MEMORY;
+            }
+
+            /* Reserve the queue before linking two previously separate groups */
+            if (From->MessageQueue != To->MessageQueue)
+            {
+                Spare = MsqAllocateMessageQueue();
+                if (!Spare)
+                {
+                    ExFreePoolWithTag(Pair, USERTAG_ATTACHINFO);
+                    return STATUS_NO_MEMORY;
+                }
+            }
+
+            Pair->Count = 1;
+            Pair->Links[0].OtherThread = To;
+            Pair->Links[0].Pair = Pair;
+            Pair->Links[1].OtherThread = From;
+            Pair->Links[1].Pair = Pair;
+
+            InsertTailList(&From->InputAttachments, &Pair->Links[0].Entry);
+            InsertTailList(&To->InputAttachments, &Pair->Links[1].Entry);
+
+            if (Spare)
+            {
+                UserInputpMergeQueues(From->rpdesk, From->MessageQueue, To->MessageQueue, Spare);
+            }
+            else
+            {
+                UserInputpValidateQueue(From->rpdesk, From->MessageQueue);
+            }
         }
     }
-    else /* If clear, unlink and free it. */
+    else
     {
-        BOOL Hit = FALSE;
-        PATTACHINFO *ppai;
-
-        if (!gpai) return STATUS_INVALID_PARAMETER;
-
-        /* Search list and free if found or return false. */
-        ppai = &gpai;
-        while (*ppai != NULL)
+        if (!Pair)
         {
-           if ( (*ppai)->pti2 == ptiTo && (*ppai)->pti1 == ptiFrom )
-           {
-              pai = *ppai;
-              /* Remove it from the list */
-              *ppai = (*ppai)->paiNext;
-              ExFreePoolWithTag(pai, USERTAG_ATTACHINFO);
-              paiCount--;
-              Hit = TRUE;
-              break;
-           }
-           ppai = &((*ppai)->paiNext);
+            return STATUS_INVALID_PARAMETER;
         }
 
-        if (!Hit) return STATUS_INVALID_PARAMETER;
-
-        ERR("Attach Free! ptiFrom 0x%p  ptiTo 0x%p paiCount %d\n",ptiFrom,ptiTo,paiCount);
-
-        if (ptiTo->MessageQueue == ptiFrom->MessageQueue)
+        Pair->Count -= 1;
+        if (!Pair->Count)
         {
-           PWND spwndActive = ptiTo->MessageQueue->spwndActive;
-           PWND spwndFocus  = ptiTo->MessageQueue->spwndFocus;
-
-           if (gptiForeground == ptiFrom)
-           {
-              ERR("ptiTo is now pti FG.\n");
-              // MessageQueue foreground is set so switch threads.
-              gptiForeground = ptiTo;
-           }
-           ptiTo->MessageQueue->cThreads--;
-           ERR("ptiTo E Share count %u\n", ptiTo->MessageQueue->cThreads);
-           ASSERT(ptiTo->MessageQueue->cThreads >= 1);
-
-           IntDereferenceMessageQueue(ptiTo->MessageQueue);
-
-           ptiFrom->MessageQueue = MsqCreateMessageQueue(ptiFrom);
-
-           if (spwndActive)
-           {
-              if (spwndActive->head.pti == ptiFrom)
-              {
-                 ptiFrom->MessageQueue->spwndActive = spwndActive;
-                 ptiTo->MessageQueue->spwndActive = 0;
-              }
-           }
-           if (spwndFocus)
-           {
-              if (spwndFocus->head.pti == ptiFrom)
-              {
-                 ptiFrom->MessageQueue->spwndFocus = spwndFocus;
-                 ptiTo->MessageQueue->spwndFocus = 0;
-              }
-           }
-           ptiTo->MessageQueue->iCursorLevel -= ptiFrom->iCursorLevel;
-        }
-        else
-        {
-           ERR("Detaching Threads are not associated!\n");
+            UserInputpRemoveAttachment(From, To, Pair);
         }
     }
-    /* Note that key state, which can be ascertained by calls to the GetKeyState
-       or GetKeyboardState function, is reset after a call to AttachThreadInput.
-       ATM which one?
-     */
-    RtlCopyMemory(ptiTo->MessageQueue->afKeyState, gafAsyncKeyState, sizeof(gafAsyncKeyState));
 
-    ptiTo->MessageQueue->msgDblClk.message = 0;
+    /* On split the new queue received the async key state at initialization */
+    RtlCopyMemory(To->MessageQueue->afKeyState, gafAsyncKeyState, sizeof(gafAsyncKeyState));
+    To->MessageQueue->msgDblClk.message = 0;
 
-    /* Generate mouse move message */
-    msg.message = WM_MOUSEMOVE;
-    msg.wParam = UserGetMouseButtonsState();
-    msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
-    msg.pt = gpsi->ptCursor;
-    co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+    /* Update the cursor after all queue assignments are complete */
+    Message.message = WM_MOUSEMOVE;
+    Message.wParam = UserGetMouseButtonsState();
+    Message.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
+    Message.pt = gpsi->ptCursor;
+    co_MsqInsertMouseMessage(&Message, 0, 0, TRUE);
 
     return STATUS_SUCCESS;
 }

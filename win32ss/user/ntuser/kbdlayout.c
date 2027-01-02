@@ -1592,7 +1592,7 @@ co_UserActivateKeyboardLayout(
     }
 
     /* Send shell message if necessary */
-    if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
+    if (UserForegroundThread && (UserForegroundThread->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
     {
         /* Send the HKL if needed and remember it */
         if (ghKLSentToShell != pKL->hkl)

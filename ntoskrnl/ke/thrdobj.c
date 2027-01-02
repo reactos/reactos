@@ -81,24 +81,76 @@ KeQueryBasePriorityThread(IN PKTHREAD Thread)
     return BaseIncrement;
 }
 
+/**
+ * @brief Remove the thread's foreground priority increment.
+ *
+ * @pre The caller holds the dispatcher lock and the thread lock.
+ */
+#ifdef CONFIG_SMP
+_Requires_lock_held_(Thread->ThreadLock)
+#endif
+VOID
+KiRemoveForegroundBoostThread(_Inout_ PKTHREAD Thread)
+{
+    KPRIORITY Priority;
+    KPRIORITY ForegroundBoost;
+    KPRIORITY UnusualBoost;
+
+    ForegroundBoost = Thread->ForegroundBoost;
+    if (!ForegroundBoost)
+    {
+        return;
+    }
+
+    UnusualBoost = Thread->UnusualBoost;
+
+    /* Transfer the foreground increment to the unusual boost
+       to keep the thread at its current priority */
+    if (UnusualBoost)
+    {
+        KiSetPriorityBoosts(Thread, 0, UnusualBoost + ForegroundBoost);
+    }
+    else
+    {
+        Priority = KiComputePriorityThread(Thread, KI_PRIORITY_EXCLUDE_FOREGROUND_BOOST);
+        KiSetPriorityBoosts(Thread, 0, 0);
+        KiSetPriorityThread(Thread, Priority);
+    }
+}
+
 BOOLEAN
 NTAPI
 KeSetDisableBoostThread(IN OUT PKTHREAD Thread,
                         IN BOOLEAN Disable)
 {
+    KIRQL OldIrql;
+    BOOLEAN WasDisabled;
     ASSERT_THREAD(Thread);
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
+
+    /* Synchornize the flag change with foreground boosts on wake */
+    OldIrql = KiAcquireDispatcherLock();
+    KiAcquireThreadLock(Thread);
 
     /* Check if we're enabling or disabling */
     if (Disable)
     {
         /* Set the bit */
-        return InterlockedBitTestAndSet(&Thread->ThreadFlags, 1);
+        WasDisabled = InterlockedBitTestAndSet(&Thread->ThreadFlags, 1);
+        if (!WasDisabled)
+        {
+            KiRemoveForegroundBoostThread(Thread);
+        }
     }
     else
     {
         /* Remove the bit */
-        return InterlockedBitTestAndReset(&Thread->ThreadFlags, 1);
+        WasDisabled = InterlockedBitTestAndReset(&Thread->ThreadFlags, 1);
     }
+
+    KiReleaseThreadLock(Thread);
+    KiReleaseDispatcherLock(OldIrql);
+    return WasDisabled;
 }
 
 VOID
@@ -222,6 +274,9 @@ KeBoostPriorityThread(IN PKTHREAD Thread,
 {
     KIRQL OldIrql;
     KPRIORITY Priority;
+    KPRIORITY BoostPriority;
+    KPRIORITY ForegroundBoost;
+    KPRIORITY UnusualBoost;
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
     /* Lock the Dispatcher Database */
@@ -233,17 +288,25 @@ KeBoostPriorityThread(IN PKTHREAD Thread,
         /* Lock the thread */
         KiAcquireThreadLock(Thread);
 
-        /* Check again, and make sure there's not already a boost */
+        UnusualBoost = Thread->UnusualBoost;
+
+        /* Check again, and make sure there's no unusual boost */
         if ((Thread->Priority < LOW_REALTIME_PRIORITY) &&
-            !(Thread->PriorityDecrement))
+            !UnusualBoost)
         {
+            ForegroundBoost = Thread->ForegroundBoost;
+
             /* Compute the new priority and see if it's higher */
-            Priority = Thread->BasePriority + Increment;
+            BoostPriority = Thread->BasePriority + min(Increment, LOW_REALTIME_PRIORITY);
+            Priority = BoostPriority + ForegroundBoost;
             if (Priority > Thread->Priority)
             {
                 if (Priority >= LOW_REALTIME_PRIORITY)
                 {
                     Priority = LOW_REALTIME_PRIORITY - 1;
+
+                    /* Recalculate the foreground increment at priority 15 */
+                    KiSetPriorityBoosts(Thread, max(0, Priority - BoostPriority), 0);
                 }
 
                 /* Reset the quantum */
