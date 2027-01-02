@@ -23,7 +23,8 @@ START_TEST(RtlxUnicodeStringToOemSize)
 {
     for (int i = 0; i < _countof(TestData); i++)
     {
-        SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1);
+        if (!NT_SUCCESS(SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1)))
+            break;
         UNICODE_STRING Ustr;
         RtlInitUnicodeString(&Ustr, TestData[i].Str);
         ULONG Length = RtlxUnicodeStringToOemSize(&Ustr);

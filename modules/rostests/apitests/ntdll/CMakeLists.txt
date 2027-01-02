@@ -147,6 +147,7 @@ list(APPEND SOURCE
     RtlUnicodeStringToCountedOemString.c
     RtlUnicodeToOemN.c
     RtlUpcaseUnicodeStringToCountedOemString.c
+    RtlUpcaseUnicodeToCustomCPN.c
     RtlValidateUnicodeString.c
     RtlxUnicodeStringToAnsiSize.c
     RtlxUnicodeStringToOemSize.c
