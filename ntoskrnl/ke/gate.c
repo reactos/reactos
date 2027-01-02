@@ -133,11 +133,15 @@ KeWaitForGate(IN PKGATE Gate,
 
 VOID
 FASTCALL
-KeSignalGateBoostPriority(IN PKGATE Gate)
+KeSignalGate(
+    _Inout_ PKGATE Gate,
+    _In_ BOOLEAN BoostPriority)
 {
+    PKTHREAD CurrentThread;
     PKTHREAD WaitThread;
     PKWAIT_BLOCK WaitBlock;
     KIRQL OldIrql;
+    KPRIORITY Priority;
     ASSERT_GATE(Gate);
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
@@ -187,6 +191,9 @@ KeSignalGateBoostPriority(IN PKGATE Gate)
             /* Clear wait status */
             WaitThread->WaitStatus = STATUS_SUCCESS;
 
+            /* We leave the waiter's priority and quantum unchanged by default */
+            WaitThread->AdjustReason = AdjustNone;
+
             /* Set state and CPU */
             WaitThread->State = DeferredReady;
             WaitThread->DeferredProcessor = KeGetCurrentPrcb()->Number;
@@ -197,7 +204,35 @@ KeSignalGateBoostPriority(IN PKGATE Gate)
             /* Release the thread lock */
             KiReleaseThreadLock(WaitThread);
 
-            /* FIXME: Boosting */
+            /* Check if the caller requested a priority handoff */
+            if (BoostPriority)
+            {
+                /* If so, get the signaling thread's priority under its lock */
+                CurrentThread = KeGetCurrentThread();
+                KiAcquireThreadLock(CurrentThread);
+
+                /*
+                 * Recompute the priority only if there's a boost to remove, since
+                 * KiComputeNewPriority() would otherwise raise a priority that was
+                 * explicitly set below the base priority.
+                 */
+                Priority = CurrentThread->Priority;
+                if (CurrentThread->PriorityDecrement)
+                {
+                    Priority = KiComputeNewPriority(CurrentThread, 0);
+
+                    /* Allow the scheduler to reconsider the next thread */
+                    KiSetPriorityThread(CurrentThread, Priority);
+                }
+
+                KiReleaseThreadLock(CurrentThread);
+
+                /* Use the signaling thread's unboosted priority for the handoff */
+                KiAcquireThreadLock(WaitThread);
+                WaitThread->AdjustIncrement = (SCHAR)Priority;
+                WaitThread->AdjustReason = AdjustBoost;
+                KiReleaseThreadLock(WaitThread);
+            }
 
             /* Check if we have a queue */
             if (WaitThread->Queue)

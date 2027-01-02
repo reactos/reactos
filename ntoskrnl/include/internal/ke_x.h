@@ -1556,7 +1556,7 @@ _KeReleaseGuardedMutexUnsafe(IN OUT PKGUARDED_MUTEX GuardedMutex)
                                        OldValue) == OldValue)
         {
             /* Signal the Gate */
-            KeSignalGateBoostPriority(&GuardedMutex->Gate);
+            KeSignalGate(&GuardedMutex->Gate, TRUE);
         }
     }
 }
@@ -1621,7 +1621,7 @@ _KeReleaseGuardedMutex(IN OUT PKGUARDED_MUTEX GuardedMutex)
                                        OldValue) == OldValue)
         {
             /* Signal the Gate */
-            KeSignalGateBoostPriority(&GuardedMutex->Gate);
+            KeSignalGate(&GuardedMutex->Gate, TRUE);
         }
     }
 

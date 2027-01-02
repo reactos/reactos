@@ -338,7 +338,9 @@ KeInitializeGate(PKGATE Gate);
 
 VOID
 FASTCALL
-KeSignalGateBoostPriority(PKGATE Gate);
+KeSignalGate(
+    _Inout_ PKGATE Gate,
+    _In_ BOOLEAN BoostPriority);
 
 VOID
 FASTCALL
