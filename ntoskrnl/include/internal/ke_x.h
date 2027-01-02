@@ -1319,6 +1319,18 @@ KxUnwaitThreadForEvent(IN PKEVENT Event,
 }
 
 //
+// This routine checks whether the current processor's ready queues are
+// due for a scan.
+//
+FORCEINLINE
+BOOLEAN
+KiReadyScanDue(_In_ PKPRCB Prcb)
+{
+    return (Prcb->ReadySummary & (PRIORITY_MASK(KI_ANTI_STARVATION_BOOST_PRIORITY) - 2)) &&
+           (KeTickCount.LowPart - KiLastReadyScan[Prcb->Number] >= KiReadyScanInterval);
+}
+
+//
 // This routine queues a thread that is ready on the PRCB's ready lists.
 // If this thread cannot currently run on this CPU, then the thread is
 // added to the deferred ready list instead.

@@ -14,103 +14,96 @@
 
 /* GLOBALS *******************************************************************/
 
-#define THREAD_BOOST_PRIORITY (LOW_REALTIME_PRIORITY - 1)
-ULONG KiReadyScanLast;
+#define READY_WAIT_TICKS 300
+
+ULONG KiReadyScanInterval;
+
+/* Consider using KPRCB.ReadyScanTick once we switch to NT 6.2+ layouts */
+ULONG KiLastReadyScan[MAXIMUM_PROCESSORS];
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
+/**
+ * @brief Boost threads that have spent at least READY_WAIT_TICKS on a ready queue.
+ */
+_Requires_lock_held_(Prcb->PrcbLock)
 VOID
-NTAPI
-KiScanReadyQueues(IN PKDPC Dpc,
-                  IN PVOID DeferredContext,
-                  IN PVOID SystemArgument1,
-                  IN PVOID SystemArgument2)
+KiScanReadyQueues(_Inout_ PKPRCB Prcb)
 {
-    PULONG ScanLast = DeferredContext;
-    ULONG ScanIndex = *ScanLast;
     ULONG Count = 10, Number = 16;
-    PKPRCB Prcb = KiProcessorBlock[ScanIndex];
     ULONG Index = Prcb->QueueIndex;
-    ULONG WaitLimit = KeTickCount.LowPart - 300;
-    ULONG Summary;
-    KIRQL OldIrql;
-    PLIST_ENTRY ListHead, NextEntry;
+    ULONG CurrentTick = KeTickCount.LowPart;
+    ULONG Summary, Priorities;
+    PLIST_ENTRY ListHead, NextEntry, Entry;
     PKTHREAD Thread;
 
-    /* Lock the dispatcher and PRCB */
-    OldIrql = KiAcquireDispatcherLock();
-    KiAcquirePrcbLock(Prcb);
-    /* Check if there's any thread that need help */
-    Summary = Prcb->ReadySummary & ((1 << THREAD_BOOST_PRIORITY) - 2);
-    if (Summary)
+    KiLastReadyScan[Prcb->Number] = CurrentTick;
+
+    /* Exclude the zero page priority and priorities >= KI_ANTI_STARVATION_BOOST_PRIORITY */
+    Summary = Prcb->ReadySummary & (PRIORITY_MASK(KI_ANTI_STARVATION_BOOST_PRIORITY) - 2);
+
+    /* Check up to Number threads and boost up to Count of them */
+    while (Summary && Number && Count)
     {
-        /* Start scan loop */
+        /* Find the next nonempty queue at or above Index (or wrap around) */
+        Priorities = Summary & (~0UL << Index);
+        BitScanForward(&Index, Priorities ? Priorities : Summary);
+
+        /* Don't scan this queue again when we wrap around */
+        Summary &= ~PRIORITY_MASK(Index);
+
+        ListHead = &Prcb->DispatcherReadyListHead[Index];
+
+        /* Sanity check */
+        ASSERT(!IsListEmpty(ListHead));
+        NextEntry = ListHead->Flink;
         do
         {
-            /* Normalize the index */
-            if (Index > (THREAD_BOOST_PRIORITY - 1)) Index = 1;
+            /* Select a thread */
+            Thread = CONTAINING_RECORD(NextEntry,
+                                       KTHREAD,
+                                       WaitListEntry);
+            ASSERT(Thread->Priority == Index);
 
-            /* Loop for ready threads */
-            if (Summary & PRIORITY_MASK(Index))
+            /* Go to the next entry */
+            Entry = NextEntry;
+            NextEntry = Entry->Flink;
+            Number--;
+
+            /* Check if the thread has been waiting too long */
+            if (CurrentTick - Thread->WaitTime < READY_WAIT_TICKS)
             {
-                /* Sanity check */
-                ASSERT(!IsListEmpty(&Prcb->DispatcherReadyListHead[Index]));
-
-                /* Update summary and select list */
-                Summary ^= PRIORITY_MASK(Index);
-                ListHead = &Prcb->DispatcherReadyListHead[Index];
-                NextEntry = ListHead->Flink;
-                do
-                {
-                    /* Select a thread */
-                    Thread = CONTAINING_RECORD(NextEntry,
-                                               KTHREAD,
-                                               WaitListEntry);
-                    ASSERT(Thread->Priority == Index);
-
-                    /* Check if the thread has been waiting too long */
-                    if (WaitLimit >= Thread->WaitTime)
-                    {
-                        /* Remove the thread from the queue */
-                        NextEntry = NextEntry->Blink;
-                        ASSERT((Prcb->ReadySummary & PRIORITY_MASK(Index)));
-                        if (RemoveEntryList(NextEntry->Flink))
-                        {
-                            /* The list is empty now */
-                            Prcb->ReadySummary ^= PRIORITY_MASK(Index);
-                        }
-
-                        /* Verify priority decrement and set the new one */
-                        ASSERT((Thread->PriorityDecrement >= 0) &&
-                               (Thread->PriorityDecrement <=
-                                Thread->Priority));
-                        Thread->PriorityDecrement += (THREAD_BOOST_PRIORITY -
-                                                      Thread->Priority);
-                        ASSERT((Thread->PriorityDecrement >= 0) &&
-                               (Thread->PriorityDecrement <=
-                                THREAD_BOOST_PRIORITY));
-
-                        /* Update priority and insert into ready list */
-                        Thread->Priority = THREAD_BOOST_PRIORITY;
-                        Thread->Quantum = WAIT_QUANTUM_DECREMENT * 4;
-                        KiInsertDeferredReadyList(Thread);
-                        Count --;
-                    }
-
-                    /* Go to the next entry */
-                    NextEntry = NextEntry->Flink;
-                    Number--;
-                } while((NextEntry != ListHead) && (Number) && (Count));
+                continue;
             }
 
-            /* Increase index */
-            Index++;
-        } while ((Summary) && (Number) && (Count));
-    }
+            /* Never wait for the thread lock with the PRCB locked */
+            if (!KiTryToAcquireThreadLock(Thread))
+            {
+                continue;
+            }
 
-    /* Release the locks and dispatcher */
-    KiReleasePrcbLock(Prcb);
-    KiReleaseDispatcherLock(OldIrql);
+            /* Remove the thread from the queue */
+            if (RemoveEntryList(Entry))
+            {
+                /* The list is empty now */
+                Prcb->ReadySummary &= ~PRIORITY_MASK(Index);
+            }
+
+            /* Verify priority decrement and set the new one */
+            ASSERT((Thread->PriorityDecrement >= 0) &&
+                   (Thread->PriorityDecrement <= Thread->Priority));
+            Thread->PriorityDecrement += KI_ANTI_STARVATION_BOOST_PRIORITY - Thread->Priority;
+
+            /* Update priority and insert into ready list */
+            Thread->Priority = KI_ANTI_STARVATION_BOOST_PRIORITY;
+            Thread->Quantum = WAIT_QUANTUM_DECREMENT * 4;
+            KiInsertDeferredReadyList(Thread);
+            KiReleaseThreadLock(Thread);
+            Count--;
+        } while ((NextEntry != ListHead) && Number && Count);
+
+        Index++;
+    }
 
     /* Update the queue index for next time */
     if ((Count) && (Number))
@@ -123,20 +116,12 @@ KiScanReadyQueues(IN PKDPC Dpc,
         /* Set the index we're in now */
         Prcb->QueueIndex = Index;
     }
-
-    /* Increment the CPU number for next time and normalize to CPU count */
-    ScanIndex++;
-    if (ScanIndex == KeNumberProcessors) ScanIndex = 0;
-
-    /* Return the index */
-    *ScanLast = ScanIndex;
 }
 
 VOID
 NTAPI
 KeBalanceSetManager(IN PVOID Context)
 {
-    KDPC ScanDpc;
     KTIMER PeriodTimer;
     LARGE_INTEGER DueTime;
     KWAIT_BLOCK WaitBlockArray[1];
@@ -146,13 +131,10 @@ KeBalanceSetManager(IN PVOID Context)
     /* Set us at a low real-time priority level */
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
 
-    /* Setup the timer and scanner DPC */
-    KeInitializeTimerEx(&PeriodTimer, SynchronizationTimer);
-    KeInitializeDpc(&ScanDpc, KiScanReadyQueues, &KiReadyScanLast);
-
     /* Setup the periodic timer */
+    KeInitializeTimerEx(&PeriodTimer, SynchronizationTimer);
     DueTime.QuadPart = -1 * 10 * 1000 * 1000;
-    KeSetTimerEx(&PeriodTimer, DueTime, 1000, &ScanDpc);
+    KeSetTimerEx(&PeriodTimer, DueTime, 1000, NULL);
 
     /* Setup the wait objects */
     WaitObjects[0] = &PeriodTimer;

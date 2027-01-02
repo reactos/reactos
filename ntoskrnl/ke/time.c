@@ -232,8 +232,9 @@ KeUpdateRunTime(IN PKTRAP_FRAME TrapFrame,
     /* Decrement the thread quantum */
     Thread->Quantum -= CLOCK_QUANTUM_DECREMENT;
 
-    /* Check if the time expired */
-    if ((Thread->Quantum <= 0) && (Thread != Prcb->IdleThread))
+    /* Check if the quantum expired or a ready queue scan is due */
+    if (Thread != Prcb->IdleThread &&
+        (Thread->Quantum <= 0 || KiReadyScanDue(Prcb)))
     {
         /* Schedule a quantum end */
         Prcb->QuantumEnd = 1;

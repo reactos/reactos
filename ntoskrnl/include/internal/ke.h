@@ -151,6 +151,8 @@ extern ULONG KeTimeIncrement;
 extern ULONG KeTimeAdjustment;
 extern BOOLEAN KiTimeAdjustmentEnabled;
 extern LONG KiTickOffset;
+extern ULONG KiReadyScanInterval;
+extern ULONG KiLastReadyScan[MAXIMUM_PROCESSORS];
 extern ULONG KiFreezeFlag;
 extern ULONG KiDPCTimeout;
 extern PGDI_BATCHFLUSH_ROUTINE KeGdiFlushUserBatch;
@@ -161,6 +163,8 @@ extern VOID __cdecl KiInterruptTemplate(VOID);
 /* MACROS *************************************************************************/
 
 #define KE_DEFAULT_THREAD_QUANTUM (2 * CLOCK_QUANTUM_DECREMENT)
+
+#define KI_ANTI_STARVATION_BOOST_PRIORITY (LOW_REALTIME_PRIORITY - 1)
 
 #define PRIORITY_MASK(Priority) (1UL << (Priority))
 
@@ -224,6 +228,10 @@ KeBoostPriorityThread(
 VOID
 NTAPI
 KeBalanceSetManager(IN PVOID Context);
+
+_Requires_lock_held_(Prcb->PrcbLock)
+VOID
+KiScanReadyQueues(_Inout_ PKPRCB Prcb);
 
 VOID
 NTAPI

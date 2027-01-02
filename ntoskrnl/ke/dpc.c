@@ -476,6 +476,7 @@ KiQuantumEnd(VOID)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
     PKTHREAD NextThread, Thread = Prcb->CurrentThread;
+    KWAIT_REASON WaitReason = WrDispatchInt;
 
     /* Check if a DPC Event was requested to be signaled */
     if (InterlockedExchange(&Prcb->DpcSetEventRequest, 0))
@@ -492,6 +493,8 @@ KiQuantumEnd(VOID)
     /* Check if Quantum expired */
     if (Thread->Quantum <= 0)
     {
+        WaitReason = WrQuantumEnd;
+
         /* Check if we're real-time and with quantums disabled */
         if ((Thread->Priority >= LOW_REALTIME_PRIORITY) &&
             (Thread->ApcState.Process->DisableQuantum))
@@ -530,6 +533,21 @@ KiQuantumEnd(VOID)
     /* Release the thread lock */
     KiReleaseThreadLock(Thread);
 
+    /* Recheck the ready summary under the PRCB lock */
+    if (KiReadyScanDue(Prcb))
+    {
+        KiScanReadyQueues(Prcb);
+#ifdef CONFIG_SMP
+        if (Prcb->DeferredReadyListHead.Next)
+        {
+            /* We need to release the PRCB lock here since KiDeferredReadyThread may acquire it again */
+            KiReleasePrcbLock(Prcb);
+            KiProcessDeferredReadyList(Prcb);
+            KiAcquirePrcbLock(Prcb);
+        }
+#endif
+    }
+
     /* Check if there's no thread scheduled */
     if (!Prcb->NextThread)
     {
@@ -549,9 +567,9 @@ KiQuantumEnd(VOID)
     Prcb->NextThread = NULL;
     Prcb->CurrentThread = NextThread;
 
-    /* Set thread to running and the switch reason to Quantum End */
+    /* Set the new thread to running and save the switch reason */
     NextThread->State = Running;
-    Thread->WaitReason = WrQuantumEnd;
+    Thread->WaitReason = WaitReason;
 
     /* Queue it on the ready lists */
     KxQueueReadyThread(Thread, Prcb);
