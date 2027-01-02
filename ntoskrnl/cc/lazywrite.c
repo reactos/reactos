@@ -118,7 +118,7 @@ CcWriteBehind(VOID)
 {
     ULONG Target, Count;
 
-    Target = CcTotalDirtyPages / 8;
+    Target = ROUND_UP(CcTotalDirtyPages, 8) / 8;
     if (Target != 0)
     {
         /* Flush! */
@@ -166,8 +166,8 @@ CcLazyWriteScan(VOID)
     }
     KeReleaseQueuedSpinLock(LockQueueMasterLock, OldIrql);
 
-    /* Our target is one-eighth of the dirty pages */
-    Target = CcTotalDirtyPages / 8;
+    /* Our target is one-eighth of the dirty pages, rounded up */
+    Target = ROUND_UP(CcTotalDirtyPages, 8) / 8;
     if (Target != 0)
     {
         /* There is stuff to flush, schedule a write-behind operation */
@@ -200,9 +200,17 @@ CcLazyWriteScan(VOID)
     }
     else
     {
-        /* We're no longer active */
         OldIrql = KeAcquireQueuedSpinLock(LockQueueMasterLock);
-        LazyWriter.ScanActive = FALSE;
+        if (CcTotalDirtyPages != 0)
+        {
+            /* One pass only writes part of them, come back for the rest */
+            CcScheduleLazyWriteScan(FALSE);
+        }
+        else
+        {
+            /* We're no longer active */
+            LazyWriter.ScanActive = FALSE;
+        }
         KeReleaseQueuedSpinLock(LockQueueMasterLock, OldIrql);
     }
 }
