@@ -442,6 +442,30 @@ SatisfyPacketRecvRequest( PAFD_FCB FCB, PIRP Irp,
     return Status;
 }
 
+/* Called with the socket locked. The queue limit can change during a receive. */
+NTSTATUS
+RefillDatagramBuffer(PAFD_FCB FCB)
+{
+    NTSTATUS Status;
+
+    if (!FCB->Recv.Window || !FCB->AddressFile.Object ||
+        FCB->ReceiveIrp.InFlightRequest || FCB->TdiReceiveClosed ||
+        FCB->SharedData.State == SOCKET_STATE_CLOSED || FCB->Recv.Content >= FCB->Recv.Size)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Status = TdiReceiveDatagram(&FCB->ReceiveIrp.InFlightRequest,
+                                FCB->AddressFile.Object,
+                                0,
+                                FCB->Recv.Window,
+                                FCB->MaxDatagramSize ? FCB->MaxDatagramSize : FCB->Recv.Size,
+                                FCB->AddressFrom,
+                                PacketSocketRecvComplete,
+                                FCB);
+    return Status == STATUS_PENDING ? STATUS_SUCCESS : Status;
+}
+
 NTSTATUS NTAPI
 AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
                            PIO_STACK_LOCATION IrpSp, BOOLEAN Short) {
@@ -512,6 +536,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             else
                 FCB->PollState &= ~AFD_EVENT_RECEIVE;
 
+            RefillDatagramBuffer(FCB);
             UnlockBuffers(RecvReq->BufferArray, RecvReq->BufferCount, FALSE);
 
             return UnlockAndMaybeComplete(FCB, Status, Irp, Irp->IoStatus.Information);
@@ -577,7 +602,7 @@ PacketSocketRecvComplete(
     PAFD_RECV_INFO RecvReq;
     PAFD_STORED_DATAGRAM DatagramRecv;
     UINT DGSize = Irp->IoStatus.Information + sizeof( AFD_STORED_DATAGRAM );
-    PLIST_ENTRY NextIrpEntry, DatagramRecvEntry;
+    PLIST_ENTRY NextIrpEntry;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -602,14 +627,6 @@ PacketSocketRecvComplete(
             if( NextIrp->MdlAddress ) UnlockRequest( NextIrp, IoGetCurrentIrpStackLocation( NextIrp ) );
             (void)IoSetCancelRoutine(NextIrp, NULL);
             IoCompleteRequest( NextIrp, IO_NETWORK_INCREMENT );
-        }
-
-        /* Free all items on the datagram list */
-        while( !IsListEmpty( &FCB->DatagramList ) ) {
-               DatagramRecvEntry = RemoveHeadList(&FCB->DatagramList);
-               DatagramRecv = CONTAINING_RECORD(DatagramRecvEntry, AFD_STORED_DATAGRAM, ListEntry);
-               ExFreePoolWithTag(DatagramRecv->Address, TAG_AFD_TRANSPORT_ADDRESS);
-               ExFreePoolWithTag(DatagramRecv, TAG_AFD_STORED_DATAGRAM);
         }
 
         SocketStateUnlock( FCB );
@@ -705,19 +722,7 @@ PacketSocketRecvComplete(
     } else
         FCB->PollState &= ~AFD_EVENT_RECEIVE;
 
-    if( NT_SUCCESS(Irp->IoStatus.Status) && FCB->Recv.Content < FCB->Recv.Size ) {
-        /* Now relaunch the datagram request */
-        Status = TdiReceiveDatagram
-            ( &FCB->ReceiveIrp.InFlightRequest,
-              FCB->AddressFile.Object,
-              0,
-              FCB->Recv.Window,
-              FCB->Recv.Size,
-              FCB->AddressFrom,
-              PacketSocketRecvComplete,
-              FCB );
-    }
-
+    RefillDatagramBuffer(FCB);
     SocketStateUnlock( FCB );
 
     return STATUS_SUCCESS;
@@ -792,6 +797,7 @@ AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         else
             FCB->PollState &= ~AFD_EVENT_RECEIVE;
 
+        RefillDatagramBuffer(FCB);
         UnlockBuffers(RecvReq->BufferArray, RecvReq->BufferCount, TRUE);
 
         return UnlockAndMaybeComplete(FCB, Status, Irp, Irp->IoStatus.Information);

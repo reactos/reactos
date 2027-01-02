@@ -35,35 +35,38 @@ NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType ) {
 
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
     {
-        if (!FCB->Recv.Size)
+        /* A datagram must fit even when the queue limit is smaller. */
+        if (!(FCB->Flags & AFD_ENDPOINT_RAW))
         {
-            Status = TdiQueryMaxDatagramLength(FCB->AddressFile.Object,
-                                               &FCB->Recv.Size);
+            Status = TdiQueryMaxDatagramLength(FCB->AddressFile.Object, &FCB->MaxDatagramSize);
+            if (NT_SUCCESS(Status) && !FCB->MaxDatagramSize)
+                Status = STATUS_INVALID_BUFFER_SIZE;
         }
 
         if (NT_SUCCESS(Status) && !FCB->Recv.Window)
         {
-            FCB->Recv.Window = ExAllocatePoolWithTag(PagedPool,
-                                                     FCB->Recv.Size,
-                                                     TAG_AFD_DATA_BUFFER);
-
+            UINT Length = FCB->MaxDatagramSize ? FCB->MaxDatagramSize : FCB->Recv.Size;
+            FCB->Recv.Window = ExAllocatePoolWithTag(PagedPool, Length, TAG_AFD_DATA_BUFFER);
             if (!FCB->Recv.Window)
                 Status = STATUS_NO_MEMORY;
         }
 
-        if (NT_SUCCESS(Status) && FCB->Recv.Content < FCB->Recv.Size)
-        {
-            Status = TdiReceiveDatagram(&FCB->ReceiveIrp.InFlightRequest,
-                                        FCB->AddressFile.Object,
-                                        0,
-                                        FCB->Recv.Window,
-                                        FCB->Recv.Size,
-                                        FCB->AddressFrom,
-                                        PacketSocketRecvComplete,
-                                        FCB);
+        if (NT_SUCCESS(Status))
+            Status = RefillDatagramBuffer(FCB);
 
-            /* We don't want to wait for this read to complete. */
-            if( Status == STATUS_PENDING ) Status = STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+        {
+            /* No receive was posted. Release the address so bind can be retried. */
+            ObDereferenceObject(FCB->AddressFile.Object);
+            ZwClose(FCB->AddressFile.Handle);
+            FCB->AddressFile.Object = NULL;
+            FCB->AddressFile.Handle = INVALID_HANDLE_VALUE;
+            if (FCB->Recv.Window)
+            {
+                ExFreePoolWithTag(FCB->Recv.Window, TAG_AFD_DATA_BUFFER);
+                FCB->Recv.Window = NULL;
+            }
+            FCB->MaxDatagramSize = 0;
         }
     }
 
@@ -100,12 +103,19 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     FCB->LocalAddress = TaCopyTransportAddress( &BindReq->Address );
 
-    if( FCB->LocalAddress )
-        Status = TdiBuildConnectionInfo( &FCB->AddressFrom,
-                                         FCB->LocalAddress );
+    if (!FCB->LocalAddress)
+        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
 
-    if( NT_SUCCESS(Status) )
-        Status = WarmSocketForBind( FCB, BindReq->ShareType );
+    Status = TdiBuildConnectionInfo(&FCB->AddressFrom, FCB->LocalAddress);
+    if (NT_SUCCESS(Status))
+    {
+        Status = WarmSocketForBind(FCB, BindReq->ShareType);
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
+            FCB->AddressFrom = NULL;
+        }
+    }
     AFD_DbgPrint(MID_TRACE,("FCB->Flags %x\n", FCB->Flags));
 
     if (NT_SUCCESS(Status))

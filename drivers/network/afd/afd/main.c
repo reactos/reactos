@@ -500,6 +500,16 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_PREACCEPT]));
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_DISCONNECT]));
 
+    /* A full datagram queue has no receive IRP to cancel. */
+    while (!IsListEmpty(&FCB->DatagramList))
+    {
+        PLIST_ENTRY Entry = RemoveHeadList(&FCB->DatagramList);
+        PAFD_STORED_DATAGRAM Datagram = CONTAINING_RECORD(Entry, AFD_STORED_DATAGRAM, ListEntry);
+
+        ExFreePoolWithTag(Datagram->Address, TAG_AFD_TRANSPORT_ADDRESS);
+        ExFreePoolWithTag(Datagram, TAG_AFD_STORED_DATAGRAM);
+    }
+
     while (!IsListEmpty(&FCB->PendingConnections))
     {
         QeltEntry = RemoveHeadList(&FCB->PendingConnections);

@@ -204,6 +204,7 @@ typedef struct _AFD_FCB {
     PVOID OnConnectSendBuffer;
     UINT OnConnectSendBufferSize;
     LIST_ENTRY PendingIrpList[MAX_FUNCTIONS];
+    UINT MaxDatagramSize;
     LIST_ENTRY DatagramList;
     LIST_ENTRY PendingConnections;
 } AFD_FCB, *PAFD_FCB;
@@ -322,6 +323,7 @@ IO_COMPLETION_ROUTINE AcceptExReceiveComplete;
 
 IO_COMPLETION_ROUTINE ReceiveComplete;
 
+NTSTATUS RefillDatagramBuffer(PAFD_FCB FCB);
 IO_COMPLETION_ROUTINE PacketSocketRecvComplete;
 
 NTSTATUS NTAPI
