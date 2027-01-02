@@ -4060,6 +4060,8 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     BOOL firstClick = TRUE;
     PWND pWnd;
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    MSG OutsideMsg;
+    HWND hWndOutside = NULL; /* Other queue's window clicked outside the menu */
 
     if (pti != pwnd->head.pti)
     {
@@ -4176,7 +4178,8 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
 
                 case WM_RBUTTONDBLCLK:
                 case WM_RBUTTONDOWN:
-                     if (!(wFlags & TPM_RIGHTBUTTON))
+                     /* Ignore right clicks on the menu itself, but not outside of it */
+                     if (!(wFlags & TPM_RIGHTBUTTON) && pmMouse)
                      {
                         if ( msg.message == WM_RBUTTONDBLCLK ) fInsideMenuLoop = FALSE; // Must exit or loop forever!
                         break;
@@ -4197,6 +4200,27 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                     fInsideMenuLoop = fRemove;
                     if (msg.message == WM_RBUTTONDBLCLK)
                         fInsideMenuLoop = FALSE; // Must exit or loop forever
+
+                    /*
+                     * A click outside the menu on a window of another message queue
+                     * would be dropped by co_IntProcessMouseMessage() if it stayed
+                     * in our queue. Take it out and forward it after the capture
+                     * has been released.
+                     */
+                    if (!pmMouse)
+                    {
+                        USHORT HitTest;
+                        PWND pwndHit = co_WinPosWindowFromPoint(NULL, &mt.Pt, &HitTest, FALSE);
+
+                        if (pwndHit && pwndHit->head.pti->MessageQueue != pti->MessageQueue)
+                        {
+                            hWndOutside = UserHMGetHandle(pwndHit);
+                            OutsideMsg = msg;
+                            if (msg.message == WM_LBUTTONDBLCLK) OutsideMsg.message = WM_LBUTTONDOWN;
+                            if (msg.message == WM_RBUTTONDBLCLK) OutsideMsg.message = WM_RBUTTONDOWN;
+                            fRemove = TRUE;
+                        }
+                    }
                     break;
                 }
 
@@ -4355,6 +4379,16 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
     MsqSetStateWindow(pti, MSQ_STATE_MENUOWNER, NULL);
     pti->MessageQueue->QF_flags &= ~QF_CAPTURELOCKED;
     co_UserSetCapture(NULL); /* release the capture */
+
+    if (hWndOutside)
+    {
+        pWnd = ValidateHwndNoErr(hWndOutside);
+        if (pWnd)
+        {
+            OutsideMsg.hwnd = hWndOutside;
+            MsqPostMessage(pWnd->head.pti, &OutsideMsg, TRUE, QS_MOUSEBUTTON, 0, 0);
+        }
+    }
 
     /* If dropdown is still painted and the close box is clicked on
        then the menu will be destroyed as part of the DispatchMessage above.
