@@ -40,6 +40,7 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrLoadDll.c
+    LdrTls.c
     load_notifications.c
     locale.c
     NtAcceptConnectPort.c
@@ -203,6 +204,17 @@ set_module_type(ntdll_apitest win32cui)
 add_delay_importlibs(ntdll_apitest advapi32)
 add_importlibs(ntdll_apitest msvcrt kernel32 ntdll)
 add_dependencies(ntdll_apitest load_notifications empty_dll)
+
+# Helper DLL2
+spec2def(ntdll_apitest_dll2.dll ntdll_apitest_dll2.spec ADD_IMPORTLIB)
+add_library(ntdll_apitest_dll2 SHARED ntdll_apitest_dll2.c)
+set_module_type(ntdll_apitest_dll2 win32dll UNICODE ENTRYPOINT DllMain 12)
+add_importlibs(ntdll_apitest_dll2 msvcrt kernel32 ntdll)
+add_rostests_file(TARGET ntdll_apitest_dll2)
+add_library(ntdll_apitest_dll SHARED ntdll_apitest_dll.c)
+set_module_type(ntdll_apitest_dll win32dll UNICODE ENTRYPOINT DllMain 12)
+add_importlibs(ntdll_apitest_dll ntdll_apitest_dll2 msvcrt kernel32 ntdll)
+add_rostests_file(TARGET ntdll_apitest_dll)
 
 add_rostests_file(TARGET ntdll_apitest)
 add_rostests_file(TARGET ntdll_apitest SUBDIR testdata)

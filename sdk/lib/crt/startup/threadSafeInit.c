@@ -10,7 +10,7 @@
 int _stdcall SwitchToThread(void);
 
 unsigned int _tls_array;
-unsigned int _tls_index;
+extern unsigned int _tls_index; // in tlssup.c
 long _Init_global_epoch;
 long _Init_thread_epoch;
 
