@@ -251,6 +251,59 @@ static VOID DoWordBreakProc(EDITWORDBREAKPROC fn)
 #endif
 }
 
+// check WB_LEFT and WB_RIGHT of the word break procedure
+static VOID DoWordBreakPositions(EDITWORDBREAKPROC fn)
+{
+    static const struct
+    {
+        INT line;
+        LPCWSTR text;
+        INT index, left, right;
+    } s_cases[] =
+    {
+        { __LINE__, L"", 0, 0, 0 },
+        // words separated by a space
+        { __LINE__, L"abc def ghi", 0, 0, 4 },
+        { __LINE__, L"abc def ghi", 3, 0, 4 },
+        { __LINE__, L"abc def ghi", 4, 0, 8 },
+        { __LINE__, L"abc def ghi", 5, 4, 8 },
+        { __LINE__, L"abc def ghi", 8, 4, 11 },
+        { __LINE__, L"abc def ghi", 11, 8, 11 },
+        // path
+        { __LINE__, L"C:\\Program Files\\ReactOS", 0, 0, 3 },
+        { __LINE__, L"C:\\Program Files\\ReactOS", 3, 0, 11 },
+        { __LINE__, L"C:\\Program Files\\ReactOS", 4, 3, 11 },
+        { __LINE__, L"C:\\Program Files\\ReactOS", 11, 3, 17 },
+        { __LINE__, L"C:\\Program Files\\ReactOS", 17, 11, 24 },
+        { __LINE__, L"C:\\Program Files\\ReactOS", 24, 17, 24 },
+        // consecutive delimiters
+        { __LINE__, L"a  b", 1, 0, 3 },
+        { __LINE__, L"a  b", 2, 0, 3 },
+        { __LINE__, L"a  b", 3, 0, 4 },
+        { __LINE__, L"a  b", 4, 3, 4 },
+        // leading delimiters
+        { __LINE__, L"\\\\server", 0, 0, 2 },
+        { __LINE__, L"\\\\server", 2, 0, 8 },
+        { __LINE__, L"\\\\server", 3, 2, 8 },
+        { __LINE__, L"\\\\server", 8, 2, 8 },
+    };
+
+    for (UINT i = 0; i < _countof(s_cases); ++i)
+    {
+        WCHAR szText[64];
+        StringCchCopyW(szText, _countof(szText), s_cases[i].text);
+        INT cch = lstrlenW(szText), index = s_cases[i].index;
+
+        INT ret = fn(szText, index, cch, WB_LEFT);
+        ok(ret == s_cases[i].left, "Line %d: WB_LEFT was %d, expected %d\n",
+           s_cases[i].line, ret, s_cases[i].left);
+
+        ret = fn(szText, index, cch, WB_RIGHT);
+        ok(ret == s_cases[i].right, "Line %d: WB_RIGHT was %d, expected %d\n",
+           s_cases[i].line, ret, s_cases[i].right);
+    }
+}
+
 // the testcase A
 static VOID
 DoTestCaseA(INT x, INT y, INT cx, INT cy, LPCWSTR pszInput,
@@ -345,9 +398,14 @@ DoTestCaseA(INT x, INT y, INT cx, INT cy, LPCWSTR pszInput,
         ok(fn1 != fn2, "fn1 == fn2\n");
         ok(fn2 != NULL, "fn2 was NULL\n");
         if (fn2)
+        {
             DoWordBreakProc(fn2);
+            DoWordBreakPositions(fn2);
+        }
         else
+        {
             skip("fn2 == NULL\n");
+        }
     }
 
     // take care of the message queue
