@@ -53,6 +53,7 @@ BOOLEAN KiFastCallCopyDoneOnce;
 
 /* Flush data */
 volatile LONG KiTbFlushTimeStamp;
+extern KSPIN_LOCK KiReverseStallIpiLock;
 
 /* FX area alignment size */
 #define FXSAVE_ALIGN 15
@@ -869,6 +870,39 @@ KiSaveProcessorState(IN PKTRAP_FRAME TrapFrame,
     KiSaveProcessorControlState(&Prcb->ProcessorState);
 }
 
+VOID
+NTAPI
+KiRestoreProcessorState(
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _Out_ PKEXCEPTION_FRAME ExceptionFrame)
+{
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    KPROCESSOR_MODE PreviousMode;
+
+    /* x86 has no exception frame, everything lives in the trap frame */
+    UNREFERENCED_PARAMETER(ExceptionFrame);
+
+    /* Restoring a user frame as kernel mode would strip the RPL from its selectors */
+    if (KiUserTrap(TrapFrame) || (TrapFrame->EFlags & EFLAGS_V86_MASK))
+        PreviousMode = UserMode;
+    else
+        PreviousMode = KernelMode;
+
+    //
+    // Restore full context, flags must match KiSaveProcessorState
+    //
+    KeContextToTrapFrame(&Prcb->ProcessorState.ContextFrame,
+                         NULL,
+                         TrapFrame,
+                         CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS,
+                         PreviousMode);
+
+    //
+    // Restore control registers
+    //
+    KiRestoreProcessorControlState(&Prcb->ProcessorState);
+}
+
 CODE_SEG("INIT")
 BOOLEAN
 NTAPI
@@ -1289,14 +1323,21 @@ KeFlushEntireTb(IN BOOLEAN Invalid,
     KIRQL OldIrql;
 #ifdef CONFIG_SMP
     KAFFINITY TargetAffinity;
-    PKPRCB Prcb = KeGetCurrentPrcb();
+    PKPRCB Prcb;
 #endif
 
     /* Raise the IRQL for the TB Flush */
     OldIrql = KeRaiseIrqlToSynchLevel();
 
 #ifdef CONFIG_SMP
-    /* FIXME: Use KiTbFlushTimeStamp to synchronize TB flush */
+    /* The thread can no longer migrate, so the PRCB is stable now */
+    Prcb = KeGetCurrentPrcb();
+
+    /* All IPI packets are serialized by the same lock */
+    KeAcquireSpinLockAtDpcLevel(&KiReverseStallIpiLock);
+
+    /* An odd flush stamp means a flush is in progress */
+    InterlockedIncrement(&KiTbFlushTimeStamp);
 
     /* Get the current processor affinity, and exclude ourselves */
     TargetAffinity = KeActiveProcessors;
@@ -1324,13 +1365,23 @@ KeFlushEntireTb(IN BOOLEAN Invalid,
         /* Sanity check */
         ASSERT(Prcb == KeGetCurrentPrcb());
 
-        /* FIXME: TODO */
-        ASSERTMSG("Not yet implemented\n", FALSE);
+        /* Targets clear their bit once they have taken the packet */
+        while (Prcb->TargetSet != 0)
+        {
+            YieldProcessor();
+            KeMemoryBarrier();
+        }
     }
 #endif
 
-    /* Update the flush stamp and return to original IRQL */
+    /* Update the flush stamp */
     InterlockedExchangeAdd(&KiTbFlushTimeStamp, 1);
+
+#ifdef CONFIG_SMP
+    KeReleaseSpinLockFromDpcLevel(&KiReverseStallIpiLock);
+#endif
+
+    /* Return to original IRQL */
     KeLowerIrql(OldIrql);
 }
 

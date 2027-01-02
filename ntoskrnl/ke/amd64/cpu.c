@@ -466,7 +466,7 @@ KiSaveProcessorState(
 VOID
 NTAPI
 KiRestoreProcessorState(
-    _Out_ PKTRAP_FRAME TrapFrame,
+    _Inout_ PKTRAP_FRAME TrapFrame,
     _Out_ PKEXCEPTION_FRAME ExceptionFrame)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
