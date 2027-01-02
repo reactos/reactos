@@ -273,7 +273,8 @@ EditWordBreakProcW(LPWSTR lpch, INT index, INT count, INT code)
         {
             if (index)
                 --index;
-            while (index && !IsWordBreak(lpch[index]))
+            // go back to the start of a word (a non-break that follows a break)
+            while (index && !(IsWordBreak(lpch[index - 1]) && !IsWordBreak(lpch[index])))
                 --index;
             return index;
         }
@@ -281,9 +282,13 @@ EditWordBreakProcW(LPWSTR lpch, INT index, INT count, INT code)
         {
             if (!count)
                 break;
-            while (index < count && lpch[index] && !IsWordBreak(lpch[index]))
+            // go forward to the start of the next word, or to the end
+            while (index + 1 < count &&
+                   !(IsWordBreak(lpch[index]) && !IsWordBreak(lpch[index + 1])))
+            {
                 ++index;
-            return index;
+            }
+            return (index < count) ? index + 1 : count;
         }
     }
     return 0;
