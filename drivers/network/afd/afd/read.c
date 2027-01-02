@@ -432,7 +432,7 @@ SatisfyPacketRecvRequest( PAFD_FCB FCB, PIRP Irp,
 
     if (!(RecvReq->TdiFlags & TDI_RECEIVE_PEEK))
     {
-        FCB->Recv.Content -= DatagramRecv->Len;
+        FCB->Recv.Content -= DatagramRecv->Len ? DatagramRecv->Len : 1;
         ExFreePoolWithTag(DatagramRecv->Address, TAG_AFD_TRANSPORT_ADDRESS);
         ExFreePoolWithTag(DatagramRecv, TAG_AFD_STORED_DATAGRAM);
     }
@@ -655,7 +655,8 @@ PacketSocketRecvComplete(
         SocketStateUnlock( FCB );
         return Status;
     } else {
-        FCB->Recv.Content += DatagramRecv->Len;
+        /* FIONREAD counts an empty datagram as one byte until it is consumed. */
+        FCB->Recv.Content += DatagramRecv->Len ? DatagramRecv->Len : 1;
         InsertTailList( &FCB->DatagramList, &DatagramRecv->ListEntry );
     }
 
