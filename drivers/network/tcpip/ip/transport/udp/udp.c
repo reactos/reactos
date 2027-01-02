@@ -158,7 +158,6 @@ NTSTATUS BuildUDPPacket(
  * @return
  * TRUE if the address is a broadcast address, FALSE otherwise.
  */
-static
 BOOLEAN
 UDPIsBroadcastAddress(
     _In_ PIP_ADDRESS Address)

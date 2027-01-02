@@ -50,6 +50,9 @@ NTSTATUS UDPSendDatagram(
     ULONG DataSize,
     PULONG DataUsed );
 
+BOOLEAN UDPIsBroadcastAddress(
+    _In_ PIP_ADDRESS Address);
+
 VOID UDPReceive(
     PIP_INTERFACE Interface,
     PIP_PACKET IPPacket);
