@@ -591,7 +591,8 @@ SeCaptureSecurityDescriptor(
  * about the security descriptor has been queried.
  * STATUS_BUFFER_TOO_SMALL is returned if the buffer size
  * is too small to contain the queried info about the
- * security descriptor.
+ * security descriptor. If accessing one of the buffers raises
+ * an exception, its code is returned.
  */
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
@@ -615,127 +616,141 @@ SeQuerySecurityDescriptorInfo(
     SECURITY_DESCRIPTOR_CONTROL Control = 0;
     ULONG_PTR Current;
     ULONG SdLength;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
     RelSD = (PISECURITY_DESCRIPTOR_RELATIVE)SecurityDescriptor;
 
-    if (*ObjectsSecurityDescriptor == NULL)
+    /* The caller may pass user-mode buffers */
+    _SEH2_TRY
     {
-        if (*Length < sizeof(SECURITY_DESCRIPTOR_RELATIVE))
+        if (*ObjectsSecurityDescriptor == NULL)
         {
+            if (*Length < sizeof(SECURITY_DESCRIPTOR_RELATIVE))
+            {
+                *Length = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+                Status = STATUS_BUFFER_TOO_SMALL;
+                _SEH2_LEAVE;
+            }
+
             *Length = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
-            return STATUS_BUFFER_TOO_SMALL;
+            RtlCreateSecurityDescriptorRelative(RelSD,
+                                                SECURITY_DESCRIPTOR_REVISION);
+            Status = STATUS_SUCCESS;
+            _SEH2_LEAVE;
         }
 
-        *Length = sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+        ObjectSd = *ObjectsSecurityDescriptor;
+
+        /* Calculate the required security descriptor length */
+        Control = SE_SELF_RELATIVE;
+        if (*SecurityInformation & OWNER_SECURITY_INFORMATION)
+        {
+            Owner = SepGetOwnerFromDescriptor(ObjectSd);
+            if (Owner != NULL)
+            {
+                OwnerLength = ROUND_UP(RtlLengthSid(Owner), 4);
+                Control |= (ObjectSd->Control & SE_OWNER_DEFAULTED);
+            }
+        }
+
+        if (*SecurityInformation & GROUP_SECURITY_INFORMATION)
+        {
+            Group = SepGetGroupFromDescriptor(ObjectSd);
+            if (Group != NULL)
+            {
+                GroupLength = ROUND_UP(RtlLengthSid(Group), 4);
+                Control |= (ObjectSd->Control & SE_GROUP_DEFAULTED);
+            }
+        }
+
+        if ((*SecurityInformation & DACL_SECURITY_INFORMATION) &&
+            (ObjectSd->Control & SE_DACL_PRESENT))
+        {
+            Dacl = SepGetDaclFromDescriptor(ObjectSd);
+            if (Dacl != NULL)
+            {
+                DaclLength = ROUND_UP((ULONG)Dacl->AclSize, 4);
+            }
+
+            Control |= (ObjectSd->Control & (SE_DACL_DEFAULTED | SE_DACL_PRESENT));
+        }
+
+        if ((*SecurityInformation & SACL_SECURITY_INFORMATION) &&
+            (ObjectSd->Control & SE_SACL_PRESENT))
+        {
+            Sacl = SepGetSaclFromDescriptor(ObjectSd);
+            if (Sacl != NULL)
+            {
+                SaclLength = ROUND_UP(Sacl->AclSize, 4);
+            }
+
+            Control |= (ObjectSd->Control & (SE_SACL_DEFAULTED | SE_SACL_PRESENT));
+        }
+
+        SdLength = OwnerLength + GroupLength + DaclLength +
+        SaclLength + sizeof(SECURITY_DESCRIPTOR_RELATIVE);
+        if (*Length < SdLength)
+        {
+            *Length = SdLength;
+            Status = STATUS_BUFFER_TOO_SMALL;
+            _SEH2_LEAVE;
+        }
+
+        /* Build the new security descrtiptor */
         RtlCreateSecurityDescriptorRelative(RelSD,
                                             SECURITY_DESCRIPTOR_REVISION);
-        return STATUS_SUCCESS;
-    }
+        RelSD->Control = Control;
 
-    ObjectSd = *ObjectsSecurityDescriptor;
+        Current = (ULONG_PTR)(RelSD + 1);
 
-    /* Calculate the required security descriptor length */
-    Control = SE_SELF_RELATIVE;
-    if (*SecurityInformation & OWNER_SECURITY_INFORMATION)
-    {
-        Owner = SepGetOwnerFromDescriptor(ObjectSd);
-        if (Owner != NULL)
+        if (OwnerLength != 0)
         {
-            OwnerLength = ROUND_UP(RtlLengthSid(Owner), 4);
-            Control |= (ObjectSd->Control & SE_OWNER_DEFAULTED);
-        }
-    }
-
-    if (*SecurityInformation & GROUP_SECURITY_INFORMATION)
-    {
-        Group = SepGetGroupFromDescriptor(ObjectSd);
-        if (Group != NULL)
-        {
-            GroupLength = ROUND_UP(RtlLengthSid(Group), 4);
-            Control |= (ObjectSd->Control & SE_GROUP_DEFAULTED);
-        }
-    }
-
-    if ((*SecurityInformation & DACL_SECURITY_INFORMATION) &&
-        (ObjectSd->Control & SE_DACL_PRESENT))
-    {
-        Dacl = SepGetDaclFromDescriptor(ObjectSd);
-        if (Dacl != NULL)
-        {
-            DaclLength = ROUND_UP((ULONG)Dacl->AclSize, 4);
+            RtlCopyMemory((PVOID)Current,
+                          Owner,
+                          OwnerLength);
+            RelSD->Owner = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
+            Current += OwnerLength;
         }
 
-        Control |= (ObjectSd->Control & (SE_DACL_DEFAULTED | SE_DACL_PRESENT));
-    }
-
-    if ((*SecurityInformation & SACL_SECURITY_INFORMATION) &&
-        (ObjectSd->Control & SE_SACL_PRESENT))
-    {
-        Sacl = SepGetSaclFromDescriptor(ObjectSd);
-        if (Sacl != NULL)
+        if (GroupLength != 0)
         {
-            SaclLength = ROUND_UP(Sacl->AclSize, 4);
+            RtlCopyMemory((PVOID)Current,
+                          Group,
+                          GroupLength);
+            RelSD->Group = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
+            Current += GroupLength;
         }
 
-        Control |= (ObjectSd->Control & (SE_SACL_DEFAULTED | SE_SACL_PRESENT));
-    }
+        if (DaclLength != 0)
+        {
+            RtlCopyMemory((PVOID)Current,
+                          Dacl,
+                          DaclLength);
+            RelSD->Dacl = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
+            Current += DaclLength;
+        }
 
-    SdLength = OwnerLength + GroupLength + DaclLength +
-    SaclLength + sizeof(SECURITY_DESCRIPTOR_RELATIVE);
-    if (*Length < SdLength)
-    {
+        if (SaclLength != 0)
+        {
+            RtlCopyMemory((PVOID)Current,
+                          Sacl,
+                          SaclLength);
+            RelSD->Sacl = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
+            Current += SaclLength;
+        }
+
         *Length = SdLength;
-        return STATUS_BUFFER_TOO_SMALL;
+        Status = STATUS_SUCCESS;
     }
-
-    /* Build the new security descrtiptor */
-    RtlCreateSecurityDescriptorRelative(RelSD,
-                                        SECURITY_DESCRIPTOR_REVISION);
-    RelSD->Control = Control;
-
-    Current = (ULONG_PTR)(RelSD + 1);
-
-    if (OwnerLength != 0)
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        RtlCopyMemory((PVOID)Current,
-                      Owner,
-                      OwnerLength);
-        RelSD->Owner = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
-        Current += OwnerLength;
+        Status = _SEH2_GetExceptionCode();
     }
+    _SEH2_END;
 
-    if (GroupLength != 0)
-    {
-        RtlCopyMemory((PVOID)Current,
-                      Group,
-                      GroupLength);
-        RelSD->Group = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
-        Current += GroupLength;
-    }
-
-    if (DaclLength != 0)
-    {
-        RtlCopyMemory((PVOID)Current,
-                      Dacl,
-                      DaclLength);
-        RelSD->Dacl = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
-        Current += DaclLength;
-    }
-
-    if (SaclLength != 0)
-    {
-        RtlCopyMemory((PVOID)Current,
-                      Sacl,
-                      SaclLength);
-        RelSD->Sacl = (ULONG)(Current - (ULONG_PTR)SecurityDescriptor);
-        Current += SaclLength;
-    }
-
-    *Length = SdLength;
-
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /**

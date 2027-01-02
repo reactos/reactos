@@ -305,6 +305,7 @@ ObpDeleteNameCheck(IN PVOID Object)
     POBJECT_HEADER_NAME_INFO ObjectNameInfo;
     POBJECT_TYPE ObjectType;
     PVOID Directory = NULL;
+    PVOID FoundObject;
 
     /* Get object structures */
     ObjectHeader = OBJECT_TO_OBJECT_HEADER(Object);
@@ -326,12 +327,14 @@ ObpDeleteNameCheck(IN PVOID Object)
         ObpAcquireLookupContextLock(&Context, ObjectNameInfo->Directory);
 
         /* Do the lookup */
-        Object = ObpLookupEntryDirectory(ObjectNameInfo->Directory,
-                                         &ObjectNameInfo->Name,
-                                         0,
-                                         FALSE,
-                                         &Context);
-        if (Object)
+        FoundObject = ObpLookupEntryDirectory(ObjectNameInfo->Directory,
+                                              &ObjectNameInfo->Name,
+                                              0,
+                                              FALSE,
+                                              &Context);
+
+        /* The name may have been removed or reused before we locked the directory */
+        if (FoundObject == Object)
         {
             /* Lock the object */
             ObpAcquireObjectLock(ObjectHeader);

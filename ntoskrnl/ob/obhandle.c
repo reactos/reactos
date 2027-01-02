@@ -168,11 +168,16 @@ ObpReferenceProcessObjectByHandle(IN HANDLE Handle,
         /* Get the object header and validate the type*/
         ObjectHeader = ObpGetHandleObject(HandleEntry);
 
-        /* Get the granted access and validate it */
+        /* Get the granted access and translate internal protect-close bit */
         GrantedAccess = HandleEntry->GrantedAccess;
 
         /* Mask out the internal attributes */
-        Attributes = HandleEntry->ObAttributes & OBJ_HANDLE_ATTRIBUTES;
+        Attributes = (ULONG)(HandleEntry->ObAttributes & (OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE));
+        if (GrantedAccess & ObpAccessProtectCloseBit)
+        {
+            Attributes |= OBJ_PROTECT_CLOSE;
+            GrantedAccess &= ~ObpAccessProtectCloseBit;
+        }
 
         /* Fill out the information */
         HandleInformation->HandleAttributes = Attributes;
@@ -239,7 +244,12 @@ ObpEnumFindHandleProcedure(IN PHANDLE_TABLE_ENTRY HandleEntry,
     {
         /* Get the granted access and attributes */
         GrantedAccess = HandleEntry->GrantedAccess;
-        HandleAttributes = HandleEntry->ObAttributes & OBJ_HANDLE_ATTRIBUTES;
+        HandleAttributes = (ULONG)(HandleEntry->ObAttributes & (OBJ_INHERIT | OBJ_AUDIT_OBJECT_CLOSE));
+        if (GrantedAccess & ObpAccessProtectCloseBit)
+        {
+            HandleAttributes |= OBJ_PROTECT_CLOSE;
+            GrantedAccess &= ~ObpAccessProtectCloseBit;
+        }
 
         /* Attempt to match them */
         if ((FindData->HandleInformation->HandleAttributes != HandleAttributes) ||
@@ -504,6 +514,61 @@ ObpValidateAccessMask(IN PACCESS_STATE AccessState)
 
     /* This can't fail */
     return STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+ObpDecrementHandleDataBase(IN POBJECT_HEADER ObjectHeader,
+                           IN PEPROCESS Process)
+{
+    POBJECT_HEADER_HANDLE_INFO HandleInfo;
+    POBJECT_HANDLE_COUNT_ENTRY HandleEntry = NULL;
+    ULONG ProcessHandleCount = 0;
+
+    /* Get the handle info */
+    HandleInfo = OBJECT_HEADER_TO_HANDLE_INFO(ObjectHeader);
+
+    /* Check if there's only a single entry */
+    if (ObjectHeader->Flags & OB_FLAG_SINGLE_PROCESS)
+    {
+        /* It should be us */
+        ASSERT(HandleInfo->SingleEntry.Process == Process);
+        ASSERT(HandleInfo->SingleEntry.HandleCount > 0);
+
+        /* Decrement the handle count */
+        ProcessHandleCount = HandleInfo->SingleEntry.HandleCount--;
+        HandleEntry = &HandleInfo->SingleEntry;
+    }
+    else
+    {
+        /* Otherwise, search the database */
+        POBJECT_HANDLE_COUNT_DATABASE HandleDatabase = HandleInfo->HandleCountDatabase;
+        if (HandleDatabase)
+        {
+            ULONG i = HandleDatabase->CountEntries;
+            HandleEntry = &HandleDatabase->HandleCountEntries[0];
+            while (i)
+            {
+                if ((HandleEntry->HandleCount) &&
+                    (HandleEntry->Process == Process))
+                {
+                    ProcessHandleCount = HandleEntry->HandleCount--;
+                    break;
+                }
+
+                HandleEntry++;
+                i--;
+            }
+        }
+    }
+
+    /* Clear the entry if this was the process's last handle */
+    if ((ProcessHandleCount == 1) && (HandleEntry != NULL))
+    {
+        HandleEntry->Process = NULL;
+        HandleEntry->HandleCount = 0;
+    }
 }
 
 /*++
@@ -801,6 +866,9 @@ ObpCloseHandleTableEntry(IN PHANDLE_TABLE HandleTable,
 * @param OpenReason
 *        <FILLMEIN>.
 *
+* @param Context
+*        Lookup context to release before the name check if the open procedure fails.
+*
 * @return <FILLMEIN>.
 *
 * @remarks None.
@@ -814,11 +882,13 @@ ObpIncrementHandleCount(IN PVOID Object,
                         IN KPROCESSOR_MODE AccessMode,
                         IN ULONG HandleAttributes,
                         IN PEPROCESS Process,
-                        IN OB_OPEN_REASON OpenReason)
+                        IN OB_OPEN_REASON OpenReason,
+                        IN POBP_LOOKUP_CONTEXT Context OPTIONAL)
 {
     POBJECT_HEADER ObjectHeader;
     POBJECT_TYPE ObjectType;
     ULONG ProcessHandleCount;
+    LONG_PTR NewCount;
     NTSTATUS Status;
     PEPROCESS ExclusiveProcess;
     BOOLEAN Exclusive = FALSE, NewObject;
@@ -991,9 +1061,11 @@ ObpIncrementHandleCount(IN PVOID Object,
                                             &ProcessHandleCount);
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
+            /* Roll back the handle count and exclusive process */
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && Exclusive)
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
             goto Quickie;
         }
     }
@@ -1030,10 +1102,27 @@ ObpIncrementHandleCount(IN PVOID Object,
         /* Check if the open procedure failed */
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
-            goto Quickie;
+            /* Re-acquire the object lock and roll back our increments */
+            ObpAcquireObjectLock(ObjectHeader);
+
+            if (ObjectType->TypeInfo.MaintainHandleCount)
+            {
+                ObpDecrementHandleDataBase(ObjectHeader, Process);
+            }
+
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && (ObjectHeader->Flags & OB_FLAG_EXCLUSIVE))
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
+            /* The lookup context may hold the only reference, so take our own */
+            ObReferenceObject(Object);
+            ObpReleaseObjectLock(ObjectHeader);
+
+            /* The name check needs the directory lock, so drop the context first */
+            if (Context) ObpReleaseLookupContext(Context);
+            ObpDeleteNameCheck(Object);
+            ObDereferenceObject(Object);
+            return Status;
         }
     }
 
@@ -1120,6 +1209,7 @@ ObpIncrementUnnamedHandleCount(IN PVOID Object,
     POBJECT_HEADER ObjectHeader;
     POBJECT_TYPE ObjectType;
     ULONG ProcessHandleCount;
+    LONG_PTR NewCount;
     NTSTATUS Status;
     PEPROCESS ExclusiveProcess;
     BOOLEAN Exclusive = FALSE, NewObject;
@@ -1232,9 +1322,11 @@ ObpIncrementUnnamedHandleCount(IN PVOID Object,
                                             &ProcessHandleCount);
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
+            /* Roll back the handle count and exclusive process */
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && Exclusive)
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
             goto Quickie;
         }
     }
@@ -1260,9 +1352,19 @@ ObpIncrementUnnamedHandleCount(IN PVOID Object,
         /* Check if the open procedure failed */
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: This should never happen for now */
-            DPRINT1("Unhandled case\n");
-            ASSERT(FALSE);
+            /* Re-acquire the object lock and roll back our increments */
+            ObpAcquireObjectLock(ObjectHeader);
+            ObjectLocked = TRUE;
+
+            if (ObjectType->TypeInfo.MaintainHandleCount)
+            {
+                ObpDecrementHandleDataBase(ObjectHeader, Process);
+            }
+
+            NewCount = InterlockedDecrementSizeT(&ObjectHeader->HandleCount);
+            if ((NewCount == 0) && (ObjectHeader->Flags & OB_FLAG_EXCLUSIVE))
+                OBJECT_HEADER_TO_QUOTA_INFO(ObjectHeader)->ExclusiveProcess = NULL;
+
             goto Quickie;
         }
     }
@@ -1600,7 +1702,8 @@ ObpCreateHandle(IN OB_OPEN_REASON OpenReason,
                                      AccessMode,
                                      HandleAttributes,
                                      Process,
-                                     OpenReason);
+                                     OpenReason,
+                                     Context);
     if (!NT_SUCCESS(Status))
     {
         /*
@@ -2016,7 +2119,8 @@ ObpDuplicateHandleCallback(IN PEPROCESS Process,
                                          KernelMode,
                                          HandleTableEntry->ObAttributes & OBJ_HANDLE_ATTRIBUTES,
                                          Process,
-                                         ObInheritHandle);
+                                         ObInheritHandle,
+                                         NULL);
         if (!NT_SUCCESS(Status))
         {
             /* Return failure */
@@ -2438,7 +2542,8 @@ ObDuplicateObject(IN PEPROCESS SourceProcess,
                                          PreviousMode,
                                          HandleAttributes,
                                          PsGetCurrentProcess(),
-                                         ObDuplicateHandle);
+                                         ObDuplicateHandle,
+                                         NULL);
     }
 
     /* Check if we were attached */
@@ -2489,14 +2594,13 @@ ObDuplicateObject(IN PEPROCESS SourceProcess,
                                 TargetAccess,
                                 ObjectType);
 
-        /* Deference the object and set failure status */
+        /* Dereference the object and set failure status */
         ObDereferenceObject(SourceObject);
         Status = STATUS_INSUFFICIENT_RESOURCES;
     }
-
-    /* Mark it as a kernel handle if requested */
-    if (KernelHandle)
+    else if (KernelHandle)
     {
+        /* Mark it as a kernel handle if requested */
         NewHandle = ObMarkHandleAsKernelHandle(NewHandle);
     }
 
@@ -3162,15 +3266,6 @@ ObInsertObject(IN PVOID Object,
             /* Return failure code */
             return Status;
         }
-        else
-        {
-            /* Check if this is a symbolic link */
-            if (ObjectType == ObpSymbolicLinkObjectType)
-            {
-                /* Create the internal name */
-                ObpCreateSymbolicLinkName(Object);
-            }
-        }
     }
 
     /* Now check if this object is being created */
@@ -3216,16 +3311,22 @@ ObInsertObject(IN PVOID Object,
         /* Check if anything until now failed */
         if (!NT_SUCCESS(Status))
         {
-            /* Check if the directory was added */
+            /* Check if the object was inserted into a directory */
             if (Context.DirectoryLocked)
             {
-                /* Weird case where we need to do a manual delete */
-                DPRINT1("Unhandled path\n");
-                ASSERT(FALSE);
-            }
+                /* Unlink it while the directory lock is still held exclusively */
+                ObpDeleteEntryDirectory(&Context);
+                ObpReleaseLookupContext(&Context);
 
-            /* Cleanup the lookup */
-            ObpReleaseLookupContext(&Context);
+                /* Drop the directory's name-info and object references */
+                ObpDereferenceNameInfo(ObjectNameInfo);
+                ObDereferenceObject(Object);
+            }
+            else
+            {
+                /* Cleanup the lookup */
+                ObpReleaseLookupContext(&Context);
+            }
 
             /* Remove query reference that we added */
             ObpDereferenceNameInfo(ObjectNameInfo);
@@ -3239,8 +3340,13 @@ ObInsertObject(IN PVOID Object,
             }
 
             /* Return failure code */
-            ASSERT(FALSE);
             return Status;
+        }
+
+        /* If this is a newly created named symbolic link, create its internal name */
+        if (ObjectName && (ObjectType == ObpSymbolicLinkObjectType))
+        {
+            ObpCreateSymbolicLinkName(Object);
         }
     }
 
@@ -3271,6 +3377,10 @@ ObInsertObject(IN PVOID Object,
             *Handle = NULL;
             RealStatus = Status;
         }
+
+        /* Drop the extra reference acquired by ObpParseSymbolicLink on OBJ_OPENIF */
+        if ((InsertObject != Object) && (ObjectType == ObpSymbolicLinkObjectType))
+            ObDereferenceObject(InsertObject);
 
         /* Remove a query reference */
         ObpDereferenceNameInfo(ObjectNameInfo);
@@ -3447,10 +3557,10 @@ NtDuplicateObject(IN HANDLE SourceProcessHandle,
                   IN ULONG HandleAttributes,
                   IN ULONG Options)
 {
-    PEPROCESS SourceProcess, TargetProcess, Target;
-    HANDLE hTarget;
+    PEPROCESS SourceProcess, Target = NULL;
+    HANDLE hTarget = NULL;
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    NTSTATUS Status;
+    _SEH2_VOLATILE NTSTATUS Status;
     OBTRACE(OB_HANDLE_DEBUG,
             "%s - Duplicating handle: %p for %p into %p.\n",
             __FUNCTION__,
@@ -3485,24 +3595,18 @@ NtDuplicateObject(IN HANDLE SourceProcessHandle,
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* Check if got a target handle */
+    /* Check if we got a target process handle */
     if (TargetProcessHandle)
     {
-        /* Now reference the output handle */
+        /* Now reference the target process */
         Status = ObReferenceObjectByHandle(TargetProcessHandle,
                                            PROCESS_DUP_HANDLE,
                                            PsProcessType,
                                            PreviousMode,
-                                           (PVOID*)&TargetProcess,
+                                           (PVOID*)&Target,
                                            NULL);
-        if (NT_SUCCESS(Status))
+        if (!NT_SUCCESS(Status))
         {
-            /* Use this target process */
-            Target = TargetProcess;
-        }
-        else
-        {
-            /* No target process */
             Target = NULL;
         }
     }
@@ -3513,31 +3617,46 @@ NtDuplicateObject(IN HANDLE SourceProcessHandle,
         Target = NULL;
     }
 
-    /* Call the internal routine */
-    Status = ObDuplicateObject(SourceProcess,
-                               SourceHandle,
-                               Target,
-                               &hTarget,
-                               DesiredAccess,
-                               HandleAttributes,
-                               Options,
-                               PreviousMode);
-
-    /* Check if the caller wanted the return handle */
-    if (TargetHandle)
+    if (NT_SUCCESS(Status))
     {
-        /* Protect the write to user mode */
-        _SEH2_TRY
+        /* Call the internal routine */
+        Status = ObDuplicateObject(SourceProcess,
+                                   SourceHandle,
+                                   Target,
+                                   &hTarget,
+                                   DesiredAccess,
+                                   HandleAttributes,
+                                   Options,
+                                   PreviousMode);
+
+        /* Check if the caller wanted the return handle */
+        if (TargetHandle)
         {
-            /* Write the new handle */
-            *TargetHandle = hTarget;
+            /* Protect the write to user mode */
+            _SEH2_TRY
+            {
+                /* Write the new handle */
+                *TargetHandle = hTarget;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                /* Otherwise, get the exception code */
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
         }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            /* Otherwise, get the exception code */
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
+    }
+    else if (Options & DUPLICATE_CLOSE_SOURCE)
+    {
+        /* Close the source handle without overwriting the TargetProcess error */
+        ObDuplicateObject(SourceProcess,
+                          SourceHandle,
+                          NULL,
+                          NULL,
+                          0,
+                          0,
+                          DUPLICATE_CLOSE_SOURCE,
+                          PreviousMode);
     }
 
     /* Dereference the processes */
