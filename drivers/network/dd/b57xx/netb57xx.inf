@@ -1,0 +1,201 @@
+; NETB57XX.INF
+
+[Version]
+Signature  = "$Windows NT$"
+;Signature  = "$ReactOS$"
+LayoutFile = layout.inf
+Class      = Net
+ClassGUID  = {4D36E972-E325-11CE-BFC1-08002BE10318}
+Provider   = %ReactOS%
+DriverVer  = 02/04/2022,1.00
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%BroadcomMfg% = BroadcomMfg
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[BroadcomMfg]
+%B5700%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1644
+%B5701%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1645
+%B5702%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16A6
+%B5702%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1646
+%B5702%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16C6
+%B5703C%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16C7
+%B5703C%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1647
+%B5703C%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16A7
+%B5703S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16C7&SUBSYS_000A14E4
+%B5703S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1647&SUBSYS_000A14E4
+%B5703S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16A7&SUBSYS_000A14E4
+%B5704C%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1648
+%B5704S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16A8
+%B5704S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_16A8
+%B5705%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1653
+%B5705%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1654
+%B5705M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_165D
+%B5705M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_165E
+%B5721%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1659
+%B5751%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1677
+%B5751M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_167D
+%B5752%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1600
+%B5752M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1601
+%B5714C%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1668
+%B5714S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1669
+%B5715C%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1678
+%B5715S%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1679
+%B5722%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_165A
+%B5755%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_167B
+%B5755M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1673
+%B5754%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_167A
+%B5754M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1672
+%B5756M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1674
+%B5757%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1670
+%B5786%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_169A
+%B5787%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_169B
+%B5787M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1693
+%B5784M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1698
+%B5764M%=B57XX.Inst.ndi,PCI\VEN_14E4&DEV_1684
+
+;----------------------------- B57XX DRIVER -----------------------------
+
+[B57XX.Inst.ndi.NT]
+Characteristics=0x84
+BusType=5
+CopyFiles=B57XX.Inst.CopyFiles
+AddReg=B57XX.Inst.AddReg
+
+[B57XX.Inst.CopyFiles]
+b57xx.sys
+
+[B57XX.Inst.ndi.NT.Services]
+AddService = b57xx, 0x00000002, B57XX.Inst.AddService, B57XX.Inst.AddEventLog
+
+[B57XX.Inst.AddService]
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\b57xx.sys
+LoadOrderGroup = NDIS
+
+[B57XX.Inst.AddEventLog]
+AddReg = B57XX.Inst.AddEventLog.AddReg
+
+[B57XX.Inst.AddReg]
+HKR,Ndi, Service, 0, "b57xx"
+HKR,Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR,Ndi\Interfaces, LowerRange, 0, "ethernet"
+
+HKR,Ndi\params\NetworkAddress, ParamDesc, 0, %NA%
+HKR,Ndi\params\NetworkAddress, type,      0, "edit"
+HKR,Ndi\params\NetworkAddress, LimitText, 0, "12"
+HKR,Ndi\params\NetworkAddress, UpperCase, 0, "1"
+HKR,Ndi\params\NetworkAddress, default,   0, " "
+HKR,Ndi\params\NetworkAddress, optional,  0, "1"
+
+HKR,Ndi\params\*PriorityVLANTag,      ParamDesc, 0, %PVT%
+HKR,Ndi\params\*PriorityVLANTag,      type,      0, "enum"
+HKR,Ndi\params\*PriorityVLANTag,      default,   0, "3"
+HKR,Ndi\params\*PriorityVLANTag\enum, "0",       0, "%No%"
+HKR,Ndi\params\*PriorityVLANTag\enum, "1",       0, "%PP%"
+HKR,Ndi\params\*PriorityVLANTag\enum, "2",       0, "%VT%"
+HKR,Ndi\params\*PriorityVLANTag\enum, "3",       0, "%PVT%"
+
+HKR,Ndi\params\VlanID, ParamDesc, 0, %VI%
+HKR,Ndi\params\VlanID, type,      0, "long"
+HKR,Ndi\params\VlanID, default,   0, "0"
+HKR,Ndi\params\VlanID, min,       0, "0"
+HKR,Ndi\params\VlanID, max,       0, "4095"
+HKR,Ndi\params\VlanID, step,      0, "1"
+HKR,Ndi\params\VlanID, base,      0, "10"
+
+[B57XX.Inst.AddEventLog.AddReg]
+HKR,,EventMessageFile, 0x00020000, "%%SystemRoot%%\System32\netevent.dll"
+HKR,,TypesSupported,   0x00010001, 7
+
+;-------------------------------- STRINGS -------------------------------
+
+[Strings]
+; Non-localizable
+ReactOS="ReactOS Team"
+BroadcomMfg="Broadcom"
+VI="VLAN ID"
+
+NA="Network Address"
+No="No"
+PVT="Packet Priority & VLAN"
+PP="Packet Priority"
+VT="VLAN"
+
+B5700="Broadcom NetXtreme 5700 Gigabit Ethernet MAC"
+B5701="Broadcom NetXtreme 5701 Gigabit Ethernet Adapter"
+B5702="Broadcom NetXtreme 5702 Gigabit Ethernet Adapter"
+B5703C="Broadcom NetXtreme 5703C Gigabit Ethernet Adapter"
+B5703S="Broadcom NetXtreme 5703S Gigabit Fiber Adapter"
+B5704C="Broadcom NetXtreme 5704C Gigabit Ethernet Adapter"
+B5704S="Broadcom NetXtreme 5705S Gigabit Fiber Adapter"
+B5705="Broadcom NetXtreme 5705 Gigabit Ethernet Adapter"
+B5705M="Broadcom NetXtreme 5705M Gigabit Ethernet Adapter"
+B5788="Broadcom NetXtreme 5788 Gigabit Ethernet Adapter"
+B5721="Broadcom NetXtreme 5721 Gigabit Ethernet Adapter"
+B5751="Broadcom NetXtreme 5751 Gigabit Ethernet Adapter"
+B5751M="Broadcom NetXtreme 5751M Gigabit Ethernet Adapter"
+B5752="Broadcom NetXtreme 5752 Gigabit Ethernet Adapter"
+B5752M="Broadcom NetXtreme 5752M Gigabit Ethernet Adapter"
+B5714C="Broadcom NetXtreme 5714C Gigabit Ethernet Adapter"
+B5714S="Broadcom NetXtreme 5714S Gigabit Fiber Adapter"
+B5715C="Broadcom NetXtreme 5715C Gigabit Ethernet Adapter"
+B5715S="Broadcom NetXtreme 5715S Gigabit Fiber Adapter"
+B5722="Broadcom NetXtreme 5722 Gigabit Ethernet Adapter"
+B5755="Broadcom NetXtreme 5755 Gigabit Ethernet Adapter"
+B5755M="Broadcom NetXtreme 5755M Gigabit Ethernet Adapter"
+B5754="Broadcom NetXtreme 5754 Gigabit Ethernet Adapter"
+B5754M="Broadcom NetXtreme 5754M Gigabit Ethernet Adapter"
+B5756M="Broadcom NetXtreme 5756M Gigabit Ethernet Adapter"
+B5757="Broadcom NetXtreme 5757 Gigabit Ethernet Adapter"
+B5786="Broadcom NetXtreme 5786 Gigabit Ethernet Adapter"
+B5787="Broadcom NetXtreme 5787 Gigabit Ethernet Adapter"
+B5787M="Broadcom NetXtreme 5787M Gigabit Ethernet Adapter"
+B5784M="Broadcom NetXtreme 5784M Gigabit Ethernet Adapter"
+B5764M="Broadcom NetXtreme 5764M Gigabit Ethernet Adapter"
+
+[Strings.0419]
+NA="Сетевой адрес"
+No="Нет"
+PVT="Приоритет кадров & VLAN"
+PP="Приоритет кадров"
+VT="VLAN"
+
+B5700="Broadcom NetXtreme 5700 Gigabit сетевой контроллер"
+B5701="Broadcom NetXtreme 5701 Gigabit сетевой адаптер"
+B5702="Broadcom NetXtreme 5702 Gigabit сетевой адаптер"
+B5703C="Broadcom NetXtreme 5703C Gigabit сетевой адаптер"
+B5703S="Broadcom NetXtreme 5703S Gigabit Fiber адаптер"
+B5704C="Broadcom NetXtreme 5704C Gigabit сетевой адаптер"
+B5704S="Broadcom NetXtreme 5705S Gigabit Fiber адаптер"
+B5705="Broadcom NetXtreme 5705 Gigabit сетевой адаптер"
+B5705M="Broadcom NetXtreme 5705M Gigabit сетевой адаптер"
+B5788="Broadcom NetXtreme 5788 Gigabit сетевой адаптер"
+B5721="Broadcom NetXtreme 5721 Gigabit сетевой адаптер"
+B5751="Broadcom NetXtreme 5751 Gigabit сетевой адаптер"
+B5751M="Broadcom NetXtreme 5751M Gigabit сетевой адаптер"
+B5752="Broadcom NetXtreme 5752 Gigabit сетевой адаптер"
+B5752M="Broadcom NetXtreme 5752M Gigabit сетевой адаптер"
+B5714C="Broadcom NetXtreme 5714C Gigabit сетевой адаптер"
+B5714S="Broadcom NetXtreme 5714S Gigabit Fiber адаптер"
+B5715C="Broadcom NetXtreme 5715C Gigabit сетевой адаптер"
+B5715S="Broadcom NetXtreme 5715S Gigabit Fiber адаптер"
+B5722="Broadcom NetXtreme 5722 Gigabit сетевой адаптер"
+B5755="Broadcom NetXtreme 5755 Gigabit сетевой адаптер"
+B5755M="Broadcom NetXtreme 5755M Gigabit сетевой адаптер"
+B5754="Broadcom NetXtreme 5754 Gigabit сетевой адаптер"
+B5754M="Broadcom NetXtreme 5754M Gigabit сетевой адаптер"
+B5756M="Broadcom NetXtreme 5756M Gigabit сетевой адаптер"
+B5757="Broadcom NetXtreme 5757 Gigabit сетевой адаптер"
+B5786="Broadcom NetXtreme 5786 Gigabit сетевой адаптер"
+B5787="Broadcom NetXtreme 5787 Gigabit сетевой адаптер"
+B5787M="Broadcom NetXtreme 5787M Gigabit сетевой адаптер"
+B5784M="Broadcom NetXtreme 5784M Gigabit сетевой адаптер"
+B5764M="Broadcom NetXtreme 5764M Gigabit сетевой адаптер"
