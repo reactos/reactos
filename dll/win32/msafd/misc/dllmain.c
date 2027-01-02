@@ -573,6 +573,7 @@ TranslateNtStatusError(NTSTATUS Status)
        case STATUS_INVALID_ADDRESS:
           return WSAEADDRNOTAVAIL;
 
+       case STATUS_CONNECTION_REFUSED:
        case STATUS_REMOTE_NOT_LISTENING:
        case STATUS_REMOTE_DISCONNECT:
           return WSAECONNREFUSED;
