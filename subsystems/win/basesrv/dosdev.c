@@ -1096,7 +1096,7 @@ CSR_API(BaseSrvDefineDosDevice)
             {
                 if (CheckForGlobalDriveLetter(AbsLetter))
                 {
-                    AddBSMRequest(AbsLetter, FALSE, &CallerLuid);
+                    AddBSMRequest(AbsLetter, FALSE, &SystemLuid);
                 }
             }
         }

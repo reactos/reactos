@@ -2937,9 +2937,13 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
     CComHeapPtr<ITEMIDLIST_RELATIVE> pidl0Temp, pidl1Temp;
     if (lEvent != SHCNE_UPDATEIMAGE && lEvent < SHCNE_EXTENDED_EVENT)
     {
-        if (_ILIsSpecialFolder(Pidls[0]) || ILIsParentOrSpecialParent(m_pidlParent, Pidls[0]))
+        // A drive is a child of My Computer only, so don't let other views add it
+        const BOOL bDriveEvent = (lEvent == SHCNE_DRIVEADD || lEvent == SHCNE_DRIVEREMOVED);
+        if ((!bDriveEvent && _ILIsSpecialFolder(Pidls[0])) ||
+            ILIsParentOrSpecialParent(m_pidlParent, Pidls[0]))
         {
             child0 = ILFindLastID(Pidls[0]);
+
             hr = SHGetRealIDL(m_pSFParent, child0, &pidl0Temp);
             if (SUCCEEDED(hr))
                 child0 = pidl0Temp;
