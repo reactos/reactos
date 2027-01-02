@@ -175,7 +175,7 @@ add_livecd_shortcut("Clipboard Viewer"
     "shell:system\\clipbrd.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Keyboard Layout Switcher"
-    "shell:system\\kbswitch.exe" ICON_INDEX 0
+    "shell:system\\kbswitch.exe" CMDLINE_ARGS "/config" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("ReactX Diagnostic"
     "shell:system\\dxdiag.exe" ICON_INDEX 0
