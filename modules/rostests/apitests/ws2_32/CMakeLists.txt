@@ -10,6 +10,7 @@ list(APPEND SOURCE
     getservbyport.c
     helpers.c
     ioctlsocket.c
+    ipv4_local.c
     nonblocking.c
     nostartup.c
     open_osfhandle.c
