@@ -71,6 +71,8 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
     BOOL Down;
     BOOLEAN Fake;          // Synthesized, not a real event
     BOOLEAN NotChar;       // Message should not be used to return a character
+    BOOL bFromIme = (msg->message >= (WM_KEYFIRST + WM_ROUTE) &&
+                     msg->message <= (WM_KEYLAST  + WM_ROUTE));
 
     INPUT_RECORD er;
 
@@ -79,6 +81,29 @@ ConioProcessKey(PCONSRV_CONSOLE Console, MSG* msg)
         DPRINT1("No Active Console!\n");
         return;
     }
+
+    if (!bFromIme && Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
+    {
+        switch (msg->message)
+        {
+            case WM_KEYDOWN:
+            case WM_KEYUP:
+            case WM_CHAR:
+            case WM_DEADCHAR:
+            case WM_SYSKEYDOWN:
+            case WM_SYSKEYUP:
+            case WM_SYSCHAR:
+            case WM_SYSDEADCHAR:
+                PostMessageW(Console->hWndConsoleIME, msg->message + WM_ROUTE,
+                             msg->wParam, msg->lParam);
+                return;
+            default:
+                break;
+        }
+    }
+
+    if (bFromIme)
+        msg->message -= WM_ROUTE;
 
     VirtualScanCode = HIWORD(msg->lParam) & 0xFF;
     Down = msg->message == WM_KEYDOWN || msg->message == WM_CHAR ||

@@ -75,4 +75,13 @@ ConsoleClientShutdown(IN PCSR_PROCESS CsrProcess,
                       IN ULONG Flags,
                       IN BOOLEAN FirstPhase);
 
+/* See also: base/system/conime */
+#define WM_ROUTE              0x800
+#define WM_USER_INIT          (WM_USER + 0x00)
+#define WM_USER_UNINIT        (WM_USER + 0x01)
+#define WM_USER_DEACTIVATE    (WM_USER + 0x03)
+#define WM_USER_SETIMESTATE   (WM_USER + 0x06)
+#define WM_USER_SETSCREENSIZE (WM_USER + 0x07)
+#define WM_USER_SETCODEPAGE   (WM_USER + 0x0A)
+
 #endif /* __CONSRV_H__ */

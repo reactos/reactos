@@ -172,6 +172,13 @@ typedef struct _CONSRV_CONSOLE
     HANDLE EndHardwareEvent;
     HANDLE ErrorHardwareEvent;
 
+/****************************** Console IME support ***************************/
+    HWND    hWndConsoleIME;             /* window of the registered conime.exe */
+    DWORD   dwConsoleIMEThreadId;       /* thread ID of the registered conime.exe */
+    HANDLE  hConsoleIMEHandle;
+    BOOL    bConsoleIMEInitialized;     /* TRUE after first WM_USER_INIT */
+    DWORD   dwInputThreadId;
+
 /****************************** Other properties ******************************/
     LIST_ENTRY PopupWindows;                /* List of popup windows */
     UNICODE_STRING OriginalTitle;           /* Original title of console, the one defined when the console leader is launched; it never changes. Always NULL-terminated */

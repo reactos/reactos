@@ -173,15 +173,83 @@ CSR_API(SrvSetConsoleOS2OemFormat)
 /* API_NUMBER: ConsolepRegisterConsoleIME */
 CSR_API(SrvRegisterConsoleIME)
 {
-    DPRINT1("%s not yet implemented\n", __FUNCTION__);
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+    PCONSRV_CONSOLE Console;
+    PROCESS_BASIC_INFORMATION Info;
+    PCSR_PROCESS Parent;
+    PCONSOLE_PROCESS_DATA ParentData;
+    PCONSOLE_REGISTERCONSOLEIME RegisterIMERequest =
+        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.RegisterConsoleIME;
+    HANDLE hConsole;
+    HWND hWndCon;
+    DWORD dwThreadId;
+
+    DPRINT("SrvRegisterConsoleIME(hWnd=%p, ThreadId=%lu)\n",
+           RegisterIMERequest->hWnd, RegisterIMERequest->dwThreadId);
+
+    if (!RegisterIMERequest->hWnd || !RegisterIMERequest->dwThreadId)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = NtQueryInformationProcess(CsrGetClientThread()->Process->ProcessHandle,
+                                       ProcessBasicInformation,
+                                       &Info, sizeof(Info), NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("NtQueryInformationProcess failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    Status = CsrLockProcessByClientId((HANDLE)Info.InheritedFromUniqueProcessId, &Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CsrLockProcessByClientId failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    ParentData = ConsoleGetPerProcessData(Parent);
+    hConsole = ParentData->ConsoleHandle;
+    Status = ConSrvGetConsole(ParentData, &Console, TRUE);
+    CsrUnlockProcess(Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("ConSrvGetConsole failed: 0x%08lx\n", Status);
+        return Status;
+    }
+
+    hWndCon = TermGetConsoleWindowHandle(Console);
+    dwThreadId = Console->dwInputThreadId;
+    if (!hWndCon || !dwThreadId || Console->hWndConsoleIME)
+    {
+        ConSrvReleaseConsole(Console, TRUE);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    Console->hWndConsoleIME          = RegisterIMERequest->hWnd;
+    Console->dwConsoleIMEThreadId    = RegisterIMERequest->dwThreadId;
+    Console->hConsoleIMEHandle       = hConsole;
+    Console->bConsoleIMEInitialized  = TRUE;
+    RegisterIMERequest->dwAttachToThreadId = dwThreadId;
+
+    PostMessageW(Console->hWndConsoleIME, WM_USER_INIT, (WPARAM)hConsole, (LPARAM)hWndCon);
+
+    if (Console->ActiveBuffer)
+        ConSrvNotifyConsoleIMEScreenSize(Console, Console->ActiveBuffer->ViewSize);
+
+    ConSrvReleaseConsole(Console, TRUE);
+    return STATUS_SUCCESS;
 }
 
 /* API_NUMBER: ConsolepUnregisterConsoleIME */
 CSR_API(SrvUnregisterConsoleIME)
 {
-    DPRINT1("%s not yet implemented\n", __FUNCTION__);
-    return STATUS_NOT_IMPLEMENTED;
+    PCONSOLE_UNREGISTERCONSOLEIME UnregisterIMERequest =
+        &((PCONSOLE_API_MESSAGE)ApiMessage)->Data.UnregisterConsoleIME;
+
+    DPRINT("SrvUnregisterConsoleIME(ThreadId=%lu)\n", UnregisterIMERequest->dwThreadId);
+
+    ConSrvRemoveConsoleIME(UnregisterIMERequest->dwThreadId);
+
+    return STATUS_SUCCESS;
 }
 
 /* EOF */

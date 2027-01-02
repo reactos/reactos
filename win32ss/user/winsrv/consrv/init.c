@@ -409,6 +409,7 @@ ConSrvConnect(IN PCSR_PROCESS CsrProcess,
     NTSTATUS Status = STATUS_SUCCESS;
     PCONSRV_API_CONNECTINFO ConnectInfo = (PCONSRV_API_CONNECTINFO)ConnectionInfo;
     PCONSOLE_PROCESS_DATA ProcessData = ConsoleGetPerProcessData(CsrProcess);
+    BOOLEAN NewConsole;
 
     if ( ConnectionInfo       == NULL ||
          ConnectionInfoLength == NULL ||
@@ -431,7 +432,8 @@ ConSrvConnect(IN PCSR_PROCESS CsrProcess,
     if (!ConnectInfo->IsConsoleApp) return STATUS_SUCCESS;
 
     /* If we don't inherit from an existing console, then create a new one... */
-    if (ConnectInfo->ConsoleStartInfo.ConsoleHandle == NULL)
+    NewConsole = !ConnectInfo->ConsoleStartInfo.ConsoleHandle;
+    if (NewConsole)
     {
         CONSOLE_INIT_INFO ConsoleInitInfo;
 
@@ -526,6 +528,10 @@ ConSrvConnect(IN PCSR_PROCESS CsrProcess,
     /* Set the Property-Dialog and the IME handlers */
     ProcessData->PropRoutine = ConnectInfo->PropRoutine;
     ProcessData->ImeRoutine = ConnectInfo->ImeRoutine;
+
+    /* Launch Console IME if necessary */
+    if (NewConsole)
+        ConSrvStartConsoleIME(ProcessData, ConnectInfo->ConsoleStartInfo.uCodePage);
 
     return STATUS_SUCCESS;
 }

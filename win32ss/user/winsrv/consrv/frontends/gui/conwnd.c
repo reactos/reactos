@@ -643,6 +643,7 @@ OnNcCreate(HWND hWnd, LPCREATESTRUCTW Create)
     GuiData->hWindow = hWnd;
     GuiData->hSysMenu = GetSystemMenu(hWnd, FALSE);
     GuiData->IsWindowActive = FALSE;
+    GuiData->Console->dwInputThreadId = GetCurrentThreadId();
 
     /* Initialize the fonts */
     if (!InitFonts(GuiData,
@@ -779,6 +780,39 @@ OnFocus(PGUI_CONSOLE_DATA GuiData, BOOL SetFocus)
     er.EventType = FOCUS_EVENT;
     er.Event.FocusEvent.bSetFocus = SetFocus;
     ConioProcessInputEvent(Console, &er);
+
+    if (Console->hWndConsoleIME && IsWindow(Console->hWndConsoleIME))
+    {
+        HANDLE hConsole = NULL;
+        PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
+        if (Leader)
+            hConsole = Leader->ConsoleHandle;
+
+        if (SetFocus)
+        {
+            if (!Console->bConsoleIMEInitialized) /* Console IME not initialized yet? */
+            {
+                PostMessageW(Console->hWndConsoleIME, WM_USER_INIT,
+                             (WPARAM)hConsole, (LPARAM)GuiData->hWindow);
+                Console->bConsoleIMEInitialized = TRUE;
+
+                if (GuiData->ActiveBuffer)
+                {
+                    PostMessageW(Console->hWndConsoleIME, WM_USER_SETSCREENSIZE, (WPARAM)hConsole,
+                                 MAKELPARAM(GuiData->ActiveBuffer->ViewSize.X,
+                                            GuiData->ActiveBuffer->ViewSize.Y));
+                }
+            }
+            else /* Re-focus */
+            {
+                PostMessageW(Console->hWndConsoleIME, WM_USER_SETIMESTATE, (WPARAM)hConsole, 0);
+            }
+        }
+        else
+        {
+            PostMessageW(Console->hWndConsoleIME, WM_USER_DEACTIVATE, (WPARAM)hConsole, 0);
+        }
+    }
 
     LeaveCriticalSection(&Console->Lock);
 
@@ -2188,6 +2222,8 @@ OnSize(PGUI_CONSOLE_DATA GuiData, WPARAM wParam, LPARAM lParam)
         if ((Buff->ScreenBufferSize.Y - Buff->ViewOrigin.Y) < Buff->ViewSize.Y) Buff->ViewOrigin.Y = Buff->ScreenBufferSize.Y - Buff->ViewSize.Y;
         InvalidateRect(GuiData->hWindow, NULL, TRUE);
 
+        ConSrvNotifyConsoleIMEScreenSize(Console, Buff->ViewSize);
+
         GuiData->WindowSizeLock = FALSE;
     }
 
@@ -2272,6 +2308,12 @@ CreateFrameBufferBitmap(HDC hDC, int width, int height)
     bmi.bmiHeader.biBitCount = GetDeviceCaps(hDC, BITSPIXEL);
     bmi.bmiHeader.biCompression = BI_RGB;
     return CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, NULL, NULL, 0);
+}
+
+/* WM_COPYDATA */
+static BOOL GuiConsoleHandleImeData(PGUI_CONSOLE_DATA GuiData, PCOPYDATASTRUCT pCopyData)
+{
+    return FALSE; // FIXME
 }
 
 static LRESULT CALLBACK
@@ -2369,25 +2411,37 @@ ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_SYSKEYUP:
         case WM_SYSCHAR:
         case WM_SYSDEADCHAR:
+        /* Messages from conime */
+        case WM_KEYDOWN     + WM_ROUTE:
+        case WM_KEYUP       + WM_ROUTE:
+        case WM_CHAR        + WM_ROUTE:
+        case WM_DEADCHAR    + WM_ROUTE:
+        case WM_SYSKEYDOWN  + WM_ROUTE:
+        case WM_SYSKEYUP    + WM_ROUTE:
+        case WM_SYSCHAR     + WM_ROUTE:
+        case WM_SYSDEADCHAR + WM_ROUTE:
         {
-            /* Detect Alt-Enter presses and switch back and forth to fullscreen mode */
-            if (msg == WM_SYSKEYDOWN && (HIWORD(lParam) & KF_ALTDOWN) && wParam == VK_RETURN)
+            if (msg < WM_ROUTE) /* Stamdard message? */
             {
-                /* Switch only at first Alt-Enter press, and ignore subsequent key repetitions */
-                if ((HIWORD(lParam) & (KF_UP | KF_REPEAT)) != KF_REPEAT)
-                    GuiConsoleSwitchFullScreen(GuiData);
+                /* Detect Alt-Enter presses and switch back and forth to fullscreen mode */
+                if (msg == WM_SYSKEYDOWN && (HIWORD(lParam) & KF_ALTDOWN) && wParam == VK_RETURN)
+                {
+                    /* Switch only at first Alt-Enter press, and ignore subsequent key repetitions */
+                    if ((HIWORD(lParam) & (KF_UP | KF_REPEAT)) != KF_REPEAT)
+                        GuiConsoleSwitchFullScreen(GuiData);
 
-                break;
-            }
-            /* Detect Alt-Esc/Space/Tab presses defer to DefWindowProc */
-            if ( (HIWORD(lParam) & KF_ALTDOWN) && (wParam == VK_ESCAPE || wParam == VK_SPACE || wParam == VK_TAB))
-            {
-                return DefWindowProcW(hWnd, msg, wParam, lParam);
-            }
-            /* Detect Alt+Shift */
-            if (wParam == VK_SHIFT && (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP))
-            {
-                return DefWindowProcW(hWnd, msg, wParam, lParam);
+                    break;
+                }
+                /* Detect Alt-Esc/Space/Tab presses defer to DefWindowProc */
+                if ( (HIWORD(lParam) & KF_ALTDOWN) && (wParam == VK_ESCAPE || wParam == VK_SPACE || wParam == VK_TAB))
+                {
+                    return DefWindowProcW(hWnd, msg, wParam, lParam);
+                }
+                /* Detect Alt+Shift */
+                if (wParam == VK_SHIFT && (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP))
+                {
+                    return DefWindowProcW(hWnd, msg, wParam, lParam);
+                }
             }
 
             OnKey(GuiData, msg, wParam, lParam);
@@ -2633,6 +2687,8 @@ ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
             GuiData->WindowSizeLock = TRUE;
             ResizeConWnd(GuiData, WidthUnit, HeightUnit);
             GuiData->WindowSizeLock = FALSE;
+
+            ConSrvNotifyConsoleIMEScreenSize(Console, Buff->ViewSize);
             break;
         }
 
@@ -2656,6 +2712,14 @@ ConWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
          case PM_CONSOLE_SET_TITLE:
             SetWindowTextW(GuiData->hWindow, GuiData->Console->Title.Buffer);
             break;
+
+        case WM_COPYDATA:
+        {
+            PCOPYDATASTRUCT pCopyData = (PCOPYDATASTRUCT)lParam;
+            if (!pCopyData || !pCopyData->lpData)
+                return FALSE;
+            return GuiConsoleHandleImeData(GuiData, pCopyData);
+        }
 
         default: Default:
             Result = DefWindowProcW(hWnd, msg, wParam, lParam);

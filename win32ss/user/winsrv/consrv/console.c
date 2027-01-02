@@ -828,6 +828,18 @@ ConSrvDeleteConsole(PCONSRV_CONSOLE Console)
     // have a reference to the console and thus this function would not have
     // been called in the first place.
 
+    if (Console->hWndConsoleIME)
+    {
+        PostMessageW(Console->hWndConsoleIME, WM_USER_UNINIT,
+                     (WPARAM)Console->hConsoleIMEHandle, 0);
+        PostMessageW(Console->hWndConsoleIME, WM_CLOSE, 0, 0);
+
+        Console->hWndConsoleIME = NULL;
+        Console->dwConsoleIMEThreadId = 0;
+        Console->hConsoleIMEHandle = NULL;
+        Console->bConsoleIMEInitialized = FALSE;
+    }
+
     /* Remove the console from the list */
     RemoveConsoleByPointer(Console);
 
@@ -1476,6 +1488,78 @@ ConSrvSetConsoleProcessFocus(IN PCONSRV_CONSOLE Console,
     return STATUS_SUCCESS;
 }
 
+VOID ConSrvStartConsoleIME(PCONSOLE_PROCESS_DATA ProcessData, UINT CodePage)
+{
+    HANDLE hThread;
+    if (!ProcessData->ImeRoutine || !IsCJKCodePage(CodePage))
+        return;
+    hThread = CreateRemoteThread(ProcessData->Process->ProcessHandle, NULL, 0,
+                                 ProcessData->ImeRoutine, NULL, 0, NULL);
+    if (hThread)
+        CloseHandle(hThread);
+}
+
+VOID ConSrvRemoveConsoleIME(DWORD dwThreadId)
+{
+    PCONSRV_CONSOLE Console;
+    ULONG i, Count;
+
+    ConSrvLockConsoleListShared();
+    Count = ConsoleListSize;
+    ConSrvUnlockConsoleList();
+
+    for (i = 0; i < Count; i++)
+    {
+        if (!ConSrvValidateConsole(&Console, ULongToHandle((i << 2) | 0x3),
+                                   CONSOLE_RUNNING, TRUE))
+        {
+            continue;
+        }
+
+        if (Console->dwConsoleIMEThreadId == dwThreadId)
+        {
+            Console->hWndConsoleIME = NULL;
+            Console->dwConsoleIMEThreadId = 0;
+            Console->hConsoleIMEHandle = NULL;
+            Console->bConsoleIMEInitialized = FALSE;
+        }
+
+        LeaveCriticalSection(&Console->Lock);
+    }
+}
+
+static HANDLE
+ConSrvGetConsoleHandleForIME(PCONSRV_CONSOLE Console)
+{
+    PCONSOLE_PROCESS_DATA Leader = ConSrvGetConsoleLeaderProcess(Console);
+    return Leader ? Leader->ConsoleHandle : NULL;
+}
+
+VOID
+ConSrvNotifyConsoleIMEScreenSize(PCONSRV_CONSOLE Console, COORD Size)
+{
+    HANDLE hConsole;
+
+    if (!Console->hWndConsoleIME)
+        return;
+
+    hConsole = ConSrvGetConsoleHandleForIME(Console);
+    PostMessageW(Console->hWndConsoleIME, WM_USER_SETSCREENSIZE,
+                 (WPARAM)hConsole, MAKELPARAM(Size.X, Size.Y));
+}
+
+VOID
+ConSrvNotifyConsoleIMECodePage(PCONSRV_CONSOLE Console, BOOL bOutput, UINT CodePage)
+{
+    HANDLE hConsole;
+
+    if (!Console->hWndConsoleIME)
+        return;
+
+    hConsole = ConSrvGetConsoleHandleForIME(Console);
+    PostMessageW(Console->hWndConsoleIME, WM_USER_SETCODEPAGE,
+                 (WPARAM)hConsole, MAKELPARAM(bOutput ? TRUE : FALSE, CodePage));
+}
 
 /* PUBLIC SERVER APIS *********************************************************/
 
@@ -1543,6 +1627,9 @@ CON_API_NOCONSOLE(SrvAllocConsole,
     /* Set the Property-Dialog and Control-Dispatcher handlers */
     ProcessData->PropRoutine = AllocConsoleRequest->PropRoutine;
     ProcessData->CtrlRoutine = AllocConsoleRequest->CtrlRoutine;
+
+    /* Launch Console IME if necessary */
+    ConSrvStartConsoleIME(ProcessData, ConsoleInitInfo.ConsoleStartInfo->uCodePage);
 
     return STATUS_SUCCESS;
 }
@@ -1894,12 +1981,20 @@ ConDrvSetConsoleCP(IN PCONSOLE Console,
 CON_API(SrvSetConsoleCP,
         CONSOLE_SETINPUTOUTPUTCP, SetConsoleCPRequest)
 {
+    NTSTATUS Status;
+
     DPRINT("SrvSetConsoleCP, setting %s Code Page\n",
             SetConsoleCPRequest->OutputCP ? "Output" : "Input");
 
-    return ConDrvSetConsoleCP((PCONSOLE)Console,
-                              SetConsoleCPRequest->CodePage,
-                              SetConsoleCPRequest->OutputCP);
+    Status = ConDrvSetConsoleCP((PCONSOLE)Console, SetConsoleCPRequest->CodePage,
+                                SetConsoleCPRequest->OutputCP);
+    if (NT_SUCCESS(Status))
+    {
+        ConSrvNotifyConsoleIMECodePage(Console, SetConsoleCPRequest->OutputCP,
+                                       SetConsoleCPRequest->CodePage);
+    }
+
+    return Status;
 }
 
 /* API_NUMBER: ConsolepGetProcessList */
