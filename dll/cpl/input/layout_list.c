@@ -224,7 +224,7 @@ LayoutList_GetByHkl(HKL hkl)
     {
         for (pCurrent = _LayoutList; pCurrent != NULL; pCurrent = pCurrent->pNext)
         {
-            if (hkl == UlongToHandle(pCurrent->dwKLID))
+            if (hkl == LongToHandle(pCurrent->dwKLID))
             {
                 return pCurrent;
             }

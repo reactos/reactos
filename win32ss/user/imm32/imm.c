@@ -180,7 +180,7 @@ Retry:
     }
     else
     {
-        if (IS_IME_HKL(hKL) && hKL != hOldKL)
+        if (IS_IME_HKL(hKL) && HandleToLong(hKL) != HandleToLong(hOldKL))
             Imm32ReleaseIME(hKL);
     }
 
@@ -209,7 +209,7 @@ Imm32SelectInputContext(HKL hNewKL, HKL hOldKL, HIMC hIMC)
 
     pNewImeDpi = ImmLockImeDpi(hNewKL);
 
-    if (hNewKL != hOldKL)
+    if (HandleToLong(hNewKL) != HandleToLong(hOldKL))
         pOldImeDpi = ImmLockImeDpi(hOldKL);
 
     if (pNewImeDpi)
@@ -228,7 +228,7 @@ Imm32SelectInputContext(HKL hNewKL, HKL hOldKL, HIMC hIMC)
     cbNewPrivate = max(cbNewPrivate, sizeof(DWORD));
     cbOldPrivate = max(cbOldPrivate, sizeof(DWORD));
 
-    if (pClientImc->hKL == hOldKL)
+    if (HandleToLong(pClientImc->hKL) == HandleToLong(hOldKL))
     {
         if (pOldImeDpi)
         {
@@ -457,12 +457,15 @@ ImmActivateLayout(_In_ HKL hKL)
 
     hOldKL = GetKeyboardLayout(0);
 
-    if (hOldKL == hKL && !(GetWin32ClientInfo()->CI_flags & CI_IMMACTIVATE))
+    if (HandleToLong(hOldKL) == HandleToLong(hKL) &&
+        !(GetWin32ClientInfo()->CI_flags & CI_IMMACTIVATE))
+    {
         return TRUE;
+    }
 
     ImmLoadIME(hKL);
 
-    if (hOldKL != hKL)
+    if (HandleToLong(hOldKL) != HandleToLong(hKL))
     {
         pImeDpi = ImmLockImeDpi(hOldKL);
         if (pImeDpi)
@@ -881,7 +884,7 @@ LPINPUTCONTEXT Imm32InternalLockIMC(HIMC hIMC, BOOL fSelect)
     {
         hOldKL = GetKeyboardLayout(0);
         LangID = LOWORD(hOldKL);
-        hNewKL = UlongToHandle(MAKELONG(LangID, LangID));
+        hNewKL = LongToHandle(MAKELONG(LangID, LangID));
 
         pImeDpi = Imm32FindOrLoadImeDpi(hNewKL);
         if (pImeDpi)
